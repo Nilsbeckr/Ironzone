@@ -45,14 +45,14 @@ An example on "normal" difficulty. You stand in the open, 50 m in front of a bot
 | Time | What happens |
 |---|---|
 | 0.0 s | You step out from behind a house. The bot starts to make you out. |
-| about 1–2 s | It has **noticed** you. It starts to turn its weapon and to aim, and calls out to team mates nearby. |
-| about 2.5–3 s | Its **reaction time** is over and its weapon is on you. If it stands still and has a clear line of fire, it shoots. The first shots are often wide. |
+| about 2 s | It has **noticed** you. It starts to turn its weapon and to aim, and calls out to team mates nearby. |
+| about 4 s | Its **reaction time** is over and its weapon is on you. If it stands still and has a clear line of fire, it shoots. The first shots are often wide. |
 | after that | It fires short bursts and gets more accurate. Then it stops, moves a few steps and stops again. |
 | you duck behind a wall | It **stops shooting at once**. It remembers where you were last seen. |
 | + 1–3 s | It keeps its weapon on that spot and waits. |
 | after that | It walks over, crouches for the last few metres and searches the place. If it finds nothing, it returns to its task. |
 
-These times were measured in the forest, where bushes and haze slow the bot down a little. If you had been **lying down** at the same distance, only 3 out of 10 bots would have noticed you within 14 seconds, and those took about 4 seconds.
+These times were measured in the forest, where bushes and haze slow the bot down a little. If you had been **lying down** at the same distance, only half of the bots would have noticed you within 14 seconds, and those took about 5.5 seconds.
 
 ## 3. The loop: sense, decide, act
 
@@ -127,11 +127,11 @@ How long it takes on "normal", when you are fully visible in clear air and the b
 
 | Distance | standing | running | crouching | lying in the open |
 |---|---|---|---|---|
-| 10 m | 0.2 s | 0.1 s | 0.2 s | 0.2 s |
-| 25 m | 0.4 s | 0.2 s | 0.4 s | 0.7 s |
-| 50 m | 1.0 s | 0.4 s | 1.2 s | 2.2 s |
-| 75 m | 2.0 s | 0.9 s | 2.6 s | never |
-| 100 m | 3.4 s | 1.5 s | never | never |
+| 10 m | 0.2 s | 0.1 s | 0.2 s | 0.3 s |
+| 25 m | 0.4 s | 0.2 s | 0.5 s | 0.8 s |
+| 50 m | 1.2 s | 0.5 s | 1.5 s | 2.7 s |
+| 75 m | 2.4 s | 1.1 s | 3.2 s | never |
+| 100 m | 4.2 s | 1.9 s | never | never |
 
 These are the fastest possible times. A bot thinks only a few times per second (add up to 0.3 s), and bushes, grass and haze make it slower.
 
@@ -144,7 +144,7 @@ speed              r = spot · view · haze / (0.15 + 0.8 · (D / 50)²)      pe
 awareness          a ← a + r · Δt          noticed when a = 1
 ```
 
-`spot` depends on the difficulty (0.7 to 1.5). The speed `r` is multiplied by:
+`spot` depends on the difficulty (0.6 to 1.3). The speed `r` is multiplied by:
 
 | Situation | Factor |
 |---|---|
@@ -254,15 +254,16 @@ A bot aims at the **centre of what it can see**. If only your head and shoulders
 
 Its aim is made up of several errors, just as with a human:
 
-1. **Reaction time:** 0.3–0.95 s depending on difficulty, with random variation, longer under fire.
-2. **First error:** the first aim is off by 20–60 mrad. That is 1 to 3 m at 50 m. The error is larger at long range, under fire and when little of you is visible.
+1. **Reaction time:** 0.4–1.3 s depending on difficulty, with random variation, longer under fire.
+2. **First error:** the first aim is off by 28–90 mrad. That is 1.5 to 4.5 m at 50 m. The error is larger at long range, under fire and when little of you is visible.
 3. **Correction:** the error shrinks while it keeps aiming.
 4. **Permanent shake:** it never disappears. It grows when the bot moves, when it stands instead of kneeling, when it does not use its sights, when it is under fire and when you move fast.
-5. **Recoil:** every shot pushes the aim up. When hit, the bot flinches and cannot shoot for a moment.
+5. **Several shooters:** if other bots are already shooting at the same target, each of them shakes more: on "normal" 40 % more per additional shooter (at most three count). Otherwise a group would kill you at once.
+6. **Recoil:** every shot pushes the aim up. When hit, the bot flinches and cannot shoot for a moment.
 
 **Ballistics:** bullets need time to arrive and they drop. Bots use the same table as the game to lead a moving target and to aim higher at long range. On easier levels they only allow for part of it and therefore miss more often.
 
-**Firing rhythm:** bursts of up to 12 rounds at close range, 3–6 at medium range and 2–3 beyond 60 m, with pauses that get longer with distance. Snipers only fire when their aim has settled.
+**Firing rhythm:** short bursts of 2–8 rounds at close range and 2–4 beyond 60 m, with pauses in between. Easier bots fire shorter bursts and pause longer, and every bot pauses longer at long range. Snipers only fire when their aim has settled.
 
 **Turning:** the turn speeds up and slows down smoothly. It never snaps onto the target.
 
@@ -305,16 +306,18 @@ All values are in the table `DIFF` in `src/ai/bot.js`:
 
 | | Easy | Normal | Hard | Elite |
 |---|---|---|---|---|
-| Reaction time | 0.95 s | 0.60 s | 0.42 s | 0.30 s |
-| First aiming error | 60 mrad | 40 mrad | 28 mrad | 20 mrad |
-| Speed of correction | 1.0 /s | 1.5 /s | 2.1 /s | 2.8 /s |
-| Permanent shake | 13 mrad | 9 mrad | 6.5 mrad | 4.8 mrad |
-| Highest turning speed | 3.0 rad/s | 4.5 rad/s | 6.0 rad/s | 7.5 rad/s |
-| Leads moving targets | 40 % | 65 % | 85 % | 95 % |
-| Allows for bullet drop | 50 % | 80 % | 95 % | 100 % |
-| Speed of noticing | × 0.7 | × 1.0 | × 1.25 | × 1.5 |
-| Throws a grenade when possible (per decision) | 4 % | 10 % | 18 % | 25 % |
-| Aims at the head on purpose (below 60 m) | 0 % | 3 % | 7 % | 12 % |
+| Reaction time | 1.3 s | 0.9 s | 0.6 s | 0.4 s |
+| First aiming error | 90 mrad | 65 mrad | 42 mrad | 28 mrad |
+| Speed of correction | 0.8 /s | 1.1 /s | 1.6 /s | 2.2 /s |
+| Permanent shake | 34 mrad | 24 mrad | 16 mrad | 9.5 mrad |
+| Extra shake per additional shooter | 50 % | 40 % | 25 % | 10 % |
+| Firing rhythm (length of bursts, shorter pauses) | × 0.65 | × 0.8 | × 0.9 | × 1.1 |
+| Highest turning speed | 2.6 rad/s | 3.8 rad/s | 5.0 rad/s | 6.5 rad/s |
+| Leads moving targets | 30 % | 50 % | 70 % | 90 % |
+| Allows for bullet drop | 50 % | 70 % | 85 % | 100 % |
+| Speed of noticing | × 0.6 | × 0.8 | × 1.0 | × 1.3 |
+| Throws a grenade when possible (per decision) | 3 % | 6 % | 12 % | 20 % |
+| Aims at the head on purpose (below 60 m) | 0 % | 0 % | 2 % | 5 % |
 
 Difficulty does **not** change what a bot can see through, how far it shoots or how much damage its weapons do.
 
@@ -389,6 +392,7 @@ Then, in the browser console:
 const D = await import('/tools/duell.js');
 D.shots(60);                                  // distance, visible share of the target, shots at hidden targets
 D.duel({ d: 50, stance: 'prone', n: 10 });    // how long until a bot notices you and shoots?
+D.danger({ d: 25, k: 3, strafe: true });      // how dangerous are three bots at 25 m if you dodge?
 
 // Does the AI see what is on the screen? Compares it with real rendered pixels
 const S = await import('/tools/sichttest.js');

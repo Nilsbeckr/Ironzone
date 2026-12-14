@@ -90,13 +90,13 @@ Jeder Bot denkt zu einem leicht anderen Zeitpunkt. Nur die Frage „Sehe ich mei
 
 | Entfernung | stehend | rennend | geduckt | liegend (ohne Gras) |
 |---|---|---|---|---|
-| 10 m | 0,2 s | 0,1 s | 0,2 s | 0,2 s |
-| 25 m | 0,4 s | 0,2 s | 0,4 s | 0,7 s |
-| 50 m | 1,0 s | 0,4 s | 1,2 s | 2,2 s |
-| 75 m | 2,0 s | 0,9 s | 2,6 s | nie |
-| 100 m | 3,4 s | 1,5 s | nie | nie |
+| 10 m | 0,2 s | 0,1 s | 0,2 s | 0,3 s |
+| 25 m | 0,4 s | 0,2 s | 0,5 s | 0,8 s |
+| 50 m | 1,2 s | 0,5 s | 1,5 s | 2,7 s |
+| 75 m | 2,4 s | 1,1 s | 3,2 s | nie |
+| 100 m | 4,2 s | 1,9 s | nie | nie |
 
-Im Gelände dauert es länger: Im Wald gemessen bemerkte ein Bot einen stehenden Spieler auf 50 m nach etwa 1,8 s und schoss nach etwa 2,8 s. Einen liegenden bemerkten dort nur 3 von 10 innerhalb von 14 s.
+Im Gelände dauert es länger: Im Wald gemessen bemerkte ein Bot einen stehenden Spieler auf 50 m nach etwa 2 s und schoss nach etwa 4 s. Einen liegenden bemerkte dort nur die Hälfte der Bots innerhalb von 14 s.
 
 - **Blickfeld:** voll bis ±35°, aus dem Augenwinkel bis ±78° (40 % Tempo), dahinter nichts, außer du bist näher als 1,8 m.
 - **Schießen verrät dich** (2,5-mal so schnell bemerkt, mit Schalldämpfer nicht), Bewegung und Rennen ebenfalls (× 1,6 und × 2,2).
@@ -151,13 +151,14 @@ Ein Hinweis verrät ihm nur **ungefähr**, wo jemand ist. Er schaut hin, geht in
 
 Er zielt auf die Mitte dessen, was er von dir sieht. Sein Zielfehler setzt sich zusammen aus:
 
-1. **Reaktionszeit:** 0,3–0,95 s je nach Stufe, unter Beschuss länger.
-2. **Anfangsfehler:** 20–60 mrad daneben (1–3 m auf 50 m), mehr auf Distanz und wenn wenig von dir zu sehen ist.
+1. **Reaktionszeit:** 0,4–1,3 s je nach Stufe, unter Beschuss länger.
+2. **Anfangsfehler:** 28–90 mrad daneben (1,5–4,5 m auf 50 m), mehr auf Distanz und wenn wenig von dir zu sehen ist.
 3. **Einschwingen:** Der Fehler wird beim Nachführen kleiner.
 4. **Bleibendes Zittern:** verschwindet nie. Es wächst in Bewegung, im Stehen, ohne Visier, unter Beschuss und bei schnellen Zielen.
-5. **Rückstoß und Zusammenzucken:** Jeder Schuss reißt die Waffe hoch, jeder Treffer verreißt sie.
+5. **Mehrere Schützen:** Schießen schon andere auf dasselbe Ziel, zittert jeder mehr (auf „normal“ 40 % je weiterem Schützen, höchstens drei zählen). Sonst wäre eine Gruppe sofort tödlich.
+6. **Rückstoß und Zusammenzucken:** Jeder Schuss reißt die Waffe hoch, jeder Treffer verreißt sie.
 
-Für Vorhalt und Höherhalten nutzt er dieselbe Ballistik-Tabelle wie das Spiel, auf leichteren Stufen nur zum Teil. Automatikwaffen schießen Feuerstöße (nah bis 12 Schuss, mittel 3–6, weit 2–3). Drehungen beschleunigen und laufen aus, statt einzurasten.
+Für Vorhalt und Höherhalten nutzt er dieselbe Ballistik-Tabelle wie das Spiel, auf leichteren Stufen nur zum Teil. Automatikwaffen schießen kurze Feuerstöße (nah 2–8 Schuss, weit 2–4) mit Pausen dazwischen; je leichter die Stufe, desto kürzer der Feuerstoß und desto länger die Pause. Drehungen beschleunigen und laufen aus, statt einzurasten.
 
 ### 6. Laufen und Wege finden
 
@@ -176,12 +177,12 @@ Ohne Gefahr wechseln Bots zwischen Laufen und Gehen, halten ab und zu kurz an un
 
 Alle Werte stehen in `DIFF` in `src/ai/bot.js`:
 
-| Stufe | Reaktion | Anfangsfehler | Einschwingen | Drehrate | Vorhalt | Fallkorrektur | Granaten | Bemerken | Zittern | zielt bewusst auf den Kopf |
-|---|---|---|---|---|---|---|---|---|---|---|
-| leicht | 0,95 s | 60 mrad | 1,0 /s | 3,0 rad/s | 40 % | 50 % | 4 % | × 0,7 | 13 mrad | 0 % |
-| normal | 0,60 s | 40 mrad | 1,5 /s | 4,5 rad/s | 65 % | 80 % | 10 % | × 1,0 | 9 mrad | 3 % |
-| schwer | 0,42 s | 28 mrad | 2,1 /s | 6,0 rad/s | 85 % | 95 % | 18 % | × 1,25 | 6,5 mrad | 7 % |
-| elite | 0,30 s | 20 mrad | 2,8 /s | 7,5 rad/s | 95 % | 100 % | 25 % | × 1,5 | 4,8 mrad | 12 % |
+| Stufe | Reaktion | Anfangsfehler | Einschwingen | Drehrate | Vorhalt | Fallkorrektur | Granaten | Bemerken | Zittern | Zittern je weiterem Schützen | Feuertempo | zielt bewusst auf den Kopf |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| leicht | 1,3 s | 90 mrad | 0,8 /s | 2,6 rad/s | 30 % | 50 % | 3 % | × 0,6 | 34 mrad | +50 % | × 0,65 | 0 % |
+| normal | 0,9 s | 65 mrad | 1,1 /s | 3,8 rad/s | 50 % | 70 % | 6 % | × 0,8 | 24 mrad | +40 % | × 0,8 | 0 % |
+| schwer | 0,6 s | 42 mrad | 1,6 /s | 5,0 rad/s | 70 % | 85 % | 12 % | × 1,0 | 16 mrad | +25 % | × 0,9 | 2 % |
+| elite | 0,4 s | 28 mrad | 2,2 /s | 6,5 rad/s | 90 % | 100 % | 20 % | × 1,3 | 9,5 mrad | +10 % | × 1,1 | 5 % |
 
 ### 9. Zombies und Monster
 

@@ -10,12 +10,15 @@ const PRIM = new Set(PRIMARIES);
 
 /** Schwierigkeitsgrade: Reaktionszeit (s), Anfangs-Zielfehler (mrad), Einschwingrate (1/s), Drehrate (rad/s),
  *  sway = bleibendes Zittern/Nachführfehler (mrad, Standardabweichung) – ein Mensch hält nie perfekt still,
- *  head = Anteil der Gefechte, in denen bewusst auf den Kopf gezielt wird (sonst Brustmitte) */
+ *  head = Anteil der Gefechte, in denen bewusst auf den Kopf gezielt wird (sonst Körpermitte),
+ *  fire = Feuerfreude: lange Feuerstöße und kurze Pausen (groß) oder wenige Schüsse und lange Pausen (klein),
+ *  crowd = so viel mehr zittert er je weiterem Schützen auf dasselbe Ziel (höchstens drei zählen) – sonst wäre eine Gruppe sofort tödlich.
+ *  Messen: tools/duell.js, danger() */
 export const DIFF = {
-  leicht: { react: 0.95, err: 60, settle: 1.0, turn: 3.0, lead: 0.4, drop: 0.5, nade: 0.04, spot: 0.7, sway: 13, head: 0 },
-  normal: { react: 0.6, err: 40, settle: 1.5, turn: 4.5, lead: 0.65, drop: 0.8, nade: 0.1, spot: 1.0, sway: 9, head: 0.03 },
-  schwer: { react: 0.42, err: 28, settle: 2.1, turn: 6.0, lead: 0.85, drop: 0.95, nade: 0.18, spot: 1.25, sway: 6.5, head: 0.07 },
-  elite: { react: 0.3, err: 20, settle: 2.8, turn: 7.5, lead: 0.95, drop: 1.0, nade: 0.25, spot: 1.5, sway: 4.8, head: 0.12 },
+  leicht: { react: 1.3, err: 90, settle: 0.8, turn: 2.6, lead: 0.3, drop: 0.5, nade: 0.03, spot: 0.6, sway: 34, head: 0, fire: 0.65, crowd: 0.5 },
+  normal: { react: 0.9, err: 65, settle: 1.1, turn: 3.8, lead: 0.5, drop: 0.7, nade: 0.06, spot: 0.8, sway: 24, head: 0, fire: 0.8, crowd: 0.4 },
+  schwer: { react: 0.6, err: 42, settle: 1.6, turn: 5.0, lead: 0.7, drop: 0.85, nade: 0.12, spot: 1.0, sway: 16, head: 0.02, fire: 0.9, crowd: 0.25 },
+  elite: { react: 0.4, err: 28, settle: 2.2, turn: 6.5, lead: 0.9, drop: 1.0, nade: 0.2, spot: 1.3, sway: 9.5, head: 0.05, fire: 1.1, crowd: 0.1 },
 };
 const KEEP = 1.0;   // s: so lange bleibt ein Ziel nach dem Verlust der Sichtlinie „im Gefecht“ (kein Flackern zwischen Kampf und Suche)
 export const RANGE = { pistol: 55, revolver: 70, smg: 70, shotgun: 32, rifle: 220, ak: 200, bullpup: 240, lmg: 220, battle: 300, dmr: 350, sniper: 650, amr: 800 };   // Reichweite der Waffen (Anzeige im Inventar)
@@ -52,6 +55,7 @@ export class Bot {
     this.stuckT = 0; this.stuckPos = new THREE.Vector3(Infinity, 0, 0); this.stuckN = 0;
     this.nadeT = G.time + rand(8, 20); this.threat = null; this.aimHead = false; this.sway.set(0, 0); this.lastSol = null; this.glance = null; this.glanceNext = G.time + rand(2, 6);
     this.holdT = 0; this.stabAt = 0; this.direct = false;
+    this.share = 0;                  // wie viele andere gerade auf dasselbe Ziel schießen
     this.aware = new Map();          // je Gegner: wie sicher ist er erkannt? 0 = nicht bemerkt, 1 = erkannt
     this.alert = null;               // Verdacht: ungefähre Stelle eines Gegners, den er gerade nicht sieht
     this.expo = 0; this.lookT = 0; this.aimAt = new THREE.Vector3(); this.seenAt = 0; this.because = 'offen'; this.lineT = 0; this.lineOk = false; this.report = null;
@@ -95,8 +99,9 @@ export class Bot {
   perceive(dt) {
     const s = this.s, eye = s.eyePos(_eye), model = s.weapon && s.weapon.def.model, far = Math.min(G.map.viewDist, SIGHT[model] || SIGHT_DEF), M = G.match;
     const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw), grace = M.graceUntil && G.time < M.graceUntil, A = this.alert;
-    let best = null, bestScore = Infinity, bv = 0;
+    let best = null, bestScore = Infinity, bv = 0, share = 0;
     for (const e of G.soldiers) {
+      if (this.target && e !== s && e.alive && e.brain && e.brain.target === this.target && e.brain.targetVisible) share++;   // wer schießt noch auf mein Ziel?
       if (!e.alive || e.team === s.team) { this.aware.delete(e); continue; }
       if (grace && e !== s.lastThreat) continue;   // Battle Royale: Schonfrist beim Aufwachen (wer beschossen wird, wehrt sich)
       const dx = e.pos.x - s.pos.x, dz = e.pos.z - s.pos.z, d = Math.hypot(dx, dz), had = this.aware.get(e) || 0, held = had >= 1 && e === this.target && G.time - this.lastSeen < 1.5, facing = (dx * fx + dz * fz) / (d || 1);
@@ -117,6 +122,7 @@ export class Bot {
       const score = d * (e === this.target ? 0.6 : 1) * (e === s.lastThreat ? 0.6 : 1);
       if (score < bestScore) { bestScore = score; best = e; bv = v; }
     }
+    this.share = Math.min(3, share);
     if (best) {
       if (best !== this.target || !this.targetVisible) {
         const d = best.pos.distanceTo(s.pos), fresh = best !== this.target || G.time - this.lastSeen > KEEP;
@@ -432,7 +438,7 @@ export class Bot {
       if (lat > 2) this.aimErr.x += gauss() * 0.0006 * lat * dt * 10;
       // bleibendes Zittern und Nachführfehler (Ornstein-Uhlenbeck-Rauschen): größer in Bewegung, im Stehen, ohne Visier, unter Beschuss
       const own = Math.hypot(s.vel.x, s.vel.z), stF = s.stance === 'prone' ? 0.55 : s.stance === 'crouch' ? 0.8 : 1;
-      let sig = this.k.sway * 0.00115 * (1 + own * 0.26) * stF * (1 + s.suppression * 1.5) * (s.ads ? 1 : 1.5) * (1 + lat * 0.08);
+      let sig = this.k.sway * 0.00115 * (1 + own * 0.26) * stF * (1 + s.suppression * 1.5) * (s.ads ? 1 : 1.5) * (1 + lat * 0.12) * (1 + this.k.crowd * this.share);
       if (t.isPlayer) sig *= Learn.skillMul();
       const a = Math.exp(-1.8 * dt), q = sig * Math.sqrt(1 - a * a);
       this.sway.x = this.sway.x * a + gauss() * q; this.sway.y = this.sway.y * a + gauss() * q * 0.8;
@@ -543,14 +549,14 @@ export class Bot {
     if (G.time < this.burstPause) return;
     let fired = false;
     if (def.modes[w.mode] === 'AUTO') {
-      if (this.burst <= 0) this.burst = d < 18 ? 12 : d < 60 ? Math.floor(rand(3, 7)) : Math.floor(rand(2, 4));
+      if (this.burst <= 0) this.burst = Math.max(2, Math.round((d < 18 ? rand(3, 7) : d < 60 ? rand(3, 6) : rand(2, 4)) * this.k.fire));
       fired = w.fire(s, true);
-      if (fired && --this.burst <= 0) this.burstPause = G.time + rand(0.25, 0.7) * (d / 40 + 0.5);
+      if (fired && --this.burst <= 0) this.burstPause = G.time + rand(0.4, 1) * (d / 40 + 0.6) / this.k.fire;
     } else {
       if (G.time < this.nextShot) return;
       if (def.model === 'sniper' && this.aimErr.length() > 0.0025) return;
       fired = w.fire(s, true);
-      if (fired) this.nextShot = G.time + (def.model === 'sniper' ? rand(0.3, 0.8) : rand(0.2, 0.5) * (d / 50 + 0.6));
+      if (fired) this.nextShot = G.time + (def.model === 'sniper' ? rand(0.3, 0.8) : rand(0.3, 0.7) * (d / 50 + 0.6) / this.k.fire);
     }
     if (fired) {
       if (s.weapon.lastShot === G.time) this.report = { who: this.target, since: G.time - this.seenAt, v: this.expo, d, because: this.because };   // für die Killcam: warum er geschossen hat

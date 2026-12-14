@@ -69,3 +69,30 @@ export function watch(test, { max = 60, back = 3.2, side = 1.1, up = 1.9, run = 
   if (G.player.vmRoot) G.player.vmRoot.visible = false; const b = f.brain;
   return { name: f.name, modus: b.mode, verdacht: b.alert && b.alert.kind, deckung: !!b.cover, haltung: f.stance, sieht: b.targetVisible, anteil: +b.expo.toFixed(2), abstand: b.target && Math.round(b.target.pos.distanceTo(f.pos)), tempo: +Math.hypot(f.vel.x, f.vel.z).toFixed(1) };
 }
+/** Wie gefährlich sind die Bots?  k Bots gegen einen Spieler, der steht, seitlich ausweicht (strafe) oder rennt (run).
+ *  Alle Zeiten ab dem ersten Bemerken.  D.danger({ d: 35, k: 3, strafe: true, diff: 'normal' }) */
+export function danger({ d = 35, k = 1, strafe = false, run = false, stance = 'stand', diff = 'normal', n = 16, max = 14, hp = 100, look = true, gun = null } = {}) {
+  if (G.soldiers.filter((b) => b.brain && b.alive).length < k) shots(3);
+  const P = G.player.s, W = P.weapons[0].constructor, crew = G.soldiers.filter((s) => s.brain && s.brain.k && s.team !== P.team).slice(0, k), others = G.soldiers.filter((s) => s !== P && !crew.includes(s)); if (crew.length < k) return 'zu wenige Gegner';
+  const keep = crew.map((b) => [b.brain.k, b.weapons[0]]), goal = G.match.assignGoal, upd = G.match.update, dmg = P.damage, al = others.map((o) => o.alive), res = []; let hurt = 0, hits = 0, head = 0, first = null;
+  P.damage = (a, b, i) => { if (first === null) first = G.time; hurt += a; hits++; if (i && i.zone === 'head') head++; };
+  G.match.assignGoal = (b) => ({ x: b.s.pos.x, z: b.s.pos.z, r: 4, hold: true, ttl: 99 }); G.match.update = () => {}; G.paused = true; for (const o of others) o.alive = false;
+  const log = [], stop = watchShots(log); let all = 0;
+  try {
+    for (let r = 0; r < n; r++) {
+      const F = field(d); if (!F) break; hurt = 0; first = null; P.alive = true; P.spawn(F.t.x, F.t.z, Math.atan2(F.t.x - F.a.x, F.t.z - F.a.z)); P.stance = stance;
+      crew.forEach((b, i) => {
+        const o = (i - (k - 1) / 2) * 5, q = G.nav.randomNear(F.a.x - Math.sin(F.w) * o, F.a.z + Math.cos(F.w) * o, 1.5);
+        b.alive = true; b.spawn(q.x, q.z, Math.atan2(-(F.t.x - q.x), -(F.t.z - q.z)) + (look ? 0 : Math.random() * 6)); b.brain.k = B.DIFF[diff]; b.brain.reset(); b.health = 100; b.grenades.frag = 0; b.weapons[0] = new W(gun || ['sturmgewehr', 'ak'][i % 2]); b.wi = -1; b.setWeapon(0); b.drawT = 0;   // spawn() gibt die eigene Ausrüstung zurück
+      });
+      const t0 = G.time, l0 = log.length; let seen = null, shot = null, dead = null;
+      while (G.time - t0 < max) {
+        const ph = Math.floor((G.time - t0) / (run ? 2.2 : 1.1)) % 2 ? 1 : -1, go = strafe || run; tick((s, dt) => s.move(dt, go ? -Math.sin(F.w) * ph : 0, go ? Math.cos(F.w) * ph : 0, run, false));
+        if (seen === null && crew.some((b) => b.brain.targetVisible)) seen = G.time; if (shot === null && log.length > l0) shot = G.time; if (hurt >= hp) { dead = G.time; break; }
+      }
+      all += log.length - l0; const s = seen ?? t0; res.push({ shot: shot && shot - s, hit: first && first - s, dead: dead && dead - s });
+    }
+  } finally { stop(); P.damage = dmg; G.match.update = upd; G.match.assignGoal = goal; others.forEach((o, i) => { o.alive = al[i]; }); crew.forEach((b, i) => { b.brain.k = keep[i][0]; b.weapons[0] = keep[i][1]; b.setWeapon(0); }); G.paused = false; }
+  const m = (q) => { const L = res.map((x) => x[q]).filter((x) => x != null); return L.length ? `${med(L).toFixed(1)} s (${L.length}/${res.length})` : '–'; };
+  return { d, k, diff, spieler: run ? 'rennt' : strafe ? 'weicht aus' : 'steht', schuss: m('shot'), treffer: m('hit'), tot: m('dead'), quote: pct(hits, all), kopf: pct(head, hits) };
+}
