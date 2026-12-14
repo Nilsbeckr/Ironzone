@@ -8,6 +8,7 @@ import { makePointFlag } from '../world/maps/common.js';
 import { rand } from '../core/utils.js';
 import { LootCrates, Zone } from './br.js';
 import { Learn } from '../ai/learn.js';
+import { Horde } from './horde.js';
 
 const NAMES = ['Müller', 'Schmidt', 'Wagner', 'Becker', 'Hoffmann', 'Krüger', 'Weber', 'Fischer', 'Schulz', 'Koch', 'Richter', 'Klein', 'Wolf',
   'Neumann', 'Schwarz', 'Zimmermann', 'Braun', 'Hartmann', 'Lange', 'Werner', 'Krause', 'Lehmann', 'Köhler', 'Maier', 'Huber', 'Kaiser', 'Fuchs',
@@ -62,6 +63,7 @@ export class Match {
       if (o.respawnsTeam) this.respawns = o.respawnsTeam.map((x) => (x < 0 ? Infinity : x));
     }
     if (this.mode === 'range') return;
+    if (this.mode === 'monster') { this.horde = G.horde = new Horde(this, o); return; }   // Monster-Modus: Gegner kommen in Wellen (horde.js)
     if (this.mode === 'br') { this.setupBR(); return; }
     if (this.mode === 'ffa') { this.setupFFA(); return; }
     // Bots erzeugen
@@ -82,7 +84,7 @@ export class Match {
   }
 
   /** Alle gegen alle: jeder Bot ist sein eigenes Team (wie im Battle Royale), volle Ausrüstung, Wiedereinstieg; wer zuerst das Abschusslimit erreicht, gewinnt */
-  get solo() { return this.mode === 'br' || this.mode === 'ffa'; }
+  get solo() { return this.mode === 'br' || this.mode === 'ffa' || this.mode === 'monster'; }
   setupFFA() {
     const o = this.opts, n = Math.max(3, Math.min(23, (o.ffaPlayers ?? 10) - 1));
     this.killLimit = o.ffaKills ?? Math.max(15, Math.min(30, (n + 1) * 2));
@@ -192,7 +194,7 @@ export class Match {
   spawnOptions(team) {
     const M = G.map;
     if (this.mode === 'br' || !M.bases) return [{ type: 'free', x: 0, z: 0, label: 'Start' }];   // Karten ohne Basen (Insel) auch im Testmodus
-    if (this.mode === 'ffa') return [{ type: 'safe', x: 0, z: 0, label: 'Sicherer Ort' }];
+    if (this.mode === 'ffa' || this.mode === 'monster') return [{ type: 'safe', x: 0, z: 0, label: 'Sicherer Ort' }];
     const out = [{ type: 'base', x: M.bases[team].x, z: M.bases[team].z, label: 'Basis' }];
     if (this.mode === 'conquest') for (const p of M.points) if (p.owner === team && !this.contested(p)) out.push({ type: 'point', x: p.x, z: p.z, label: p.name, p });
     return out;
@@ -206,6 +208,11 @@ export class Match {
       s.spawn(q.x, q.z, rand(0, 6.28));
       this.brKit(s);
       if (s.brain) s.brain.reset();
+      return;
+    }
+    if (this.mode === 'monster') {   // erster Einsatz am Startplatz der Karte (falls vorhanden), danach weit weg und außer Sicht der Gegner
+      const q = G.horde ? G.horde.spawnPoint() : !s.deaths && M.monsterStart ? M.monsterStart : this.ffaSpot(s);   // immer am Lagerfeuer
+      s.spawn(q.x, q.z, q.yaw ?? Math.atan2(q.x, q.z));
       return;
     }
     if (this.mode === 'ffa') {
@@ -231,6 +238,14 @@ export class Match {
   contested(p) { return p.contest; }
 
   onKill(victim, killer, info) {
+    if (this.mode === 'monster') {   // keine Tickets, kein Lernen der Bots, keine Killcam (die Todeskamera zeigt, wer dich erwischt hat)
+      if (killer && killer !== victim && killer.team !== victim.team) killer.kills++;
+      victim.respawnAt = victim.isPlayer ? G.time : Infinity;
+      if (G.hud && (victim.isPlayer || victim.monster)) G.hud.killfeed(killer, victim, info);
+      if (this.horde) this.horde.onKill(victim, killer, info);
+      if (victim.isPlayer && G.player) G.player.killer = killer && killer !== victim ? killer : null;
+      return;
+    }
     if (killer && killer !== victim) {
       if (killer.team !== victim.team) { killer.kills++; killer.score += info.zone === 'head' ? 150 : 100; }
       else killer.score -= 100;
@@ -260,7 +275,7 @@ export class Match {
       const dNext = Math.hypot(s.pos.x - nx, s.pos.z - nz), armed = !!s.weapons[0];
       // 1) außerhalb der aktuellen Zone, oder der Weg in den nächsten Kreis wird zeitlich knapp -> hinein
       const outNext = dNext > nr * 0.9, outNow = !Z.inside(s.pos.x, s.pos.z, 8), need = (dNext - nr * 0.9) / 4.2 + 20;
-      if (outNow || (outNext && (Z.state === 'shrink' || Z.t < need))) { const q = G.nav.randomNear(nx, nz, Math.max(4, nr * 0.6)); return { x: q.x, z: q.z, r: 4, ttl: Math.max(25, need + 10) }; }
+      if (outNow || (outNext && (Z.state === 'shrink' || Z.t < need))) { const q = G.nav.randomNear(nx, nz, Math.max(4, nr * 0.6)); return { x: q.x, z: q.z, r: 4, ttl: Math.max(25, need + 10), run: true }; }
       // 2) plündern: ohne Primärwaffe die nächste Kiste, mit Waffe gelegentlich eine nahe Kiste (Munition, Weste, Verband)
       // Kisten "reservieren": verschiedene Bots laufen verschiedene Kisten an (sonst treffen sich alle an derselben)
       const c = G.crates && G.crates.nearestClosed(s.pos.x, s.pos.z, armed ? 70 : 220, (k) => Z.inside(k.x, k.z, 5) && (!k.claim || k.claim === s || !k.claim.alive || G.time > k.claimT));
@@ -301,11 +316,26 @@ export class Match {
       const t = G.nav.randomNear(best.x, best.z, best.r * 0.8);
       return { x: t.x, z: t.z, r: 2.5, p: best };
     }
-    // TDM: zum nächsten bekannten Gegner bzw. zufällig über die Karte
-    let tgt = null, bd = Infinity;
-    for (const o of G.soldiers) if (o.alive && o.team !== s.team) { const d = o.pos.distanceTo(s.pos) + Math.random() * 40; if (d < bd) { bd = d; tgt = o; } }
-    const c = tgt ? G.nav.randomNear(tgt.pos.x, tgt.pos.z, 25) : G.nav.randomNear(0, 0, 60);
-    return { x: c.x, z: c.z, r: 4 };
+    // TDM und „Alle gegen alle“: Niemand weiß, wo der Gegner steht. Letzte Meldung des Teams – sonst die Karte abschnittsweise absuchen
+    const T = this.sweep || (this.sweep = { seen: new Map(), last: new Map(), cells: this._sectors() }), C = T.seen.get(s.team), now = G.time;
+    if (C && now - C.t < 20 && Math.random() < 0.6) { const c = G.nav.randomNear(C.x + rand(-12, 12), C.z + rand(-12, 12), 10); return { x: c.x, z: c.z, r: 4 }; }
+    if (!T.last.has(s.team)) T.last.set(s.team, new Map()); const V = T.last.get(s.team);
+    // lange kein Kontakt: grober Funkspruch (45 m genau), damit die Runde nicht einschläft
+    if (now - (C ? C.t : this.startT ?? (this.startT = now)) > 45 && Math.random() < 0.5) {
+      const L = G.soldiers.filter((o) => o.alive && o.team !== s.team); if (L.length) { const o = L[Math.floor(Math.random() * L.length)], a = Math.random() * 6.283, q = G.nav.randomNear(o.pos.x + Math.cos(a) * rand(15, 45), o.pos.z + Math.sin(a) * rand(15, 45), 8); return { x: q.x, z: q.z, r: 4 }; }
+    }
+    let best = null, bs = -Infinity;
+    for (const c of T.cells) { const d = Math.hypot(c.x - s.pos.x, c.z - s.pos.z); if (d < 12) continue; const v = Math.min(90, now - (V.get(c) ?? now - 90)) - d * 0.35 + Math.random() * 35; if (v > bs) { bs = v; best = c; } }
+    if (!best) { const c = G.nav.randomNear(0, 0, 60); return { x: c.x, z: c.z, r: 4 }; }
+    V.set(best, now); const c = G.nav.randomNear(best.x, best.z, 10); return { x: c.x, z: c.z, r: 4 };
+  }
+  /** Meldung eines Teams: hier wurde gerade ein Gegner gesehen */
+  contact(team, x, z) { if (this.mode !== 'tdm' && this.mode !== 'ffa') return; const T = this.sweep || (this.sweep = { seen: new Map(), last: new Map(), cells: this._sectors() }); T.seen.set(team, { x, z, t: G.time }); }
+  /** Karte in begehbare Abschnitte von etwa 36 m teilen (für die Suche nach Gegnern) */
+  _sectors() {
+    const b = G.map.bounds, out = [], S = 36;
+    for (let z = b.minZ + S / 2; z < b.maxZ; z += S) for (let x = b.minX + S / 2; x < b.maxX; x += S) { const q = G.nav.randomNear(x, z, 10); if (G.nav.walkableAt(q.x, q.z) && Math.hypot(q.x - x, q.z - z) < S * 0.7) out.push({ x: q.x, z: q.z }); }
+    return out;
   }
 
   update(dt) {
@@ -314,12 +344,13 @@ export class Match {
     const M = G.map;
     if (this.mode === 'range' && G.player) for (const w of G.player.s.weapons) { if (w) w.reserve = w.def.reserve; }
     if (this.mode === 'range' && G.player) { const g = G.player.s.grenades; g.frag = Math.max(g.frag, 2); g.smoke = Math.max(g.smoke, 1); }
+    if (this.mode === 'monster') { if (this.horde) this.horde.update(dt); return; }
     if (this.mode === 'br') {
       if (!(G.player && G.player.spawned)) return;   // alles startet, wenn der Spieler aufwacht
       // erste Platzierung der Bots, danach kein Respawn
       for (const s of G.soldiers) if (!s.alive && !s.isPlayer && s.respawnAt === 0) { s.respawnAt = Infinity; this.spawnSoldier(s); }   // alle wachen gleichzeitig auf (Schutzphase siehe spawnSoldier)
       // Ende der Schutzphase: niemand trägt Groll aus ihr mit (es konnte ja niemand verletzt werden)
-      if (this.safeUntil && !this.safeOver && G.time >= this.safeUntil) { this.safeOver = true; for (const s of G.soldiers) { s.lastThreat = null; if (s.brain) { s.brain.target = null; s.brain.threat = null; s.brain.targetVisible = false; } } }
+      if (this.safeUntil && !this.safeOver && G.time >= this.safeUntil) { this.safeOver = true; for (const s of G.soldiers) { s.lastThreat = null; if (s.brain) { s.brain.target = null; s.brain.alert = null; s.brain.aware.clear(); s.brain.targetVisible = false; } } }
       G.zone.update(dt); G.crates.update(dt);
       const alive = G.soldiers.filter((s) => s.alive);
       if (G.player && G.player.spawned && alive.length <= 1) { const w = alive[0]; if (w) w.place = 1; this.end(w ? w.team : -1); }

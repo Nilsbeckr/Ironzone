@@ -70,3 +70,33 @@ export function summary(res) {
   return { n, finMax: Math.max(...res.map((r) => r.fin)), finAvg: +(s((r) => r.fin) / n).toFixed(3), finOver3cm: res.filter((r) => r.fin > 0.03).length, penMax: Math.max(...res.map((r) => r.pen)), penAvg: +(s((r) => r.pen) / n).toFixed(3), penOver5cm: res.filter((r) => r.pen > 0.05).length,
     hopMax: Math.max(...res.map((r) => r.hop)), withHops: res.filter((r) => r.hops > 0).length, noSleep: res.filter((r) => r.sleep < 0).length, wakes: s((r) => r.wakes) };
 }
+
+// ---- Selbstdurchdringung und Gelenkwinkel (für die Kapsel-Kollision der Glieder)
+// Kapseln: [Punkt a, Punkt b, Radius]; Paare = nicht benachbarte Körperteile, die sich nicht durchdringen dürfen
+export const CAPS = { uaL: [3, 5, 0.055], faL: [5, 7, 0.045], uaR: [4, 6, 0.055], faR: [6, 8, 0.045], thL: [9, 11, 0.075], shL: [11, 13, 0.055], thR: [10, 12, 0.075], shR: [12, 14, 0.055],
+  torso: [15, 1, 0.13], abdo: [2, 15, 0.13], hips: [9, 10, 0.09], head: [0, 16, 0.1] };
+export const PAIRS = [['uaL', 'uaR'], ['uaL', 'faR'], ['faL', 'uaR'], ['faL', 'faR'], ['thL', 'thR'], ['thL', 'shR'], ['shL', 'thR'], ['shL', 'shR'],
+  ...['uaL', 'faL', 'uaR', 'faR'].flatMap((a) => ['thL', 'shL', 'thR', 'shR'].map((b) => [a, b])),
+  ['faL', 'torso'], ['faR', 'torso'], ['faL', 'abdo'], ['faR', 'abdo'], ['faL', 'hips'], ['faR', 'hips'], ['faL', 'head'], ['faR', 'head'], ['shL', 'torso'], ['shR', 'torso'], ['shL', 'abdo'], ['shR', 'abdo']];
+function segDist(p1, q1, p2, q2) {
+  const d1 = q1.clone().sub(p1), d2 = q2.clone().sub(p2), r = p1.clone().sub(p2), a = d1.dot(d1), e = d2.dot(d2), f = d2.dot(r), cl = (x) => Math.max(0, Math.min(1, x));
+  let s = 0, t = 0;
+  if (a > 1e-9 && e > 1e-9) { const c = d1.dot(r), b = d1.dot(d2), den = a * e - b * b; s = den > 1e-12 ? cl((b * f - c * e) / den) : 0; t = (b * s + f) / e; if (t < 0) { t = 0; s = cl(-c / a); } else if (t > 1) { t = 1; s = cl((b - c) / a); } }
+  else if (a > 1e-9) s = cl(-d1.dot(r) / a); else if (e > 1e-9) t = cl(f / e);
+  return p1.clone().addScaledVector(d1, s).distanceTo(p2.clone().addScaledVector(d2, t));
+}
+/** größte Durchdringung zweier Glieder (m) und welches Paar */
+export function overlap(r) {
+  let worst = 0, pair = '';
+  for (const [A, B] of PAIRS) { const a = CAPS[A], b = CAPS[B]; if ([a[0], a[1], b[0], b[1]].some((i) => r.cut.has(i))) continue;
+    const d = a[2] + b[2] - segDist(r.p[a[0]], r.p[a[1]], r.p[b[0]], r.p[b[1]]); if (d > worst) { worst = d; pair = A + '/' + B; } }
+  return [worst, pair];
+}
+/** Hüft- und Rumpfwinkel (rad) im Beckenrahmen: Beugung (+vor), Abspreizen (+außen) */
+export function angles(r) {
+  const P = r.p, R1 = P[10].clone().sub(P[9]).normalize(), mid = P[9].clone().add(P[10]).multiplyScalar(0.5), U1 = P[15].clone().sub(mid); U1.addScaledVector(R1, -U1.dot(R1)).normalize();
+  const F1 = new THREE.Vector3().crossVectors(U1, R1), out = {};
+  for (const [nm, hi, kn, sg] of [['L', 9, 11, -1], ['R', 10, 12, 1]]) { const a = P[kn].clone().sub(P[hi]).normalize(); out['hipFlex' + nm] = Math.atan2(a.dot(F1), -a.dot(U1)); out['hipAbd' + nm] = Math.asin(Math.max(-1, Math.min(1, a.dot(R1) * sg))); }
+  const s = P[1].clone().sub(P[15]).normalize(); out.spineFlex = Math.atan2(s.dot(F1), s.dot(U1)); out.spineSide = Math.asin(Math.max(-1, Math.min(1, s.dot(R1))));
+  return out;
+}

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { G } from '../core/context.js';
+import { mountLight } from '../game/night.js';
 import { Input } from '../core/input.js';
 import { buildGunModel, buildGrenadeModel } from '../combat/guns/index.js';
 import { clamp, lerp, gauss, rand } from '../core/utils.js';
@@ -119,6 +120,7 @@ export class ViewModel {
     this.sun = new THREE.DirectionalLight(0xffffff, 1.9); this.scene.add(this.sun, this.sun.target);
     this.fill = new THREE.DirectionalLight(0xbfd4ff, 0.5); this.fill.position.set(-1, 0.3, 1); this.scene.add(this.fill);
     this.flashLight = new THREE.PointLight(0xffa850, 0, 3, 2); this.scene.add(this.flashLight);
+    this.spill = new THREE.PointLight(0xfff1de, 0, 3, 2); this.spill.position.set(0.05, -0.02, -0.9); this.scene.add(this.spill);   // Nacht: Licht der Waffenlampe, von der Umgebung zurückgeworfen
     this.root = new THREE.Group(); this.scene.add(this.root);
     this.ret = reticleMesh(); this.scene.add(this.ret); this.retKind = null;
     this.pivot = new THREE.Group(); this.root.add(this.pivot);
@@ -185,10 +187,10 @@ export class ViewModel {
     const hl = this.arms.l.hand;
     let lhLocal = o.lh || ud.fore;
     if (!o.lh && parts.pump) lhLocal = ud.fore.clone().add(_hv.set(0, 0, o.pump));
-    const F = leftFrame(ud, model, lhLocal), Fq = frameQuat(D(F.x.clone()), D(F.y.clone()), _hq2);
+    const F = leftFrame(ud, model, lhLocal), Fx = F.free || F.x, Fq = frameQuat(D(F.x.clone()), D(F.y.clone()), _hq2);
     if (this.throwHand) {
       // Granate in der Hand: locker um die Kugel
-      hl.pose(0.034, { thumb: 0.3 }); hl.setFrame(_hv.copy(this.throwHand).addScaledVector(D(F.x.clone()).normalize(), -0.034), Fq); this.solveArm(this.arms.l, hl.wrist(_hw), _poleL); return;
+      hl.pose(0.034, { thumb: 0.3 }); hl.setFrame(_hv.copy(this.throwHand).addScaledVector(D(Fx.clone()).normalize(), -0.034), frameQuat(D(Fx.clone()), D(F.y.clone()))); this.solveArm(this.arms.l, hl.wrist(_hw), _poleL); return;
     }
     const home = leftFrame(ud, model).o, dist = F.o.distanceTo(home) - (o.lh ? 0 : 1);
     const wHome = 1 - THREE.MathUtils.smoothstep(dist, 0.015, 0.07);
@@ -198,15 +200,15 @@ export class ViewModel {
     let r = lerp(0.048, F.r, wHome), origin = W(F.o.clone()), q = Fq.clone();
     if (wHome < 1) {
       // frei: Handfläche am Zielpunkt, locker gekrümmt, gleiche Ausrichtung zur Waffe wie am Handschutz
-      const pd = D(F.x.clone()).normalize(), free = W(lhLocal.clone()).addScaledVector(pd, -0.048);
-      origin.lerp(free, 1 - wHome);
+      const pd = D(Fx.clone()).normalize(), free = W(lhLocal.clone()).addScaledVector(pd, -0.048);
+      origin.lerp(free, 1 - wHome); if (F.free) q.slerp(frameQuat(D(Fx.clone()), D(F.y.clone())), 1 - wHome);
     }
     if (wMag > 0) {
       const mo = W(_hv.set(mw.x, lhLocal.y, mw.z).clone()), mq = frameQuat(D(new THREE.Vector3(-1, 0, 0.2)), D(new THREE.Vector3(0, 1, 0)), _hq3);
       origin.lerp(mo, wMag); q.slerp(mq, wMag); r = lerp(r, 0.021, wMag);
     }
     if (o.lhR) r = lerp(r, o.lhR, o.lhRw ?? 1);
-    hl.pose(r, { thumb: F.thumb != null ? lerp(F.thumb, 0.55, 1 - wHome) : undefined, curl: lerp(lerp(F.curl ?? 1, 0.85, 1 - wHome), 1, wMag), palmDrop: (F.drop || 0) * wHome, thumbUp: F.thumbUp });
+    hl.pose(r, { thumb: F.thumb != null ? lerp(F.thumb, 0.55, 1 - wHome) : undefined, curl: lerp(lerp(F.curl ?? 1, 0.85, 1 - wHome), 1, wMag), palmDrop: (F.drop || 0) * wHome, thumbUp: F.thumbUp != null ? lerp(0.8, F.thumbUp, wHome) : undefined, palmBend: F.palmBend != null ? lerp(0.2, F.palmBend, wHome) : undefined });
     hl.setFrame(origin, q);
     this.solveArm(this.arms.l, hl.wrist(_hw), _poleL);
   }
@@ -222,6 +224,7 @@ export class ViewModel {
     let g = this.models.get(mk);
     if (!g) { g = buildGunModel(w.def.mesh || w.def.model, true, true, w.att); this.models.set(mk, g); }
     this.gun = g; this.pivot.add(g); this.def = w.def; this.w = w;
+    if (G.night) mountLight(g, w.def.mesh || w.def.model); if (g.userData.lightMesh) g.userData.lightMesh.visible = !!G.night; this.lightLens = G.night ? g.userData.lightLens || null : null;   // Monster-Modus: Lampe am Vorderschaft
     if (g.userData.sightZ === undefined) g.userData.sightZ = sightFront(g);
     // Leuchtabsehen: die Punkte im Modell (für Außenansichten) ausblenden, die Ego-Ansicht zeichnet das Absehen im Unendlichen
     g.traverse((o) => { if (o.userData.retDot) o.visible = false; });
@@ -347,6 +350,7 @@ export class ViewModel {
       // Umgebungslicht und Spiegelungen aus dem Himmel der Karte, in die Blickrichtung gedreht
       if (this.scene.environment !== A.envMap) { this.scene.environment = A.envMap; this.scene.environmentIntensity = G.scene.environmentIntensity * 1.25; this.hemi.intensity = 0; this.fill.intensity = 1.15; this.fill.color.set(0xd6e4ff); this.fill.position.set(-0.8, 0.9, 1.2); }   // leichte Aufhellung von der Kameraseite: die Waffe bleibt lesbar
       _e2.setFromQuaternion(G.camera.quaternion, 'YXZ'); this.scene.environmentRotation.set(-_e2.x, -_e2.y, -_e2.z, 'YXZ');
+      if (G.night) { this.fill.intensity = 0.05; const F = G.flashlight; this.spill.intensity = F ? F.k * 0.3 : 0; }   // nachts keine Aufhellung, nur das zurückgeworfene Lampenlicht
     }
     // --- Federn: Mausträgheit, Landung, Rückstoß
     this.lagS.v.y += -Input.mouse.dx * 0.0042 * (1 - s.adsT * 0.6);

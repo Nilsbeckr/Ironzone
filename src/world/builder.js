@@ -4,6 +4,7 @@ import { MAT, meshShape } from './physics.js';
 import { G } from '../core/context.js';
 import { SURF, surfFor, applySurface } from './surface.js';
 import { Flora } from './flora.js';
+import { weld } from '../core/weld.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const CHUNK = 48;
@@ -135,12 +136,14 @@ export class Builder {
   tree(x, z, s = 1, kind = 'pine') {
     const y = this.ground(x, z) - 0.15, R = this.rng;
     // Darstellung: Vegetationssystem (world/flora.js); hier nur Kollision und Sichtschutz
-    this.flora.add(kind === 'palm' ? 'palm' : kind === 'pine' ? 'pine' : 'oak', x, y, z, s, R() * 6.283, null);
+    this.flora.add(kind === 'palm' || kind === 'pine' || kind === 'dead' ? kind : 'oak', x, y, z, s, R() * 6.283, null);
     R(); R();   // (Zufallsfolge der Karten stabil halten)
     if (kind === 'pine') {
       const trunkH = 2.2 * s;
       this.world.addCyl(x, y, z, 0.185 * s, trunkH + 1, MAT.wood, { tag: 'tree', bullet: false });
       this.world.addCyl(x, y + trunkH * 0.6, z, 1.6 * s, 5.2 * s, MAT.foliage, { solid: false, bullet: false, leaf: true });
+    } else if (kind === 'dead') {   // kahler Baum: nur der Stamm hält auf und verdeckt
+      this.world.addCyl(x, y, z, 0.2 * s, 4.2 * s, MAT.wood, { tag: 'tree', bullet: false });
     } else if (kind === 'palm') {
       this.world.addCyl(x, y, z, 0.22 * s, 6 * s, MAT.wood, { tag: 'tree', bullet: false });
     } else {
@@ -653,7 +656,7 @@ export class Builder {
     const out = [];
     for (const [map, shadow] of [[this.chunks, true], [this.chunksNS, false]]) {
       for (const list of map.values()) {
-        const m = new THREE.Mesh(mergeGeoms(list), mat);
+        const m = new THREE.Mesh(weld(mergeGeoms(list)), mat);   // gleiche Ecken zusammenlegen: ~3,5× weniger Eckenberechnungen (Bild, Schatten, Verdeckung)
         for (const g of list) g.dispose();
         m.castShadow = shadow; m.receiveShadow = true;
         m.matrixAutoUpdate = false; m.updateMatrix();

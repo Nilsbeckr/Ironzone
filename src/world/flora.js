@@ -239,6 +239,42 @@ function makeOak(seed, lod) {
   return { bark: bark.build(), leaf: leaf.build() };
 }
 
+/** Abgestorbener Baum (Horrorwald): kahler, verdrehter, geneigter Stamm, knorrige Äste in zwei bis drei Ordnungen, abgebrochene Spitze;
+ *  an manchen Astenden hängen dunkle, verfilzte Flechtensträhnen */
+const BARK_DEAD = [0.16, 0.145, 0.13];
+function makeDead(seed, lod) {
+  const R = makeRng(seed), bark = new Geo(false), leaf = new Geo(true), seg = lod ? 5 : 8, Ht = 5.2 + R() * 2.6, K = lod ? 5 : 10;
+  const lx = (R() - 0.5) * 1.1, lz = (R() - 0.5) * 1.1, ph = R() * 6, pts = [], rad = [];
+  for (let k = 0; k <= K; k++) {
+    const t = k / K, y = t * Ht;
+    pts.push(V(lx * t * t * 1.4 + Math.sin(t * 5 + ph) * 0.14 * t, y, lz * t * t * 1.4 + Math.cos(t * 4.3 + ph) * 0.14 * t));
+    rad.push(0.3 * (1 - t) ** 0.85 + 0.035 + (k === 0 ? 0.13 : 0) + (lod ? 0 : 0.02 * Math.sin(t * 23 + ph)));
+  }
+  tube(bark, pts, rad, seg, mulc(BARK_DEAD, 0.75), BARK_DEAD);
+  // Wurzelanläufe
+  if (!lod) for (let j = 0; j < 4; j++) { const a = j / 4 * Math.PI * 2 + ph, o = V(Math.cos(a), 0, Math.sin(a)); tube(bark, [V(o.x * 0.12, 0.45, o.z * 0.12), V(o.x * 0.45, 0.12, o.z * 0.45), V(o.x * 0.85, -0.12, o.z * 0.85)], [0.13, 0.09, 0.03], 5, mulc(BARK_DEAD, 0.7)); }
+  const moss = (P, len) => {   // hängende Flechte: zwei gekreuzte Flächen nach unten
+    for (let k = 0; k < 2; k++) { const a = k * Math.PI / 2 + R(), side = V(Math.cos(a), 0, Math.sin(a)), d = 0.18 + R() * 0.12; card(leaf, P, side, V((R() - 0.5) * 0.2, -1, (R() - 0.5) * 0.2).normalize(), 0.42, len, [0, 0, 1, 1], V(side.z, 0.4, -side.x).normalize(), [d, d * 1.02, d * 0.9], [d * 0.7, d * 0.7, d * 0.62]); }
+  };
+  const branch = (P, dir, len, r, depth) => {
+    const n = lod ? 3 : 5, ps = [P.clone()], rs = [r], d = dir.clone();
+    let p = P.clone();
+    for (let i = 1; i <= n; i++) { d.add(V((R() - 0.5) * 0.7, (R() - 0.42) * 0.55, (R() - 0.5) * 0.7)).normalize(); p = p.clone().addScaledVector(d, len / n); ps.push(p); rs.push(r * (1 - i / n) * 0.85 + 0.01); }
+    tube(bark, ps, rs, lod ? 4 : 6, BARK_DEAD, mulc(BARK_DEAD, 1.12));
+    if (depth < (lod ? 1 : 2)) {
+      const kids = 2 + (R() < 0.45 ? 1 : 0);
+      for (let k = 0; k < kids; k++) { const j = 1 + Math.floor(R() * (n - 1)), nd = d.clone().add(V((R() - 0.5) * 1.5, R() * 0.5 - 0.1, (R() - 0.5) * 1.5)).normalize(); branch(ps[j], nd, len * (0.42 + R() * 0.22), rs[j] * 0.75, depth + 1); }
+    } else if (!lod && R() < 0.45) moss(p, 0.7 + R() * 1.1);
+  };
+  const nb = lod ? 4 : 7;
+  for (let b = 0; b < nb; b++) {
+    const t = 0.35 + b / nb * 0.6, i = Math.round(t * K), a = b * 2.39 + R() * 0.7, dir = V(Math.cos(a), 0.25 + R() * 0.7, Math.sin(a)).normalize();
+    branch(pts[i], dir, (2.8 - t * 1.5) * (0.75 + R() * 0.45), rad[i] * 0.62, 0);
+  }
+  moss(pts[Math.round(K * 0.6)].clone().add(V(0.2, 0, 0)), 0.9);   // immer mindestens eine Fläche (Laubgeometrie nie leer)
+  return { bark: bark.build(), leaf: leaf.build() };
+}
+
 /** Palme: gebogener Stamm, Wedel als nach unten gebogene Bänder */
 function makePalm(seed, lod) {
   const R = makeRng(seed), bark = new Geo(false), leaf = new Geo(true);
@@ -288,6 +324,7 @@ const KINDS = {
   oak: { make: makeOak, variants: 3, tex: 'oak', surf: SURF.bark, rough: 0.72 },
   palm: { make: makePalm, variants: 2, tex: 'palm', surf: SURF.bark, rough: 0.6 },
   bush: { make: makeBush, variants: 3, tex: 'bush', surf: SURF.bark, rough: 0.74 },
+  dead: { make: makeDead, variants: 4, tex: 'pine', surf: SURF.bark, rough: 0.9 },
 };
 const GEOS = {}, MATS = {};
 function geos(kind, variant, lod) {
@@ -295,15 +332,30 @@ function geos(kind, variant, lod) {
   if (!GEOS[k]) GEOS[k] = KINDS[kind].make(100 + variant * 31 + kind.length * 7, lod);
   return GEOS[k];
 }
+/** Laubflächen als Stichproben für die Sicht der Gegner (ai/vision.js): je vier Werte – Abstand vom Stamm, Höhe, Fläche, waagerechter Anteil der Normale.
+ *  Durchsichtige Stellen der Blatttextur zählen nicht mit. */
+export function leafSamples(kind, variant) {
+  const g = geos(kind, variant, false).leaf, P = g.attributes.position, T = g.attributes.uv, I = g.index, img = textures()[KINDS[kind].tex].image, out = [], A = V(), B = V(), C = V(), U = V(), W = V(), N = V();
+  for (let i = 0; i < I.count; i += 3) {
+    const a = I.getX(i), b = I.getX(i + 1), c = I.getX(i + 2); A.fromBufferAttribute(P, a); B.fromBufferAttribute(P, b); C.fromBufferAttribute(P, c);
+    N.crossVectors(U.subVectors(B, A), W.subVectors(C, A)); const area = N.length() / 2; if (area < 1e-6) continue; const nh = Math.hypot(N.x, N.z) / (area * 2), n = Math.max(2, Math.ceil(Math.sqrt(area / 0.012)));
+    for (let p = 0; p < n; p++) for (let q = 0; q < n - p; q++) {
+      const u = (p + 1 / 3) / n, v = (q + 1 / 3) / n, w = 1 - u - v, tu = T.getX(a) * w + T.getX(b) * u + T.getX(c) * v, tv = T.getY(a) * w + T.getY(b) * u + T.getY(c) * v;
+      const ix = Math.min(img.width - 1, Math.max(0, Math.floor(tu * img.width))), iy = Math.min(img.height - 1, Math.max(0, Math.floor(tv * img.height))); if (img.data[(iy * img.width + ix) * 4 + 3] < 110) continue;
+      const x = A.x * w + B.x * u + C.x * v, y = A.y * w + B.y * u + C.y * v, z = A.z * w + B.z * u + C.z * v; out.push(Math.hypot(x, z), y, area * 2 / (n * (n + 1)), nh);
+    }
+  }
+  return out;
+}
 const TRUNKS = {};
 /** Stammform für Treffer (ohne Krone und dünne Äste), je Art und Variante einmal */
-function trunkShape(kind, variant) { const k = kind + variant, top = kind === 'oak' ? 2.75 : 99; return TRUNKS[k] || (TRUNKS[k] = meshShape(geos(kind, variant, false).bark, (a, b, c) => Math.max(a, b, c) < top)); }
-const WIND_PARS = 'uniform float uFloraTime; uniform vec2 uFloraWind;\n';
+function trunkShape(kind, variant) { const k = kind + variant, top = kind === 'oak' ? 2.75 : kind === 'dead' ? 3.6 : 99; return TRUNKS[k] || (TRUNKS[k] = meshShape(geos(kind, variant, false).bark, (a, b, c) => Math.max(a, b, c) < top)); }
+const WIND_PARS = 'uniform float uFloraTime; uniform vec2 uFloraWind;\n#ifdef USE_BATCHING\n#define FLORA_IM batchingMatrix\n#else\n#define FLORA_IM instanceMatrix\n#endif\n';
 const WIND_VERT = (leaf) => `
-  { vec4 ip = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0); float ph = ip.x * 0.13 + ip.z * 0.17;
+  { vec4 ip = FLORA_IM * vec4(0.0, 0.0, 0.0, 1.0); float ph = ip.x * 0.13 + ip.z * 0.17;
     float hy = max(transformed.y, 0.0);
     float sway = sin(uFloraTime * 1.15 + ph) * 0.6 + sin(uFloraTime * 2.3 + ph * 1.7) * 0.3;
-    vec2 wl = (vec4(uFloraWind.x, 0.0, uFloraWind.y, 0.0) * instanceMatrix).xz;     // Wind im Koordinatensystem der Pflanze
+    vec2 wl = (vec4(uFloraWind.x, 0.0, uFloraWind.y, 0.0) * FLORA_IM).xz;     // Wind im Koordinatensystem der Pflanze
     transformed.xz += wl * sway * 0.0042 * hy * hy;
     ${leaf ? `float fl = sin(uFloraTime * 4.3 + transformed.x * 2.9 + transformed.z * 2.3 + transformed.y * 1.7 + ph);
     transformed += normal * fl * 0.018 * length(uFloraWind) * min(1.0, hy * 0.5);
@@ -340,36 +392,37 @@ export class Flora {
   /** Pflanze vormerken: kind = pine | oak | palm | bush; tint = Farbstich des Laubs (THREE.Color oder null) */
   add(kind, x, y, z, s, rot, tint) { this.items.push({ kind, x, y, z, s, rot, tint, v: this.items.length }); }
 
+  /** Performance: je Pflanzenart ein BatchedMesh für Rinde und je eines für nahes/fernes Laub – alle Varianten und Detailstufen
+   *  in einem Zeichenaufruf (Multi-Draw), Sichtprüfung je Pflanze. Vorher: eine Instanzgruppe je Kachel, Art und Variante (Hunderte Aufrufe). */
   finish(scene, far = 400, world = null) {
-    this.scene = scene; this.far = far;
-    const map = new Map();
+    this.scene = scene; this.far = far; this.batches = []; this.lodN = 0;
+    const byKind = new Map();
     for (const it of this.items) {
-      const variant = Math.floor(Math.abs(Math.sin(it.x * 12.9898 + it.z * 78.233) * 43758.5453) % 1 * KINDS[it.kind].variants);
-      const key = Math.floor(it.x / CHUNK) + ',' + Math.floor(it.z / CHUNK) + ',' + it.kind + ',' + variant;
-      if (!map.has(key)) map.set(key, { kind: it.kind, variant, list: [] });
-      map.get(key).list.push(it);
+      it.variant = Math.floor(Math.abs(Math.sin(it.x * 12.9898 + it.z * 78.233) * 43758.5453) % 1 * KINDS[it.kind].variants);
+      if (!byKind.has(it.kind)) byKind.set(it.kind, []);
+      byKind.get(it.kind).push(it);
     }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V(), s = V(), c = new THREE.Color(), R = makeRng(4242);
-    for (const grp of map.values()) {
-      const mats = materials(grp.kind), n = grp.list.length, entry = { c: V(), r: 0, hi: [], lo: [] };
-      const mk = (geo, mat, shadow) => { const im = new THREE.InstancedMesh(geo, mat, n); im.castShadow = shadow; im.receiveShadow = true; if (mat.alphaTest > 0) im.userData.noAO = true; return im; };
-      const gh = geos(grp.kind, grp.variant, false), gl = geos(grp.kind, grp.variant, true);
-      const meshes = [mk(gh.bark, mats.bark, true), mk(gh.leaf, mats.leaf, true), mk(gl.bark, mats.bark, true), mk(gl.leaf, mats.leafLo, true)];
-      grp.list.forEach((it, i) => {
+    const count = (gs, k) => gs.reduce((a, g) => [a[0] + g[k].attributes.position.count, a[1] + g[k].index.count], [0, 0]);
+    for (const [kind, list] of byKind) {
+      const K = KINDS[kind], mats = materials(kind), n = list.length, hiG = [], loG = [];
+      for (let v = 0; v < K.variants; v++) { hiG.push(geos(kind, v, false)); loG.push(geos(kind, v, true)); }
+      const [bv, bi] = count([...hiG, ...loG], 'bark'), [hv, hi] = count(hiG, 'leaf'), [lv, li] = count(loG, 'leaf');
+      const bark = new THREE.BatchedMesh(n, bv, bi, mats.bark), leafHi = new THREE.BatchedMesh(n, hv, hi, mats.leaf), leafLo = new THREE.BatchedMesh(n, lv, li, mats.leafLo);
+      const idB = [...hiG, ...loG].map((g) => bark.addGeometry(g.bark)), idH = hiG.map((g) => leafHi.addGeometry(g.leaf)), idL = loG.map((g) => leafLo.addGeometry(g.leaf));
+      for (const it of list) {
         q.setFromAxisAngle(UP, it.rot); p.set(it.x, it.y, it.z); s.set(it.s, it.s * (0.92 + R() * 0.16), it.s); m.compose(p, q, s);
-        if (world && grp.kind !== 'bush') world.addMesh(trunkShape(grp.kind, grp.variant), MAT.wood, { tag: 'tree' }, { x: it.x, y: it.y, z: it.z, s: it.s, sy: s.y, rot: it.rot });   // Treffer am sichtbaren Stamm
+        if (world && kind !== 'bush') world.addMesh(trunkShape(kind, it.variant), MAT.wood, { tag: 'tree' }, { x: it.x, y: it.y, z: it.z, s: it.s, sy: s.y, rot: it.rot });   // Treffer am sichtbaren Stamm
         const v = 0.86 + R() * 0.26, hue = R();
-        for (let k = 0; k < 4; k++) {
-          meshes[k].setMatrixAt(i, m);
-          if (k % 2) { c.setRGB(v * (0.92 + hue * 0.2), v, v * (0.82 + (1 - hue) * 0.2)); if (it.tint) c.multiply(it.tint); } else c.setRGB(v, v * 0.98, v * 0.95);
-          meshes[k].setColorAt(i, c);
-        }
-        entry.c.add(p);
-      });
-      entry.c.multiplyScalar(1 / n);
-      for (const it of grp.list) entry.r = Math.max(entry.r, Math.hypot(it.x - entry.c.x, it.z - entry.c.z) + 4 * it.s);
-      meshes.forEach((im, k) => { im.computeBoundingSphere(); im.visible = false; scene.add(im); (k < 2 ? entry.hi : entry.lo).push(im); });
-      this.chunks.push(entry);
+        it.ib = bark.addInstance(idB[K.variants + it.variant]); it.ih = leafHi.addInstance(idH[it.variant]); it.il = leafLo.addInstance(idL[it.variant]);
+        bark.setMatrixAt(it.ib, m); leafHi.setMatrixAt(it.ih, m); leafLo.setMatrixAt(it.il, m);
+        c.setRGB(v, v * 0.98, v * 0.95); bark.setColorAt(it.ib, c);
+        c.setRGB(v * (0.92 + hue * 0.2), v, v * (0.82 + (1 - hue) * 0.2)); if (it.tint) c.multiply(it.tint); leafHi.setColorAt(it.ih, c); leafLo.setColorAt(it.il, c);
+        leafHi.setVisibleAt(it.ih, false); it.hi = false; it.vis = true;
+      }
+      for (const b of [bark, leafHi, leafLo]) { b.castShadow = true; b.receiveShadow = true; scene.add(b); }
+      leafHi.userData.noAO = leafLo.userData.noAO = true;
+      this.batches.push({ kind, list, bark, leafHi, leafLo, idB, nv: K.variants });
     }
     this.items = [];
     return this;
@@ -379,11 +432,14 @@ export class Flora {
     floraTime.value = time;
     const w = G.wind || { x: 0, z: 0 }; windU.value.set(w.x * 0.35 + 0.3, w.z * 0.35 + 0.15);
     if (G.atmo) { sunU.value.copy(G.atmo.sunDir); sunColU.value.copy(G.atmo.sunCol); }
-    for (const e of this.chunks) {
-      const d = Math.hypot(e.c.x - cam.x, e.c.z - cam.z) - e.r;
-      const hi = d < (HI_DIST[G.settings.quality] || 0), vis = d < this.far;
-      for (const m of e.hi) m.visible = vis && hi;
-      for (const m of e.lo) m.visible = vis && !hi;
+    if ((this.lodN++ % 6) !== 0) return;   // Detailstufen nur alle sechs Bilder prüfen
+    const hiD = HI_DIST[G.settings.quality] || 0, far = this.far;
+    for (const b of this.batches) for (const it of b.list) {
+      const d = Math.hypot(it.x - cam.x, it.z - cam.z) - 4 * it.s, vis = d < far, hi = vis && d < hiD;
+      if (hi === it.hi && vis === it.vis) continue;   // nur Änderungen schreiben (jede Änderung erzwingt neues Sortieren)
+      if (hi !== it.hi) b.bark.setGeometryIdAt(it.ib, b.idB[(hi ? 0 : b.nv) + it.variant]);
+      if (vis !== it.vis) b.bark.setVisibleAt(it.ib, vis);
+      it.hi = hi; it.vis = vis; b.leafHi.setVisibleAt(it.ih, hi); b.leafLo.setVisibleAt(it.il, vis && !hi);
     }
   }
 }

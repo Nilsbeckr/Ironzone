@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { G } from './core/context.js';
+import './core/shaderopt.js';   // globale Shader-Abkürzungen (vor dem ersten Kompilieren)
 import { Input, ACTIONS } from './core/input.js';
 import { Audio } from './core/audio.js';
 import { Effects } from './combat/effects.js';
@@ -17,6 +18,7 @@ import { Player } from './actors/player.js';
 import { RADIUS } from './actors/soldier.js';
 import { NavGrid } from './ai/navgrid.js';
 import { Match, BOT_LOADOUT } from './game/match.js';
+import { build as buildVision } from './ai/vision.js';
 import { AMMO } from './combat/ballistics.js';
 import { BR_LOOKS } from './core/camo.js';
 import { HUD } from './ui/hud.js';
@@ -32,6 +34,7 @@ import { preloadSkies } from './world/sky.js';
 import { setLod } from './actors/body.js';
 import { renderLoadout, Hotbar, InventoryScreen } from './ui/inventory.js';
 import { StartMenu, confirmButton } from './ui/startmenu.js';
+import { nightEnv, Flashlight, setLensGlow } from './game/night.js';
 
 const $ = (id) => document.getElementById(id);
 const surfacesReady = Promise.all([preloadSurfaceImages(), preloadSkies()]);
@@ -60,9 +63,15 @@ const camera = G.camera = new THREE.PerspectiveCamera(G.settings.fov, innerWidth
 // Interne Auflösung je Qualitätsstufe begrenzen (Retina-Displays: 4x Pixel kosten sonst sehr viel)
 const DPR_CAP = [1, 1.25, 1.5, 2];
 G.slowK = 1;
-const dyn = G.dyn = { k: Math.max(0.55, Math.min(1, +G.settings.dynK || 1)), t: [], sum: 0, cool: 0, calm: 0, block: 0, from: 0, fails: 0, tries: 0, ups: 0, stuck: false };   // automatische Auflösung (siehe dynRes)
+// Obergrenze: bei genug Reserve bis zur vollen Bildschirmauflösung (Retina), auch über die Grenze der Qualitätsstufe hinaus
+const kMax = () => Math.max(1, Math.min(1.4, devicePixelRatio / (DPR_CAP[G.settings.quality] ?? 1.5)));
+const dyn = G.dyn = { k: Math.max(0.8, Math.min(kMax(), +G.settings.dynK || 1)),   // gespeicherter Wert nie unter 0,8: ein einmal gedrosselter Lauf (Hintergrund, Stromsparen) soll nicht dauerhaft unscharf machen
+  t: [], sum: 0, cool: 0, calm: 0, block: 0, from: 0, fails: 0, tries: 0, ups: 0, stuck: false };   // automatische Auflösung (siehe dynRes)
 function resize() {
-  renderer.setPixelRatio(Math.min(devicePixelRatio, DPR_CAP[G.settings.quality] ?? 1.5) * G.settings.rscale * (G.settings.dynres !== false ? dyn.k : 1));
+  // Szene intern in der (automatisch geregelten) Auflösung, Ausgabe immer in voller Bildschirmschärfe: der letzte Nachbearbeitungsschritt skaliert hoch (post.js)
+  // (eigene Hochskalierung nur bei deutlichem Abstand: bis 80 % ist die Skalierung des Browsers gleich gut und kostet nichts extra)
+  const ipr = Math.min(devicePixelRatio, DPR_CAP[G.settings.quality] ?? 1.5) * G.settings.rscale * (G.settings.dynres !== false ? dyn.k : 1), nat = Math.min(devicePixelRatio, 2), out = G.settings.quality > 0 && ipr < nat * 0.8 ? nat : ipr;
+  post.ipr = Math.min(ipr, out); renderer.setPixelRatio(out);
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   if (G.player) { G.player.vmCam.aspect = camera.aspect; G.player.vmCam.updateProjectionMatrix(); }
@@ -80,7 +89,7 @@ if (!params.has('test')) try { Object.assign(menuState, JSON.parse(localStorage.
 if (!PRIMARIES.includes(menuState.loadout)) menuState.loadout = 'sturmgewehr';
 if (!SECONDARIES.includes(menuState.secondary)) menuState.secondary = 'pistole';
 const saveMenu = () => { if (!params.has('test')) try { localStorage.setItem(MENU_KEY, JSON.stringify(menuState)); } catch (e) { /* egal */ } };
-const MODES = [['conquest', 'Eroberung'], ['tdm', 'Team-Deathmatch'], ['ffa', 'Alle gegen alle'], ['br', 'Battle Royale'], ['range', 'Schießstand']];
+const MODES = [['conquest', 'Eroberung'], ['tdm', 'Team-Deathmatch'], ['ffa', 'Alle gegen alle'], ['br', 'Battle Royale'], ['monster', 'Monster'], ['range', 'Schießstand']];
 const DIFFS = [['leicht', 'Leicht'], ['normal', 'Normal'], ['schwer', 'Schwer'], ['elite', 'Elite']];
 function chips(el, list, key, extra) {
   el.innerHTML = '';
@@ -97,6 +106,7 @@ const MODE_INFO = {
   tdm: { d: 'Zwei Teams, offenes Gefecht: Wer zuerst das Abschusslimit erreicht, gewinnt.', m: '2 Teams · 15 Minuten', i: '<path d="M8 32 30 10"/><path d="M26 8h6v6"/><path d="M32 32 10 10"/><path d="M8 14V8h6"/><path d="M6 34l6-6M34 34l-6-6"/>' },
   br: { d: 'Bis zu 100 Spieler auf der Insel Sturmhaken. Waffen liegen in Kisten, die Zone schrumpft – nur einer überlebt.', m: 'Jeder gegen jeden', i: '<circle cx="20" cy="20" r="15" stroke-dasharray="4 3"/><circle cx="22" cy="18" r="7"/><path d="M22 18h.01"/>' },
   ffa: { d: 'Keine Teams, jeder kämpft für sich mit voller Ausrüstung. Du setzt immer weit weg und außer Sicht der Gegner ein. Wer zuerst das Abschusslimit erreicht, gewinnt.', m: 'Jeder gegen jeden · 10 Minuten', i: '<circle cx="20" cy="20" r="5"/><circle cx="8" cy="9" r="3"/><circle cx="32" cy="9" r="3"/><circle cx="8" cy="31" r="3"/><circle cx="32" cy="31" r="3"/><path d="M11 12l5 5M29 12l-5 5M11 28l5-5M29 28l-5-5"/>' },
+  monster: { d: 'Nacht. Licht gibt nur die Lampe an deiner Waffe. Zombies schlurfen, rennen und kriechen in Wellen auf dich zu und beißen, dazwischen große, vielbeinige Monster, die ihr Opfer zerreißen. Überlebe alle Wellen.', m: 'Allein · Wellen · Nacht', i: '<path d="M12 30c-2-6-1-13 8-16 9 3 10 10 8 16"/><path d="M15 21h.01M25 21h.01"/><path d="M16 27l2 2 2-2 2 2 2-2"/><path d="M8 8l5 6M32 8l-5 6M20 4v6"/>' },
   range: { d: 'Ballistik ausprobieren: Ziele von 25 bis 500 m, Durchschuss-Station, Flugbahnen und Messwerte.', m: 'Training', i: '<circle cx="20" cy="20" r="14"/><circle cx="20" cy="20" r="8"/><circle cx="20" cy="20" r="2"/><path d="M20 2v6M20 32v6M2 20h6M32 20h6"/>' },
 };
 function modeCards() {
@@ -121,7 +131,7 @@ function renderMenu() {
   modeCards();
   chips($('diff-chips'), DIFFS, 'diff');
   chips($('team-chips'), [[0, 'Blau', 'blue'], [1, 'Rot', 'red']], 'team');
-  $('team-chips').parentElement.style.display = menuState.mode === 'br' || menuState.mode === 'ffa' ? 'none' : '';   // Battle Royale und Alle gegen alle: keine Teams
+  $('team-chips').parentElement.style.display = menuState.mode === 'br' || menuState.mode === 'ffa' || menuState.mode === 'monster' ? 'none' : '';   // Battle Royale und Alle gegen alle: keine Teams
   const cards = $('map-cards'); cards.innerHTML = '';
   const avail = MAPS.filter((m) => m.modes.includes(menuState.mode));
   if (!avail.find((m) => m.id === menuState.map)) menuState.map = avail[0].id;
@@ -131,7 +141,7 @@ function renderMenu() {
     c.onclick = () => { menuState.map = m.id; G.audio.init(); G.audio.ui(); renderMenu(); };
     cards.appendChild(c);
   }
-  const range = menuState.mode === 'range';
+  const range = menuState.mode === 'range' || menuState.mode === 'monster';   // Monster-Modus: die Zahl der Gegner bestimmen die Wellen
   $('bots').disabled = range; $('bots').parentElement.style.opacity = range ? 0.4 : 1;
   botsLabel();
   renderAdvanced();
@@ -141,7 +151,7 @@ function renderMenu() {
 /** Gefechtseinstellungen: Teamtabelle (Zeilen = Einstellung, Spalten = Blau / Rot) und allgemeine Regeln.
  *  Waffenlisten: [] = Standardausstattung, sonst die angehakten Waffen; ['-'] = nichts angehakt: das Team bekommt keine Waffe dieser Art
  *  (ohne Seitenwaffe trägt jeder Bot ein Messer, ganz ohne Auswahl nur das Messer). */
-const ADV_DEF = { botsRed: null, reBlue: 'auto', reRed: 'auto', respawnDelay: 6, killLimit: 'auto', timeLimit: 'auto', ff: false, allyDiff: 'same', wBlue: [], wRed: [], sBlue: [], sRed: [] };
+const ADV_DEF = { botsRed: null, reBlue: 'auto', reRed: 'auto', respawnDelay: 6, killLimit: 'auto', timeLimit: 'auto', ff: false, allyDiff: 'same', wBlue: [], wRed: [], sBlue: [], sRed: [], monLives: 3, monWaves: 10, monBig: 'normal' };
 for (const [k, v] of Object.entries(ADV_DEF)) if (menuState[k] === undefined) menuState[k] = Array.isArray(v) ? [] : v;
 for (const k of ['sBlue', 'sRed']) if (!Array.isArray(menuState[k])) menuState[k] = menuState[k] && menuState[k] !== 'mix' ? [menuState[k]] : [];   // ältere Speicherstände: eine Seitenwaffe oder 'mix'
 const DEF_P = PRIMARIES.filter((id) => BOT_LOADOUT.includes(id)), DEF_S = ['pistole', 'revolver'];   // was die Bots ohne eigene Auswahl tragen
@@ -189,9 +199,19 @@ function renderAdvanced() {
   const box = $('adv'); if (!box) return;
   const sc = box.closest('.body'), top = sc ? sc.scrollTop : 0, fk = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
   const m = menuState, mode = m.mode, team = mode === 'conquest' || mode === 'tdm', ffa = mode === 'ffa';
-  box.parentElement.style.display = team || ffa ? '' : 'none';
+  box.parentElement.style.display = team || ffa || mode === 'monster' ? '' : 'none';
   $('play-row').style.display = team ? 'none' : '';   // Teamgrößen, Können und Teamwahl stehen bei Teamspielen in der Tabelle
   box.innerHTML = '';
+  if (mode === 'monster') {   // Monster-Modus: nur Leben, Wellen und wie oft die großen Monster kommen (Stärke der Horde = Schwierigkeit)
+    const rules = document.createElement('div'); rules.className = 'rules'; rules.innerHTML = '<h5>Monster-Modus</h5>'; box.appendChild(rules);
+    const field = (title, list, key) => { const f = document.createElement('div'); f.className = 'afield'; f.innerHTML = `<h4>${title}</h4>`; const c = document.createElement('div'); c.className = 'chips'; f.appendChild(c); advChips(c, list, key); rules.appendChild(f); };
+    field('Leben', [[1, '1'], [3, '3'], [5, '5'], [-1, 'unbegrenzt']], 'monLives');
+    field('Wellen bis zum Sieg', [[5, '5'], [10, '10'], [20, '20'], [-1, 'endlos']], 'monWaves');
+    field('Große Monster', [['wenig', 'selten'], ['normal', 'jede 2. Welle'], ['viel', 'jede Welle']], 'monBig');
+    playSum(); requestAnimationFrame(() => { if (sc) sc.scrollTop = top; });
+    if (fk) { const f = [...box.querySelectorAll('[data-k]')].find((e) => e.dataset.k === fk); if (f) f.focus({ preventScroll: true }); }
+    return;
+  }
   // ---- Teamtabelle: eine Spalte je Team (Alle gegen alle: eine Spalte für die Gegner)
   const cols = team ? [{ t: 0, n: 'Blau', c: 'blue', w: 'wBlue', s: 'sBlue', re: 'reBlue' }, { t: 1, n: 'Rot', c: 'red', w: 'wRed', s: 'sRed', re: 'reRed' }] : [{ t: 1, n: 'Gegner', c: 'red', w: 'wRed', s: 'sRed' }];
   const tt = document.createElement('div'); tt.className = 'tt'; tt.style.setProperty('--n', cols.length); box.appendChild(tt);
@@ -297,6 +317,7 @@ function syncSettingsUI() {
   $('fov').value = s.fov; $('fov-val').textContent = s.fov + '°';
   $('vol').value = s.vol; $('vol-val').textContent = Math.round(s.vol * 100) + '%';
   $('quality').value = s.quality; $('rscale').value = s.rscale; $('invert').checked = s.invert; $('aimassist').checked = s.aimAssist !== false; $('dynres').checked = s.dynres !== false;
+  $('fpst').value = String(s.fps || 60); $('showfps').checked = !!s.showFps; $('fpsbox').classList.toggle('hidden', !s.showFps);
 }
 $('sens').oninput = (e) => { G.settings.sens = +e.target.value; syncSettingsUI(); saveSettings(); };
 $('fov').oninput = (e) => { G.settings.fov = +e.target.value; syncSettingsUI(); saveSettings(); };
@@ -306,6 +327,8 @@ $('rscale').onchange = (e) => { G.settings.rscale = +e.target.value; resize(); s
 $('invert').onchange = (e) => { G.settings.invert = e.target.checked; saveSettings(); };
 $('dynres').onchange = (e) => { G.settings.dynres = e.target.checked; dyn.k = 1; dyn.stuck = false; dyn.block = dyn.from = dyn.fails = dyn.ups = 0; resize(); saveSettings(); };
 $('aimassist').onchange = (e) => { G.settings.aimAssist = e.target.checked; saveSettings(); };
+$('fpst').onchange = (e) => { G.settings.fps = +e.target.value; dyn.stuck = false; dyn.block = dyn.from = dyn.fails = dyn.ups = 0; saveSettings(); };
+$('showfps').onchange = (e) => { G.settings.showFps = e.target.checked; syncSettingsUI(); saveSettings(); };
 /** Steuerung: jede Aktion mit zwei Belegungen; Klick auf ein Feld, dann Taste oder Maustaste drücken (Esc bricht ab, Entf löscht) */
 function renderKeys() {
   const box = $('keys-list'); if (!box) return;
@@ -367,7 +390,7 @@ function applyShadows() {
   if (!sun) return;
   const q = G.settings.quality;
   renderer.shadowMap.enabled = q > 0;
-  sun.castShadow = q > 0;
+  sun.castShadow = q > 0 && !G.night;   // nachts wirft nur die Waffenlampe Schatten
   const size = q >= 3 ? 4096 : q === 2 ? 3072 : 2048, ext = q >= 3 ? 72 : q === 2 ? 64 : 58;
   if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
   sun.shadow.mapSize.set(size, size);
@@ -410,7 +433,9 @@ function startMatch(test = false) {
     const map = def.build();
     G.map = map;
     G.wind = map.wind || { x: 0, z: 0 };
-    setupEnv(map.env, map);
+    G.night = menuState.mode === 'monster';   // Monster-Modus: immer Nacht, Licht nur aus der Waffenlampe
+    setupEnv(G.night ? nightEnv(map.env, map) : map.env, map);
+    G.flashlight = G.night ? new Flashlight(G.scene, G.settings.quality) : null; G.horde = null;
     G.audio.setEnvironment(map.id);
     const chunks = map.builder.finish(G.scene, map.env.fogFar * 1.3);
     // große Karten: weit entfernte Kacheln (im Nebel) gar nicht erst zeichnen; Kleinkram ohne Schatten früher ausblenden
@@ -429,16 +454,18 @@ function startMatch(test = false) {
     const mode = menuState.mode;
     if (mode === 'ffa' && params.has('bots')) menuState.ffaPlayers = +params.get('bots');
     const A = advOpts(mode);
-    G.match = new Match({ mode, brPlayers: menuState.brPlayers, ffaPlayers: menuState.ffaPlayers ?? 10, botsPerTeam: menuState.bots, difficulty: menuState.diff, playerTeam: menuState.team, ...A });
+    G.match = new Match({ mode, brPlayers: menuState.brPlayers, ffaPlayers: menuState.ffaPlayers ?? 10, botsPerTeam: menuState.bots, difficulty: menuState.diff, playerTeam: menuState.team, ...A,
+      lives: menuState.monLives ?? 3, waves: menuState.monWaves ?? 10, big: menuState.monBig || 'normal' });
     G.match.setup();
     if (map.setupMode) map.setupMode(G.match);
-    const player = G.player = mode === 'br' || mode === 'ffa' ? new Player(0, 2 + Math.floor(Math.random() * BR_LOOKS)) : new Player(menuState.team);
+    const player = G.player = mode === 'br' || mode === 'ffa' ? new Player(0, 2 + Math.floor(Math.random() * BR_LOOKS)) : new Player(mode === 'monster' ? 0 : menuState.team);
     player.camera = camera;
     G.soldiers.push(player.s);
     if (mode === 'range') G.ballistics.onShotData = (b) => { if (b.owner === player.s) { G.hud.rangeData(b); addTrail(b.track); } };
     G.hud.buildMapImage();
     setupPost();
     grass = G.grass = new Grass(G.scene, G.terrain, G.world, map, G.settings.quality);
+    buildVision();   // Sicht der Gegner: Laub und Gras der Karte
     G.hud.onEnd = endMatch;
     resize();
     // Kamera initial über die Karte
@@ -450,7 +477,7 @@ function startMatch(test = false) {
     $('loading').classList.add('hidden');
     $('rangeinfo').classList.add('hidden');
     G.hud.show(true);
-    const solo = mode === 'br' || mode === 'ffa';
+    const solo = mode === 'br' || mode === 'ffa' || mode === 'monster';
     G.hud.el.topbar.classList.toggle('hidden', solo); G.hud.el.alive.classList.toggle('hidden', !solo); G.hud.el.hud.classList.toggle('br', solo);
     if (test || mode === 'range') { deploy(G.match.spawnOptions(player.s.team)[0]); if (test) { G.paused = false; G.testMode = true; } }
     else openDeploy(false);
@@ -475,14 +502,16 @@ function openDeploy(dead) {
   $('deploy').classList.remove('hidden');
   $('deploy-title').textContent = dead ? 'Gefallen – neue Ausrüstung' : 'Ausrüstung wählen';
   const k = G.player.killer;
-  $('deploy-killer').textContent = dead ? (k ? `Ausgeschaltet von ${k.name} (${k.weapon ? k.weapon.def.name : ''})` : 'Ausgeschaltet') : '';
+  const hz = G.match.mode === 'monster' && G.horde;
+  $('deploy-killer').textContent = dead ? (hz ? `${k && k.monster ? 'Zerrissen von einem Monster' : k ? 'Von Zombies gefressen' : 'Gestorben'} · noch ${isFinite(hz.lives) ? hz.lives : '∞'} ${hz.lives === 1 ? 'Leben' : 'Leben'}` : k ? `Ausgeschaltet von ${k.name} (${k.weapon ? k.weapon.def.name : ''})` : 'Ausgeschaltet') : '';
+  if (hz && dead) $('deploy-title').textContent = 'Erwischt – neue Ausrüstung';
   inventory.close();
   const br = G.match.mode === 'br', cv = $('deploy-map');
   $('deploy').classList.toggle('br', br);
   $('loadout-list').style.display = br ? 'none' : '';
   $('deploy-info').classList.toggle('hidden', !br);
   $('deploy-map-title').textContent = br ? 'Startpunkt' : 'Einsatzpunkt';
-  $('deploy-hint').textContent = br ? 'Klicke auf die Karte, um deinen Startpunkt zu wählen' : G.match.mode === 'ffa' ? 'Du setzt automatisch weit weg und außer Sicht aller Gegner ein' : 'Klicke auf einen eigenen Punkt (oder die Basis)';
+  $('deploy-hint').textContent = br ? 'Klicke auf die Karte, um deinen Startpunkt zu wählen' : G.match.mode === 'ffa' || G.match.mode === 'monster' ? 'Du setzt automatisch weit weg und außer Sicht aller Gegner ein' : 'Klicke auf einen eigenen Punkt (oder die Basis)';
   const res = br ? 840 : 420; if (cv.width !== res) cv.width = cv.height = res;
   if (br) {
     $('deploy-title').textContent = 'Wo wachst du auf?';
@@ -574,8 +603,9 @@ function showEndScreen(title, winner) {
   const pt = G.player.s.team;
   $('end-title').style.color = winner === -2 ? '#ff7a6b' : winner < 0 ? '#fff' : winner === pt ? '#7fc0ff' : '#ff7a6b';
   const s = G.player.s;
-  $('end-sub').textContent = G.match.mode === 'conquest' ? `Tickets: Blau ${isFinite(G.match.tickets[0]) ? G.match.tickets[0] : '∞'} – Rot ${isFinite(G.match.tickets[1]) ? G.match.tickets[1] : '∞'}` : '';
-  const best = [...G.soldiers].sort((a, b) => b.score - a.score)[0];
+  $('end-sub').textContent = G.match.mode === 'conquest' ? `Tickets: Blau ${isFinite(G.match.tickets[0]) ? G.match.tickets[0] : '∞'} – Rot ${isFinite(G.match.tickets[1]) ? G.match.tickets[1] : '∞'}` : G.horde ? `Welle ${G.horde.wave} erreicht` : '';
+  const best = [...G.soldiers].sort((a, b) => b.score - a.score)[0], H = G.horde;
+  if (H) { $('end-stats').innerHTML = `Zombies: <b>${H.zKills}</b> (davon <b>${H.heads}</b> Kopftreffer) · Monster: <b>${H.mKills}</b> · Tode: <b>${s.deaths}</b> · Punkte: <b>${s.score}</b>`; $('endscreen').classList.remove('hidden'); return; }
   $('end-stats').innerHTML = `Deine Abschüsse: <b>${s.kills}</b> · Tode: <b>${s.deaths}</b> · Punkte: <b>${s.score}</b><br>Bester Soldat: <b>${best.name}</b> (${best.score} Punkte)`;
   $('endscreen').classList.remove('hidden');
 }
@@ -620,7 +650,8 @@ function prewarm() {
   const rk = G.rockets ? Object.values(G.rockets.proto).map((m, i) => { const c = m.clone(); c.position.set(x + i, y + 1, z); G.scene.add(c); return c; }) : [];   // Raketen (eigene Materialien) for (const am of Object.keys(CAL)) E.casing(new V3(x, y + 1, z), new V3(), am); E.chunk(x, y + 1, z, 0, 0, 0, 0x888888, 0.05, 0.05, 0.05); E.decal(x, y + 0.5, z, 0, 0, 1, 0.1, 0x444444); E.muzzle(new V3(x, y + 1.2, z), d, 1, true);
   const vmc = G.player.vmScene ? Object.keys(CAL).map((am, i) => { const m = caseMesh(am); m.position.set(-0.1 + i * 0.03, 0, -0.5); G.player.vmScene.add(m); return m; }) : [];   // Hülsen der Ego-Ansicht (eigene Shader ohne Instanzen)
   E.update(0.016); r.sync(); r.body.update(0.016); s.root.updateMatrixWorld(true);
-  const f = G.frame; G.frame = 0; render(0.016); r.bake(); render(0.016); r.unbake(); for (const l of [1, 2, 0]) { r.lod = l; s.lodM && l < 3 && setLod([...s.lodM, ...r.lodM], l); render(0.016); } G.frame = f;
+  const f = G.frame; G.frame = 0; render(0.016); r.bake(); render(0.016); r.unbake(); for (const l of [1, 2, 0]) { r.lod = l; s.lodM && l < 3 && setLod([...s.lodM, ...r.lodM], l); if (s.bb) s.bb.setLod(l); render(0.016); }
+  if (s.bb) { s.bb.block('pre'); render(0.016); s.bb.unblock('pre'); }   // Einzelteile (verwundete Figuren) ebenfalls vorwärmen G.frame = f;
   for (const m of vmc) m.removeFromParent();
   for (const m of rk) m.removeFromParent();
   G.ragdolls.clear(); E.clear(); for (const m of E.scorch) E.scene.remove(m.m || m); E.scorch.length = 0; for (const m of E.rings) E.scene.remove(m.m); E.rings.length = 0; for (const L of E.lights) { L.life = 0; L.l.intensity = 0; } G.flashFx = 0;
@@ -633,21 +664,28 @@ function dynRes(raw) {
   if (G.settings.dynres === false || !G.running || G.paused || G.testMode || document.hidden || raw > 0.25) { dyn.t.length = dyn.sum = 0; return; }
   dyn.t.push(raw * 1000); dyn.sum += raw; dyn.cool -= raw; dyn.block -= raw;
   if (dyn.t.length < 50 && (dyn.sum < 1 || dyn.t.length < 15)) return;   // 50 Bilder oder (bei starkem Ruckeln) 1 Sekunde
-  const a = dyn.t.sort((p, q) => p - q), med = a[a.length >> 1]; dyn.t = []; dyn.sum = 0; if (dyn.cool > 0) return;
-  const set = (k) => { dyn.k = Math.max(0.55, Math.min(1, k)); dyn.cool = 1; dyn.calm = 0; resize(); };
+  const a = dyn.t.sort((p, q) => p - q), med = a[a.length >> 1]; dyn.t = []; dyn.sum = 0;
+  const p25 = a[a.length >> 2]; if (p25 >= 4) dyn.vs = Math.min(dyn.vs || 99, p25);   // kürzester regelmäßiger Bildabstand ≈ Bildwiederholrate des Monitors
+  if (dyn.cool > 0) return;
+  // Ziel-Bildrate aus den Einstellungen – aber nie schneller als der Monitor kann (sonst würde vergeblich unscharf geregelt);
+  // der Monitorwert darf das Ziel höchstens bis 60 FPS anheben (ein langsamer Start täuscht sonst einen langsamen Monitor vor)
+  const T = Math.max(1000 / (G.settings.fps || 60), Math.min((dyn.vs || 0) * 0.98, 1000 / 60)), hi = T * 1.05, aim = T * 0.95;
+  const set = (k) => { dyn.k = Math.max(0.55, Math.min(kMax(), k)); dyn.cool = 1; dyn.calm = 0; resize(); };
   if (dyn.from) {   // hat die letzte Senkung etwas gebracht?
     const gain = dyn.from / med; dyn.from = 0;
-    if (gain < 1.04 && ++dyn.fails >= 3) { dyn.fails = 0; dyn.stuck = true; dyn.block = [45, 180, 900][Math.min(dyn.tries++, 2)]; set(1); return; }
+    // bringt Senken nichts (Prozessor ist der Engpass): zurück auf die Schärfe von vor dem Senken – nicht pauschal auf die Grundstufe
+    if (gain < 1.04 && ++dyn.fails >= 3) { dyn.fails = 0; dyn.stuck = true; dyn.block = [45, 180, 900][Math.min(dyn.tries++, 2)]; set(Math.max(1, dyn.kBefore || 1)); return; }
     if (gain >= 1.04) dyn.fails = dyn.tries = 0;
   }
-  if (med > 17.5) {
-    if (dyn.raised) { dyn.block = [60, 180, 600][Math.min(dyn.ups++, 2)]; dyn.raised = false; }   // Anheben war zu viel: immer seltener wieder versuchen
+  if (med > hi) {
+    if (dyn.raised) { dyn.block = [60, 180, 600][Math.min(dyn.ups++, 2)]; dyn.raised = false; set(dyn.kPrev); return; }   // Anheben war zu viel: genau diesen Schritt zurück, immer seltener wieder versuchen
     if (dyn.stuck && dyn.block > 0) return;
     dyn.stuck = false;
-    if (dyn.k > 0.56) { dyn.from = med; set(dyn.k * Math.max(0.75, Math.sqrt(15.8 / med))); }
+    if (dyn.k > 0.56) { if (!dyn.fails) dyn.kBefore = dyn.k; dyn.from = med; set(dyn.k * Math.max(0.75, Math.sqrt(aim / med))); }
   } else {
     if (dyn.calm === 5 && G.settings.dynK !== +dyn.k.toFixed(2)) { G.settings.dynK = +dyn.k.toFixed(2); saveSettings(); }   // bewährter Wert gilt auch beim nächsten Start
-    if (++dyn.calm >= 9) { dyn.raised = false; if (dyn.k < 1 && dyn.block <= 0) { set(dyn.k + 0.07); dyn.raised = true; } }
+    // flüssig: Auflösung schrittweise anheben – zügig (+10 % nach ~3 s), bis eine Anhebung einmal zu viel war, danach vorsichtig
+    if (++dyn.calm >= (dyn.ups ? (dyn.k >= 1 ? 10 : 6) : 3)) { dyn.raised = false; if (dyn.k < kMax() - 0.005 && dyn.block <= 0) { dyn.kPrev = dyn.k; set(dyn.k + (dyn.ups ? (dyn.k >= 1 ? 0.05 : 0.07) : 0.1)); dyn.raised = true; } }
   }
 }
 
@@ -675,6 +713,7 @@ function autoQuality(raw) {
 }
 G.debugSetQuality = (q) => { G.settings.quality = q; resize(); applyShadows(); setupPost(); };
 
+const fpsM = { n: 0, t: 0 };   // Bildratenanzeige
 function frame() {
   requestAnimationFrame(frame);
   const raw = clock.getDelta();
@@ -686,6 +725,10 @@ function frame() {
   step(dt);
   render(dt);
   dynRes(raw); autoQuality(raw);
+  if (G.settings.showFps) {   // Anzeige: Bildrate, Bildzeit und interne Auflösung (Anteil der vollen Bildschirmschärfe)
+    const f = fpsM; f.n++; f.t += raw;
+    if (f.t >= 0.5) { $('fpsbox').textContent = `${Math.round(f.n / f.t)} FPS · ${(f.t * 1000 / f.n).toFixed(1)} ms · Auflösung ${Math.round(100 * post.pr / Math.min(devicePixelRatio, 2))} %`; f.n = f.t = 0; }
+  }
 }
 /** Simulation unabhängig vom Rendern (auch zum Testen: G.debugStep(n)) */
 G.debugStep = (n = 60, dt = 1 / 60) => { for (let i = 0; i < n; i++) step(dt); render(dt); };
@@ -701,6 +744,8 @@ function step(dt) {
     if (Input.hit('Escape') && !Input.locked) { inventory.close(); openPause(); Input.endFrame(); return; }
     if (Input.actHit('inv')) inventory.toggle();
     P.update(dt);
+    if (G.flashlight) { if (Input.actHit('light') && P.s.alive) G.flashlight.toggle(); G.flashlight.update(dt, P); setLensGlow(G.flashlight.k); }
+    if (G.map.tick) G.map.tick(dt);
     const cp = camera.position;
     for (const s of G.soldiers) {
       if (!s.alive) continue;
@@ -720,7 +765,7 @@ function step(dt) {
     G.effects.update(dt);
     G.match.update(dt);
     if (!P.s.alive && !G.match.over && P.deadT > 2.5 && G.match.mode === 'br') { G.match.over = true; G.hud.endMatch(-2); }
-    else if (!P.s.alive && !G.match.over && P.deadT > 2.5 && $('deploy').classList.contains('hidden') && G.match.mode !== 'range') openDeploy(true);
+    else if (!P.s.alive && !G.match.over && P.deadT > 2.5 && $('deploy').classList.contains('hidden') && G.match.mode !== 'range' && !(G.horde && G.horde.noLives)) openDeploy(true);
     if (!P.s.alive && G.match.mode === 'range' && P.deadT > 1.5) deploy(G.match.spawnOptions(P.s.team)[0]);
     if (roam && endInfo && (Input.hit('Enter') || Input.hit('NumpadEnter') || (!P.s.alive && P.deadT > 2.5))) showEndScreen(endInfo.title, endInfo.winner);
     G.hud.update(dt);
@@ -749,15 +794,20 @@ function step(dt) {
 function setupPost() {
   if (!G.scene) return;
   post.setup(G.settings.quality, G.scene, camera, () => (G.killcam && G.killcam.active && G.running ? { scene: G.killcam.scene, cam: G.killcam.cam } : G.player && G.player.s.alive && G.player.vmRoot.visible && G.running ? { scene: G.player.vmScene, cam: G.player.vmCam } : null));
+  nightGrade();
 }
+/** Nachtbild: kühler, weniger gesättigt, stärkere Vignette */
+function nightGrade() { if (post.gtao) post.gtao.enabled = !G.night;   // nachts keine Umgebungsverdeckung: sie dunkelte auch das Lampenlicht ab und kostet einen ganzen Szenendurchgang
+  const g = post.grade; if (!g) return; const u = g.material.uniforms; if (G.night) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.36; } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24; } }
 function render(dt) {
   // Startbildschirm: 3D-Waffenschau hinter dem Menü
   if (!G.running && !$('menu').classList.contains('hidden')) { if (!showcase || menu.page !== 'arms') return;   // sonst zeigt das Menü Bilder, die Grafikkarte hat Pause
     renderer.shadowMap.autoUpdate = true; renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1; showcase.render(dt); return; }
-  renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = (G.exposure ?? 0.62) * 1.55; post.sharp = 0.4 + (1 - (G.settings.dynres === false ? 1 : dyn.k)) * 0.9;
+  renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = (G.exposure ?? 0.62) * 1.55; post.sharp = Math.min(0.75, Math.max(0.3, 0.35 + (1 - post.pr / renderer.getPixelRatio()) * 0.9));   // je stärker hochskaliert wird, desto mehr nachschärfen
+  if (post.smaa) post.smaa.enabled = post.pr < 1.7;   // bei Retina-Pixeldichte ist Kantenglättung kaum sichtbar: die Zeit fließt lieber in Auflösung
   // Performance: Schattenkarte nur jedes zweite Bild neu berechnen
   renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = G.frame % 2 === 0 || !G.running || G.paused;
+  renderer.shadowMap.needsUpdate = G.night || G.frame % 2 === 0 || !G.running || G.paused;   // nachts jedes Bild: die Lampe bewegt sich mit dem Blick
   if (G.scene && post.composer) {
     updateEnv(dt);
     if (grass) grass.update();

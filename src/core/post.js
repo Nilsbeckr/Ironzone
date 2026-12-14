@@ -42,12 +42,12 @@ class ViewModelPass extends Pass {
 /** Farbkorrektur: Sättigung, Kontrast, Tönung, Vignette, Treffer-/Unterdrückungseffekt */
 const GradeShader = {
   uniforms: {
-    tDiffuse: { value: null }, uSat: { value: 1.0 }, uContrast: { value: 1.0 }, uVignette: { value: 0.24 }, toneMappingExposure: { value: 1 }, uSharp: { value: 0.4 }, uTime: { value: 0 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    tDiffuse: { value: null }, tBloom: { value: null }, uBloom: { value: 0 }, uSat: { value: 1.0 }, uContrast: { value: 1.0 }, uVignette: { value: 0.24 }, toneMappingExposure: { value: 1 }, uSharp: { value: 0.4 }, uTime: { value: 0 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
     uTint: { value: new THREE.Vector3(1.02, 1.0, 0.97) }, uHurt: { value: 0 }, uSupp: { value: 0 }, uFlash: { value: 0 },
     uScope: { value: 0 }, uScopeR: { value: 0.33 }, uScopeOff: { value: new THREE.Vector2() }, uAspect: { value: 16 / 9 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat, uContrast, uVignette, uHurt, uSupp, uFlash, uTime, uSharp, uScope, uScopeR, uAspect; uniform vec3 uTint; uniform vec2 uPx, uScopeOff; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse, tBloom; uniform float uBloom; uniform float uSat, uContrast, uVignette, uHurt, uSupp, uFlash, uTime, uSharp, uScope, uScopeR, uAspect; uniform vec3 uTint; uniform vec2 uPx, uScopeOff; varying vec2 vUv;
     #include <tonemapping_pars_fragment>
     float hash(vec2 p){ p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19); return fract((p.x + p.y) * p.x); }
     void main(){
@@ -67,6 +67,7 @@ const GradeShader = {
       vec3 mn = min(c.rgb, min(min(n1, n2), min(n3, n4))), mx = max(c.rgb, max(max(n1, n2), max(n3, n4)));
       float lo = dot(mn, vec3(0.3333)), hi = dot(mx, vec3(0.3333)), amt = uSharp * (1.0 - smoothstep(0.35, 0.95, (hi - lo) / (hi + 0.02)));
       c.rgb = clamp(c.rgb + (c.rgb - (n1 + n2 + n3 + n4) * 0.25) * amt * 1.6, mn * 0.85, mx * 1.12);
+      c.rgb += texture2D(tBloom, uv).rgb * uBloom;   // Leuchten (hier addiert statt in einem eigenen Vollbild-Durchgang)
       vec3 col = c.rgb * uTint;
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSat * (1.0 - uHurt * 0.65 - uSupp * 0.4));
@@ -97,16 +98,34 @@ const GradeShader = {
     }`,
 };
 
+/** Hochskalierung auf die volle Bildschirmauflösung (letzter Schritt): Catmull-Rom aus 5 bilinearen Abgriffen statt der weichen
+ *  Browser-Skalierung. Die Szene darf so intern kleiner gerendert werden (automatische Auflösung), Kanten und Texturen bleiben knackig. */
+const UpscaleShader = {
+  uniforms: { tDiffuse: { value: null }, uSrc: { value: new THREE.Vector2(1, 1) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uSrc; varying vec2 vUv;
+    void main(){
+      vec2 sp = vUv * uSrc, tc = floor(sp - 0.5) + 0.5, f = sp - tc;
+      vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+      vec2 w12 = w1 + w2, t0 = (tc - 1.0) / uSrc, t3 = (tc + 2.0) / uSrc, t12 = (tc + w2 / w12) / uSrc;
+      vec3 a = texture2D(tDiffuse, vec2(t12.x, t0.y)).rgb, b = texture2D(tDiffuse, vec2(t0.x, t12.y)).rgb, c = texture2D(tDiffuse, t12).rgb, d = texture2D(tDiffuse, vec2(t3.x, t12.y)).rgb, e = texture2D(tDiffuse, vec2(t12.x, t3.y)).rgb;
+      float wa = w12.x * w0.y, wb = w0.x * w12.y, wc = w12.x * w12.y, wd = w3.x * w12.y, we = w12.x * w3.y;
+      vec3 col = (a * wa + b * wb + c * wc + d * wd + e * we) / (wa + wb + wc + wd + we);
+      gl_FragColor = vec4(clamp(col, min(c, min(min(a, b), min(d, e))), max(c, max(max(a, b), max(d, e)))), 1.0);   // ohne Überschwinger an harten Kanten
+    }`,
+};
+
 export const QUALITY_NAMES = ['Niedrig', 'Mittel', 'Hoch', 'Ultra'];
 
 export class Post {
-  constructor(renderer) { this.r = renderer; this.composer = null; this.q = -1; }
+  constructor(renderer) { this.r = renderer; this.composer = null; this.q = -1; this.ipr = 0; }   // ipr: interne Pixeldichte der Szene (Ausgabe: Pixeldichte des Renderers)
+  get pr() { return this.ipr || this.r.getPixelRatio(); }
 
   setup(q, scene, camera, getVM) {
     this.dispose();
     this.q = q;
     if (q <= 0) return;
-    const r = this.r, pr = r.getPixelRatio(), w = innerWidth, h = innerHeight;
+    const r = this.r, pr = this.pr, w = innerWidth, h = innerHeight;
     const rt = new THREE.WebGLRenderTarget(Math.floor(w * pr), Math.floor(h * pr), { type: THREE.HalfFloatType });
     // Ultra: 4× MSAA auf der Geometrie; Hoch: SMAA am Ende (glättet auch Laub und Gras, kostet nur einen Bruchteil)
     const ms = this.ms = q >= 3 ? new MSAA(Math.floor(w * pr), Math.floor(h * pr), 4) : null;
@@ -114,13 +133,17 @@ export class Post {
     c.setPixelRatio(pr); c.setSize(w, h);
     c.addPass(new ScenePass(scene, camera, ms));
     if (q >= 2) {   // Umgebungsverdeckung: auf „Hoch“ in halber Auflösung, auf „Ultra“ voll
-      const as = q >= 3 ? 1 : 0.5; this.aoScale = as;
+      const as = q >= 3 ? 1 : 0.5, cap = q >= 3 ? 2.0e6 : 0.9e6; this.aoScale = as;   // Obergrenze in Pixeln: bei Retina-Auflösung sonst vier- bis fünfmal so teuer, ohne sichtbaren Gewinn
       this.gtao = new GTAOPass(scene, camera, Math.floor(w * pr * as), Math.floor(h * pr * as));
       // Laub, Gras und andere Alpha-Flächen nicht in die Tiefenvorlage der Umgebungsverdeckung zeichnen (sonst dunkle Rechtecke)
-      const ov = this.gtao.overrideVisibility.bind(this.gtao);
-      this.gtao.overrideVisibility = function () { ov(); this.scene.traverse((o) => { if (o.userData.noAO || (o.material && (o.material.transparent || o.material.alphaTest > 0))) o.visible = false; }); };
-      const ss = this.gtao.setSize.bind(this.gtao); this.gtao.setSize = (W, H) => ss(Math.max(1, Math.round(W * as)), Math.max(1, Math.round(H * as)));   // (der Composer ruft setSize selbst mit voller Größe auf)
-      this.gtao.output = GTAOPass.OUTPUT.Default;
+      // (Performance: nur sichtbare Zweige durchlaufen und nur tatsächlich ausgeblendete Objekte merken – statt zweimal alle Objekte je Bild)
+      const hid = [];
+      this.gtao.overrideVisibility = function () { hid.length = 0; this.scene.traverseVisible((o) => { if (o.isPoints || o.isLine || o.isSprite || o.userData.noAO || (o.material && (o.material.transparent || o.material.alphaTest > 0))) hid.push(o); }); for (const o of hid) o.visible = false; };
+      this.gtao.restoreVisibility = function () { for (const o of hid) o.visible = true; hid.length = 0; };
+      // Ergebnis direkt in das Bild multiplizieren (statt erst das ganze Bild in den zweiten Puffer zu kopieren und dort zu mischen)
+      const gr = this.gtao.render.bind(this.gtao), G2 = this.gtao; G2.needsSwap = false;
+      G2.render = (renderer, writeBuffer, readBuffer) => { G2.output = GTAOPass.OUTPUT.Off; gr(renderer, writeBuffer, readBuffer); G2.blendMaterial.uniforms.intensity.value = G2.blendIntensity; G2.blendMaterial.uniforms.tDiffuse.value = G2.pdRenderTarget.texture; G2.renderPass(renderer, G2.blendMaterial, readBuffer); };
+      const ss = this.gtao.setSize.bind(this.gtao); this.gtao.setSize = (W, H) => { const k = Math.min(as, Math.sqrt(cap / Math.max(1, W * H))); ss(Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k))); };   // (der Composer ruft setSize selbst mit voller Größe auf)
       this.gtao.blendIntensity = 0.85;
       this.gtao.updateGtaoMaterial({ radius: 0.9, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: q >= 3 ? 12 : 8, distanceFallOff: 0.6 });
       this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: q >= 3 ? 12 : 8 });
@@ -128,24 +151,45 @@ export class Post {
     }
     c.addPass(new ViewModelPass(getVM, ms));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.34, 0.5, 1.15);
-    this.bloom.highPassUniforms.smoothWidth.value = 2.6;   // weicher Einsatz: sonst entsteht am hellen Himmel eine harte Kante
+    const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (W, H) => bs(Math.max(4, Math.round(W * 0.5)), Math.max(4, Math.round(H * 0.5)));   // Leuchten in Viertel- statt halber Auflösung: es ist ohnehin weich, kostet so ein Viertel
+    this.bloom.highPassUniforms.smoothWidth.value = 2.6;
+    // Performance: das Ergebnis nicht in einem eigenen Durchgang auf das volle HDR-Bild addieren (lädt und speichert den ganzen Puffer),
+    // sondern in der Farbkorrektur mitlesen (tBloom) – spart bei Retina-Auflösung gut 1 ms
+    this.bloom.render = function (renderer, writeBuffer, readBuffer) {
+      renderer.getClearColor(this._oldClearColor); const oa = renderer.getClearAlpha(), oac = renderer.autoClear; renderer.autoClear = false; renderer.setClearColor(this.clearColor, 0);
+      const q = this.fsQuad; this.highPassUniforms.tDiffuse.value = readBuffer.texture; this.highPassUniforms.luminosityThreshold.value = this.threshold; q.material = this.materialHighPassFilter;
+      renderer.setRenderTarget(this.renderTargetBright); renderer.clear(); q.render(renderer);
+      let inp = this.renderTargetBright;
+      for (let i = 0; i < this.nMips; i++) {
+        const m = this.separableBlurMaterials[i]; q.material = m;
+        m.uniforms.colorTexture.value = inp.texture; m.uniforms.direction.value = UnrealBloomPass.BlurDirectionX; renderer.setRenderTarget(this.renderTargetsHorizontal[i]); renderer.clear(); q.render(renderer);
+        m.uniforms.colorTexture.value = this.renderTargetsHorizontal[i].texture; m.uniforms.direction.value = UnrealBloomPass.BlurDirectionY; renderer.setRenderTarget(this.renderTargetsVertical[i]); renderer.clear(); q.render(renderer);
+        inp = this.renderTargetsVertical[i];
+      }
+      const u = this.compositeMaterial.uniforms; q.material = this.compositeMaterial; u.bloomStrength.value = this.strength; u.bloomRadius.value = this.radius; u.bloomTintColors.value = this.bloomTintColors;
+      renderer.setRenderTarget(this.renderTargetsHorizontal[0]); renderer.clear(); q.render(renderer);
+      renderer.setClearColor(this._oldClearColor, oa); renderer.autoClear = oac;
+    };   // weicher Einsatz: sonst entsteht am hellen Himmel eine harte Kante
     c.addPass(this.bloom);
     this.grade = new ShaderPass(GradeShader);
     this.grade.material.uniforms.uPx.value.set(1 / (w * pr), 1 / (h * pr));
     this.grade.material.toneMapped = false;
     c.addPass(this.grade);
-    if (q === 2) c.addPass(new SMAAPass(w * pr, h * pr));
+    this.smaa = null; if (q === 2) c.addPass(this.smaa = new SMAAPass(w * pr, h * pr));
     if (q === 1) {
       this.fxaa = new ShaderPass(FXAAShader);
       this.fxaa.material.uniforms.resolution.value.set(1 / (w * pr), 1 / (h * pr));
       c.addPass(this.fxaa);
     }
+    this.up = new ShaderPass(UpscaleShader); this.up.material.toneMapped = false; c.addPass(this.up);
+    this.setSize(w, h);
   }
 
   setSize(w, h) {
     if (!this.composer) return;
-    const pr = this.r.getPixelRatio();
+    const pr = this.pr;
     this.composer.setPixelRatio(pr); this.composer.setSize(w, h); if (this.ms) this.ms.setSize(Math.floor(w * pr), Math.floor(h * pr));
+    if (this.up) { this.up.enabled = pr < this.r.getPixelRatio() - 0.01; this.up.material.uniforms.uSrc.value.set(Math.floor(w * pr), Math.floor(h * pr)); }   // gleiche Größe: der vorige Schritt gibt direkt aus
     if (this.fxaa) this.fxaa.material.uniforms.resolution.value.set(1 / (w * pr), 1 / (h * pr));
     if (this.grade) this.grade.material.uniforms.uPx.value.set(1 / (w * pr), 1 / (h * pr));
   }
@@ -163,13 +207,13 @@ export class Post {
     u.uHurt.value = hurt; u.uSupp.value = supp; u.uFlash.value = flash;
   }
 
-  render(dt) { if (this.grade) { const u = this.grade.material.uniforms; u.uTime.value += dt; u.toneMappingExposure.value = this.r.toneMappingExposure; u.uSharp.value = this.sharp ?? 0.4; } this.composer.render(dt); }
+  render(dt) { if (this.grade) { const u = this.grade.material.uniforms; u.uTime.value += dt; u.uBloom.value = this.bloom && this.bloom.enabled ? 1 : 0; u.tBloom.value = this.bloom ? this.bloom.renderTargetsHorizontal[0].texture : null; u.toneMappingExposure.value = this.r.toneMappingExposure; u.uSharp.value = this.sharp ?? 0.4; } this.composer.render(dt); }
 
   dispose() {
     if (!this.composer) return;
     for (const p of this.composer.passes) if (p.dispose) p.dispose();
     if (this.ms) { this.ms.dispose(); this.ms = null; }
     this.composer.renderTarget1.dispose(); this.composer.renderTarget2.dispose();
-    this.composer = null; this.gtao = null; this.fxaa = null; this.grade = null; this.bloom = null;
+    this.composer = null; this.gtao = null; this.fxaa = null; this.grade = null; this.bloom = null; this.up = null; this.smaa = null;
   }
 }

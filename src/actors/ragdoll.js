@@ -26,6 +26,11 @@ const LINKS = [
 // Mindestabstände (Selbstkollision)
 const MINS = [[LSH, LHA, 0.17], [RSH, RHA, 0.17], [LHI, LFT, 0.26], [RHI, RFT, 0.26], [LKN, RKN, 0.13], [LFT, RFT, 0.10], [LTO, RTO, 0.08], [HEAD, LHA, 0.15], [HEAD, RHA, 0.15], [HEAD, LEL, 0.16], [HEAD, REL, 0.16],
   [LHA, RHA, 0.08], [LKN, FRNT, 0.17], [RKN, FRNT, 0.17], [HEAD, LKN, 0.2], [HEAD, RKN, 0.2], [LEL, LHI, 0.15], [REL, RHI, 0.15], [FACE, FRNT, 0.17]];
+// Glieder als Kapseln (Punkt a, Punkt b, Radius) und Paare, die sich nicht durchdringen dürfen (Arme, Beine, Rumpf, Becken, Kopf)
+const SC = [[LSH, LEL, 0.055], [LEL, LHA, 0.045], [RSH, REL, 0.055], [REL, RHA, 0.045], [LHI, LKN, 0.075], [LKN, LFT, 0.055], [RHI, RKN, 0.075], [RKN, RFT, 0.055],
+  [WST, NECK, 0.13], [PELV, WST, 0.13], [LHI, RHI, 0.09], [HEAD, FACE, 0.1]];
+const SCP = [[0, 2], [0, 3], [1, 2], [1, 3], [4, 6], [4, 7], [5, 6], [5, 7], ...[0, 1, 2, 3].flatMap((a) => [4, 5, 6, 7].map((b) => [a, b])),
+  [1, 8], [3, 8], [1, 9], [3, 9], [1, 10], [3, 10], [1, 11], [3, 11], [5, 8], [7, 8], [5, 9], [7, 9]];
 const LIMBS = {
   armL: { joint: LSH, pts: [LEL, LHA], parts: ['armL', 'foreL'], host: 'chest' }, foreL: { joint: LEL, pts: [LHA], parts: ['foreL'], host: 'armL' },
   armR: { joint: RSH, pts: [REL, RHA], parts: ['armR', 'foreR'], host: 'chest' }, foreR: { joint: REL, pts: [RHA], parts: ['foreR'], host: 'armR' },
@@ -213,6 +218,13 @@ class Ragdoll {
     if (G.effects) G.effects.gore.bleed(g, m.position, o, 1, dur, 1.5);
   }
 
+  /** Glied fehlte schon zu Lebzeiten (kriechender Zombie): Baugruppen ausblenden, Punkte lösen, alter Stumpf – kein neues Stück */
+  amputate(name) {
+    const L = LIMBS[name]; if (!L || L.pts.some((i) => this.cut.has(i))) return;
+    for (const i of L.pts) this.cut.add(i);
+    this.links = this.links.filter(([a, b]) => !this.cut.has(a) && !this.cut.has(b)); this.mins = this.mins.filter(([a, b]) => !this.cut.has(a) && !this.cut.has(b));
+    for (const n of L.parts) if (this.parts[n]) this.parts[n].visible = false;
+  }
   /** Glied abtrennen: wird ein eigenes Stück mit denselben Baugruppen (und Wunden); beide Seiten bekommen einen Stumpf */
   sever(name, v) {
     const L = LIMBS[name]; if (!L || L.pts.some((i) => this.cut.has(i)) || this.cut.has(L.joint)) return false;
@@ -274,13 +286,38 @@ class Ragdoll {
     const cs = Math.cos(s); _b.copy(u).multiplyScalar(cs * Math.cos(p)).addScaledVector(f, cs * Math.sin(p)).addScaledVector(r, Math.sin(s)).sub(_a).multiplyScalar(l * k);
     const w = IW[j] / (IW[j] + IW[pv]); b.addScaledVector(_b, w); a.addScaledVector(_b, w - 1);
   }
+  /** Glieder können sich nicht durchdringen: nächste Punkte zweier Kapseln suchen, bei Überlappung beide Glieder auseinanderschieben
+   *  (verteilt auf die vier Endpunkte nach Lage und Masse – ein schwerer Oberschenkel weicht weniger als ein Unterarm) */
+  _selfCol() {
+    const P = this.p, cut = this.cut;
+    for (const [ia, ib] of SCP) {
+      const A = SC[ia], B = SC[ib], a0 = A[0], a1 = A[1], b0 = B[0], b1 = B[1];
+      if (cut.has(a0) || cut.has(a1) || cut.has(b0) || cut.has(b1)) continue;
+      const p1 = P[a0], q1 = P[a1], p2 = P[b0], q2 = P[b1], R = A[2] + B[2];
+      const d1x = q1.x - p1.x, d1y = q1.y - p1.y, d1z = q1.z - p1.z, d2x = q2.x - p2.x, d2y = q2.y - p2.y, d2z = q2.z - p2.z, rx = p1.x - p2.x, ry = p1.y - p2.y, rz = p1.z - p2.z;
+      const a = d1x * d1x + d1y * d1y + d1z * d1z, e = d2x * d2x + d2y * d2y + d2z * d2z, f = d2x * rx + d2y * ry + d2z * rz, c = d1x * rx + d1y * ry + d1z * rz, b = d1x * d2x + d1y * d2y + d1z * d2z;
+      let sp = 0, tp = 0; const den = a * e - b * b;
+      if (a < 1e-9 || e < 1e-9) continue;
+      sp = den > 1e-12 ? Math.max(0, Math.min(1, (b * f - c * e) / den)) : 0; tp = (b * sp + f) / e;
+      if (tp < 0) { tp = 0; sp = Math.max(0, Math.min(1, -c / a)); } else if (tp > 1) { tp = 1; sp = Math.max(0, Math.min(1, (b - c) / a)); }
+      let nx = p2.x + d2x * tp - p1.x - d1x * sp, ny = p2.y + d2y * tp - p1.y - d1y * sp, nz = p2.z + d2z * tp - p1.z - d1z * sp; const d = Math.hypot(nx, ny, nz);
+      if (d >= R) continue;
+      if (d > 1e-5) { nx /= d; ny /= d; nz /= d; } else { nx = d1y * d2z - d1z * d2y; ny = d1z * d2x - d1x * d2z; nz = d1x * d2y - d1y * d2x; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; }
+      const fixB = ib >= 8 ? 0 : 1;   // Rumpf, Becken, Kopf geben nicht nach – sonst drückt ein Arm den Körper in den Boden
+      const wa0 = (1 - sp) * IW[a0], wa1 = sp * IW[a1], wb0 = (1 - tp) * IW[b0] * fixB, wb1 = tp * IW[b1] * fixB, W = (1 - sp) * wa0 + sp * wa1 + (1 - tp) * wb0 + tp * wb1;
+      if (W < 1e-9) continue;
+      const L = (R - d) / W * 0.5;
+      p1.x -= nx * L * wa0; p1.y -= ny * L * wa0; p1.z -= nz * L * wa0; q1.x -= nx * L * wa1; q1.y -= ny * L * wa1; q1.z -= nz * L * wa1;
+      p2.x += nx * L * wb0; p2.y += ny * L * wb0; p2.z += nz * L * wb0; q2.x += nx * L * wb1; q2.y += ny * L * wb1; q2.z += nz * L * wb1;
+    }
+  }
   _basis(a, b, top, u, f, r) { const P = this.p; r.subVectors(P[b], P[a]).normalize(); _a.addVectors(P[a], P[b]).multiplyScalar(0.5); u.subVectors(P[top], _a); u.addScaledVector(r, -u.dot(r)).normalize(); f.crossVectors(u, r); }
   _limits() {
     const P = this.p, U1 = this.U1 ||= V(), F1 = this.F1 ||= V(), R1 = this.R1 ||= V(), U2 = this.U2 ||= V(), F2 = this.F2 ||= V(), R2 = this.R2 ||= V(), nU = this.nU ||= V(), Fk = this.Fk ||= V();
     this._basis(LHI, RHI, WST, U1, F1, R1);
     U2.subVectors(P[NECK], P[WST]).normalize(); F2.subVectors(P[FRNT], P[PACK]); F2.addScaledVector(U2, -F2.dot(U2)).normalize(); R2.crossVectors(F2, U2);
-    this._cone(WST, NECK, U1, F1, R1, -0.4, 1.35, -0.6, 0.6, 0.4);
-    const tw = R2.dot(F1); if (Math.abs(tw) > 0.62) { const c = (Math.abs(tw) - 0.62) * 0.08 * Math.sign(tw); P[RSH].addScaledVector(F1, -c); P[LSH].addScaledVector(F1, c); P[RHI].addScaledVector(F1, c * 0.6); P[LHI].addScaledVector(F1, -c * 0.6); }
+    this._cone(WST, NECK, U1, F1, R1, -0.35, 1.3, -0.5, 0.5, 0.8);   // Rumpf gegen Becken: 20° zurück, 75° vor, 29° zur Seite
+    const tw = R2.dot(F1); if (Math.abs(tw) > 0.55) { const c = (Math.abs(tw) - 0.55) * 0.2 * Math.sign(tw); P[RSH].addScaledVector(F1, -c); P[LSH].addScaledVector(F1, c); P[RHI].addScaledVector(F1, c * 0.6); P[LHI].addScaledVector(F1, -c * 0.6); }
     if (!this.cut.has(HEAD)) {
       this._cone(NECK, HEAD, U2, F2, R2, -0.85, 1.0, -0.75, 0.75, 0.5);
       _a.subVectors(P[FACE], P[HEAD]).normalize(); const fd = _a.dot(F2); if (fd < 0.05) { P[FACE].addScaledVector(F2, (0.05 - fd) * 0.05); P[HEAD].addScaledVector(F2, -(0.05 - fd) * 0.012); }
@@ -288,7 +325,7 @@ class Ragdoll {
     nU.copy(U1).negate();
     for (const s of [0, 1]) {
       const hi = s ? RHI : LHI, kn = s ? RKN : LKN, ft = s ? RFT : LFT, to = s ? RTO : LTO, sh = s ? RSH : LSH, el = s ? REL : LEL, ha = s ? RHA : LHA, bl = this.broken.has((s ? 'R' : 'L') + 'l'), ba = this.broken.has((s ? 'R' : 'L') + 'a');
-      this._cone(hi, kn, nU, F1, R1, -0.35, 2.05, s ? -0.35 : -0.8, s ? 0.8 : 0.35, 0.4);
+      this._cone(hi, kn, nU, F1, R1, -0.3, 1.95, s ? -0.3 : -0.72, s ? 0.72 : 0.3, 0.8);   // Hüfte: 17° zurück, 112° vor, 41° abspreizen, 17° nach innen
       if (!this.cut.has(ft) && !this.cut.has(kn)) {
         _a.subVectors(P[ft], P[hi]).normalize(); Fk.crossVectors(R1, _a); if (Fk.lengthSq() > 0.01) Fk.normalize(); else Fk.copy(F1);
         _b.subVectors(P[kn], P[hi]); const off = _b.dot(Fk) - 0; if (!bl && off < 0.006) { const c = Math.min(0.03, (0.006 - off) * 0.5); P[kn].addScaledVector(Fk, c); P[hi].addScaledVector(Fk, -c * 0.3); P[ft].addScaledVector(Fk, -c * 0.7); }
@@ -356,7 +393,7 @@ class Ragdoll {
       for (const [i, j, d] of this.mins) if (P[i].distanceToSquared(P[j]) < d * d) this._solve(i, j, d, 0.5);
       // Gelenkgrenzen sind unelastisch: die Korrektur darf kaum Geschwindigkeit erzeugen
       for (let i = 0; i < N; i++) this.tmp[i].copy(P[i]);
-      this._limits();
+      this._limits(); if (it < 4) this._selfCol();   // Gliederkollision zuerst, Boden und Gelenke haben das letzte Wort
       for (let i = 0; i < N; i++) { const t = this.tmp[i], p = P[i], o = O[i]; o.x += (p.x - t.x) * 0.7; o.y += (p.y - t.y) * 0.7; o.z += (p.z - t.z) * 0.7; }
       for (let i = 0; i < N; i++) if (!this.cut.has(i) && this._ground(i, W)) fr[i] = 1;
       if (it === 4) this._hullGround(W);   // sichtbare Form (Weste, Rucksack, Helm, Glieder) liegt auf dem Boden, nicht nur die Gelenkpunkte

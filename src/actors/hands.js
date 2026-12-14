@@ -148,7 +148,7 @@ export function gloveMaterials(clothNormal) {
 
 // --- Griffstellen an den Waffen (im Koordinatensystem der Waffe) ---
 const HG_R = { rpg: 0.024, law: 0.05, rifle: 0.026, dmr: 0.03, ak: 0.024, smg: 0.022, battle: 0.025, lmg: 0.03, sniper: 0.027, amr: 0.03, bullpup: 0.024, shotgun: 0.025 };
-const LOW_SIGHT = { ak: 0.7, battle: 1, shotgun: 1.6 };
+const LOW_SIGHT = { ak: 1.2, battle: 1.3, shotgun: 1.7, smg: 1 };   // wie dicht die Visierlinie über dem Vorderschaft liegt (größer = Stützhand weiter nach unten gedreht)
 const tilt = (m) => (m === 'pistol' ? 0.38 : m === 'revolver' ? 0.3 : m === 'ak' ? 0.3 : 0.34);
 /** Schießhand am Pistolengriff: Achse mit dem Griffwinkel nach vorn geneigt, Handfläche rechts */
 /** Messer im Hammergriff: Griffachse y (zur Klinge), Fingerwurzeln x; das Handgelenk liegt unter dem Griff, der Unterarm läuft nach unten aus dem Bild */
@@ -171,11 +171,11 @@ export function leftFrame(ud, model, p = ud.fore) {
   const r = HG_R[model] || 0.026;
   // MG: hoher, breiter Handschutz – die Hand liegt flach darunter (trägt das Gewicht), Finger nur an der rechten Unterkante hoch
   if (model === 'lmg') return { o: new THREE.Vector3(0.004, p.y + 0.013, p.z), x: new THREE.Vector3(0.28, -0.96, 0), y: new THREE.Vector3(-0.22, 0, -0.97), r: 0.03, thumb: 0.65, curl: 0.62 };
-  // Handfläche von unten, Hand schräg (Handgelenk hinten links unten, Finger vorn rechts herum), Daumen links am Handschutz
-  // Tiefe Visierlinie dicht über dem Handschutz (AK, Kampfgewehr, Flinte): Finger und Daumen greifen flacher, sonst verdecken sie im Anschlag das Korn
-  const low = LOW_SIGHT[model] || 0;
-  const ax = 0.75 - low * 0.3, ay = -Math.sqrt(1 - ax * ax);   // Hand weiter unter den Handschutz gedreht
-  return { o: new THREE.Vector3(0, p.y + r + 0.002, p.z), x: new THREE.Vector3(ax, ay, 0), y: new THREE.Vector3(-0.3, 0, -0.95), r, thumb: 0.8 - low * 0.2, curl: 0.8 };
+  // Die Waffe liegt auf der flachen Handfläche: Hand unter dem Handschutz, schräg nach hinten gedreht, damit der Unterarm von unten kommt; Finger rechts, Daumen links –
+  // nie darüber, sonst verdecken sie im Anschlag Kimme und Korn (prüfen: tools/visiertest.js). Bei tiefer Visierlinie noch etwas weiter gedreht.
+  const low = LOW_SIGHT[model] || 0, a = -(104 + low * 6) * Math.PI / 180;
+  return { o: new THREE.Vector3(0, p.y + r + 0.011, p.z), x: new THREE.Vector3(Math.cos(a), Math.sin(a), 0), y: new THREE.Vector3(-0.48, -0.2, -0.95), r: r + 0.014, thumb: 0.8, thumbUp: 2.2, curl: 0.8, palmBend: 0.05,
+    free: new THREE.Vector3(0.6, -0.8, 0) };   // free: Handfläche, wenn die Hand die Waffe loslässt (Nachladen, Wurf)
 }
 /** Drehung (Quaternion) aus Handflächen- und Achsrichtung */
 export function frameQuat(x, y, out = new THREE.Quaternion()) {

@@ -73,9 +73,15 @@ export class Grass {
   constructor(scene, terrain, world, map, quality) {
     this.chunks = [];
     const density = [0, 0.9, 2.1, 3.4][quality] || 0;
-    this.maxDist = [0, 38, 60, 85][quality] || 0; fadeU.value = this.maxDist;
+    this.maxDist = [0, 38, 60, 85][quality] || 0; fadeU.value = this.maxDist; this.density = 0;
+    const desert = map.id === 'desert', cG = new THREE.Color();
+    // wächst hier Gras? (auch für die Sicht der Gegner, ai/vision.js – dieselbe Regel wie beim Pflanzen unten)
+    this.grows = (x, z) => {
+      const h = terrain.heightAt(x, z), slope = terrain.slopeAt(x, z); if (slope > 0.3 || (map.waterLevel !== undefined && h < map.waterLevel + 0.25)) return false;
+      cG.set(terrain.colorFn(x, z, h, slope)); const green = cG.g > cG.r * 1.08 && cG.g > cG.b * 1.2; return green !== desert && world.groundHeight(x, z, h + 0.4) <= h + 0.05;
+    };
     if (!density || map.id === 'harbor') return;
-    const desert = map.id === 'desert';
+    this.density = density * (desert ? 0.12 * 0.5 : 1);
     const geo = tuftGeometry();
     const mat = new THREE.MeshStandardMaterial({ map: grassTexture(), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.86, metalness: 0 });
     mat.onBeforeCompile = (sh) => {

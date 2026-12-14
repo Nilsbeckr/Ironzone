@@ -351,6 +351,19 @@ export function bodyKit(look, band = -1, tone = 0, gog = false) {
   kits.set(key, kit);
   return kit;
 }
+/** Eigener Baukasten (z. B. Zombies): je Baugruppe eine Bau-Funktion fn(group, hi), nahe und ferne Fassung wie bei bodyKit */
+export function makeKit(builders) {
+  const kit = {};
+  for (const [name, fn] of Object.entries(builders)) {
+    const g = new THREE.Group(), l = new THREE.Group(); fn(g, true); fn(l, false);
+    for (const m of l.children) m.geometry = LOW.get(m.geometry) || m.geometry;
+    const lo = mergeParts(l); kit[name] = mergeParts(g).map((m) => ({ geo: m.geometry, lo: (lo.find((n) => n.material === m.material) || m).geometry, mat: m.material }));
+  }
+  return kit;
+}
+/** eigene Grundform für makeKit anmelden (wird wie die Einheitskörper zusammengefasst); low = einfachere Fassung für die Ferne */
+export function addUnit(geo, low = null) { UNITS.add(geo); if (low) { LOW.set(geo, low); UNITS.add(low); } return geo; }
+export { HEAD_H, lathe, loft };
 /** Baugruppe als Meshes in eine Gruppe hängen */
 export function addKit(group, list) { const out = []; for (const { geo, lo, mat } of list) { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.userData.lod = [geo, lo]; group.add(m); out.push(m); } return out; }
 /** Detailstufe wählen: 0 nah, 1 fern (einfachere Geometrie), 2 weit (zusätzlich ohne Schatten und Umgebungsverdeckung) */

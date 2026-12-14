@@ -146,7 +146,7 @@ const _dn = V();
 export class WoundBody {
   constructor() { this.frames = new Map(); this.active = false; this.t = 0; }
   frame(name, obj) { let f = this.frames.get(name); if (!f) { f = new Frame(name, obj); this.frames.set(name, f); } else f.obj = obj; return f; }
-  clear() { for (const f of this.frames.values()) f.release(); this.active = false; this.t = 0; }
+  clear() { for (const f of this.frames.values()) f.release(); this.active = false; this.t = 0; if (this.onClear) this.onClear(); }
 
   /** Sichtbare Oberfläche entlang der Schussbahn: Eintritt und Austritt (Weltkoordinaten) – oder null, wenn der Strahl die Baugruppe verfehlt */
   trace(objs, point, dir, strict = false) {
@@ -170,6 +170,7 @@ export class WoundBody {
   /** Wunde eintragen. world = Weltposition, o: {r, soak, run, open, depth, dir (Richtung aus dem Körper heraus, Welt), ring} */
   add(frame, world, o) {
     const f = frame; if (!f) return;
+    if (this.onBind) this.onBind();   // Figur zeigt ab jetzt ihre Einzelteile (eigene Wundmaterialien je Gruppe)
     f.obj.updateWorldMatrix(true, false); _m.copy(f.obj.matrixWorld).invert(); f.bind();
     const pos = world.clone().applyMatrix4(_m), down = V(0, -1, 0).transformDirection(_m);
     const w = { pos, down, r: o.r || 0, soak: o.soak || 0.04, run: o.run || 0, open: !!o.open, exit: !!o.exit, ring: o.ring || 1.7, seed: o.seed ?? Math.random() * 40, t: o.t || 0, rate: o.rate || 5 };
@@ -184,7 +185,7 @@ export class WoundBody {
   }
   /** Wunden (z. B. vom lebenden Soldaten) an gleichnamige Baugruppen eines anderen Körpers übergeben */
   copyTo(other, map = (n) => n) {
-    for (const f of this.frames.values()) { if (!f.list.length) continue; const g = other.frames.get(map(f.name)); if (!g) continue; g.bind(); for (const w of f.list) if (g.list.length < MAXW) g.list.push({ ...w, pos: w.pos.clone(), down: w.down.clone() }); for (const e of f.extras) { const c = e.clone(); g.obj.add(c); g.extras.push(c); } other.active = true; g.dirty = true; }
+    for (const f of this.frames.values()) { if (!f.list.length) continue; const g = other.frames.get(map(f.name)); if (!g) continue; if (other.onBind) other.onBind(); g.bind(); for (const w of f.list) if (g.list.length < MAXW) g.list.push({ ...w, pos: w.pos.clone(), down: w.down.clone() }); for (const e of f.extras) { const c = e.clone(); g.obj.add(c); g.extras.push(c); } other.active = true; g.dirty = true; }
   }
   /** Wunden aller Baugruppen in Weltkoordinaten (für zusammengefasste, ruhende Körper); skip = Namen, die nicht mehr am Körper sind */
   worldU(skip = []) {

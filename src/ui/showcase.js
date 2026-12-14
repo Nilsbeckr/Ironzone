@@ -88,7 +88,7 @@ export class Showcase {
     for (let i = 0; i < p.count; i++) { let y = p.getY(i) + dt * 0.03; if (y > 2.4) y = 0; p.setY(i, y); p.setX(i, p.getX(i) + Math.sin(T * 0.5 + i) * dt * 0.01); }
     p.needsUpdate = true;
     // in einen 4×-MSAA-Puffer zeichnen und mit Tonwertkorrektur ausgeben (die Leinwand selbst hat keine Kantenglättung)
-    const r = this.renderer, sz = r.getDrawingBufferSize(new THREE.Vector2());
+    const r = this.renderer, sz = r.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(Math.min(1, 1.5 / r.getPixelRatio())).floor();   // Menü: höchstens 1,5-fache Pixeldichte (4×-MSAA in voller Retina-Größe kostet unnötig viel)
     if (!this.rt || this.rt.width !== sz.x || this.rt.height !== sz.y) { if (this.rt) this.rt.dispose(); this.rt = new THREE.WebGLRenderTarget(sz.x, sz.y, { type: THREE.HalfFloatType, samples: 4 }); if (!this.out) { this.out = new OutputPass(); this.out.renderToScreen = true; } }
     r.setRenderTarget(this.rt); r.clear(); r.render(this.scene, cam); this.out.render(r, null, this.rt);
   }

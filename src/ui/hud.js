@@ -100,6 +100,7 @@ export class HUD {
   endMatch(winner) {
     const pt = G.player ? G.player.s.team : 0;
     if (G.match && G.match.mode === 'ffa') { const r = G.match.ranking(), pl = G.player.s, i = r.indexOf(pl) + 1; this.onEnd && this.onEnd(winner === pt ? 'SIEG – MEISTE ABSCHÜSSE' : `PLATZ ${i} VON ${r.length}`, winner === pt ? pt : -2); return; }
+    if (G.match && G.match.mode === 'monster') { const H = G.horde; this.onEnd && this.onEnd(winner === pt ? 'ÜBERLEBT – ALLE WELLEN ÜBERSTANDEN' : H && H.fireOut ? `FEUER ERLOSCHEN – WELLE ${H.wave}` : `GEFRESSEN – WELLE ${H ? H.wave : '?'}`, winner === pt ? pt : -2); return; }
     if (G.match && G.match.mode === 'br') { const pl = G.player.s; this.onEnd && this.onEnd(winner === pt ? 'SIEG – LETZTER ÜBERLEBENDER' : `PLATZ ${pl.place || '?'} VON ${G.soldiers.length}`, winner === pt ? pt : -2); return; }
     const t = winner < 0 ? 'UNENTSCHIEDEN' : winner === pt ? 'SIEG' : 'NIEDERLAGE';
     this.onEnd && this.onEnd(t, winner);
@@ -126,13 +127,21 @@ export class HUD {
     E.pickhint.classList.toggle('hidden', !ph && !crh);
     if (crh || ph) { const t = crh ? `<b>${Input.label('use')}</b> Kiste öffnen` : `<b>${Input.label('use')}</b> ${ph.w.def.name} aufheben <small>${ph.w.mag} / ${ph.w.reserve}</small>`; if (t !== this._ph) { E.pickhint.innerHTML = t; this._ph = t; } }
     // Battle Royale: Zahl der übrigen Spieler oben rechts (keine Positionen), darunter Zone, Weste, Verband
-    const br = M.mode === 'br', ffa = M.mode === 'ffa', solo = br || ffa;
+    const br = M.mode === 'br', ffa = M.mode === 'ffa', mon = M.mode === 'monster', solo = br || ffa || mon;
     E.brinfo.classList.toggle('hidden', !solo); E.alive.classList.toggle('hidden', !solo); E.topbar.classList.toggle('hidden', solo); E.hud.classList.toggle('br', solo);
     if (ffa) {   // Alle gegen alle: eigene Abschüsse / Limit, darunter Platz, Führender und Restzeit
       const r = M.ranking(), lead = r[0], place = r.indexOf(s) + 1;
       const a = `<b>${s.kills}</b><span>/ ${M.killLimit}</span>`; if (a !== this._alive) { E.alive.innerHTML = a; this._alive = a; }
       const left = Math.max(0, (M.opts.timeLimit || 0) - M.time), mm = `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
       const txt = `Platz <b>${place}</b> von ${r.length}<br>${lead === s ? 'Du führst' : `Führung: ${lead.name} (${lead.kills})`}` + (M.opts.timeLimit ? `<br><small>noch ${mm}</small>` : '');
+      if (txt !== this._br) { E.brinfo.innerHTML = txt; this._br = txt; }
+    }
+    if (mon && G.horde) {   // Monster-Modus: Welle, verbleibende Gegner, Leben, Hinweis zur Lampe
+      const H = G.horde, a = H.wave ? `<b>${H.wave}</b><span>${isFinite(H.waves) ? '/ ' + H.waves : 'WELLE'}</span>` : '<b>–</b><span>WELLE</span>';
+      if (a !== this._alive) { E.alive.innerHTML = a; this._alive = a; }
+      const left = H.left, F = G.flashlight;
+      const txt = (H.state === 'wave' ? `Noch <b>${left}</b> ${left === 1 ? 'Gegner' : 'Gegner'}${H.mAlive ? ' · <span class="bad">Monster in der Nähe</span>' : ''}` : `Nächste Welle in <b>${Math.max(0, Math.ceil(H.t))}</b> s`) +
+        `<br>Feuer <b class="${H.camp.hp < 35 ? 'bad' : ''}">${Math.ceil(H.camp.hp)} %</b>` + `<br>Erledigt: ${H.zKills} Zombies · ${H.mKills} Monster<br>Leben ${isFinite(H.lives) ? H.lives : '∞'}` + (F && !F.on ? `<br><small>Lampe aus – [${Input.label('light')}]</small>` : '');
       if (txt !== this._br) { E.brinfo.innerHTML = txt; this._br = txt; }
     }
     const safe = M.safeUntil > G.time ? Math.ceil(M.safeUntil - G.time) : 0;
@@ -204,6 +213,13 @@ export class HUD {
       this.el.scoreboard.innerHTML = html + '</div>';
       return;
     }
+    if (G.match.mode === 'monster' && G.horde) {
+      const H = G.horde, s = G.player.s;
+      html += `<div class="sb-team neutral"><h3><span>Monster-Modus</span><span>Welle ${H.wave}${isFinite(H.waves) ? ' / ' + H.waves : ''}</span></h3><div class="sb-row head"><span></span><span></span><span></span><span></span></div>`;
+      for (const [k, v] of [['Zombies erledigt', H.zKills], ['davon Kopftreffer', H.heads], ['Monster erlegt', H.mKills], ['Tode', s.deaths], ['Leben übrig', isFinite(H.lives) ? H.lives : '∞'], ['Punkte', s.score]]) html += `<div class="sb-row me"><span>${k}</span><span></span><span></span><span>${v}</span></div>`;
+      this.el.scoreboard.innerHTML = html + '</div>';
+      return;
+    }
     if (G.match.mode === 'br') { // jeder gegen jeden: eine Liste nach Abschüssen
       const list = [...G.soldiers].sort((a, b) => (b.alive - a.alive) || (b.kills - a.kills) || ((a.place || 0) - (b.place || 0)));
       html += `<div class="sb-team neutral"><h3><span>Battle Royale</span><span>${G.soldiers.filter((o) => o.alive).length} am Leben</span></h3><div class="sb-row head"><span>NAME</span><span>K</span><span>PLATZ</span><span></span></div>`;
@@ -245,6 +261,11 @@ export class HUD {
       ctx.beginPath(); ctx.arc(p.x * scale, p.z * scale, 9, 0, 7); ctx.fill();
       ctx.save(); ctx.translate(p.x * scale, p.z * scale); ctx.rotate(-P.yaw);
       ctx.fillStyle = '#111'; ctx.font = 'bold 12px Rajdhani'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(p.name, 0, 1); ctx.restore();
+    }
+    if (G.horde && G.horde.camp) {   // Lagerfeuer
+      const C = G.horde.camp.pos, f = G.horde.camp.out ? 0.25 : 0.7 + 0.3 * Math.sin(G.time * 6);
+      ctx.fillStyle = `rgba(255,140,40,${0.35 * f})`; ctx.beginPath(); ctx.arc(C.x * scale, C.z * scale, 10, 0, 7); ctx.fill();
+      ctx.fillStyle = G.horde.camp.out ? '#777' : '#ffb347'; ctx.beginPath(); ctx.arc(C.x * scale, C.z * scale, 4.5, 0, 7); ctx.fill();
     }
     // nur Teamkameraden; Gegner sind auf der Karte nie sichtbar (im Battle Royale also niemand)
     for (const o of G.soldiers) {

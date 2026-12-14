@@ -1,5 +1,7 @@
 # IRONZONE
 
+*English: [How the enemy AI works](README_AI.md)*
+
 Taktischer Ego-Shooter mit realistischer Grafik (PBR-Materialien, Foto-Texturen, physikalischer Himmel), großen Bot-Gefechten und **realistischer Physik**.
 Läuft im Browser (Three.js / WebGL), gestartet wird über ein kleines Python-Skript.
 
@@ -38,6 +40,7 @@ Am besten in Chrome, Edge oder Firefox spielen – dort funktioniert das Maus-Ei
 | G / H | Handgranate / Rauchgranate |
 | F | Waffe vom Boden aufheben / Kiste öffnen (Battle Royale) |
 | V | Verbandskasten anlegen (Battle Royale) |
+| L | Waffenlampe an/aus (Monster-Modus) |
 | 1 / 2 / Mausrad | Waffe wechseln |
 | I | Inventar (Waffen mit Bild und Kennwerten) |
 | Tab | Punktestand |
@@ -49,138 +52,159 @@ Am besten in Chrome, Edge oder Firefox spielen – dort funktioniert das Maus-Ei
 
 - **Eroberung** – 5 Punkte pro Karte einnehmen. Jeder Tod kostet ein Ticket, wer mehr Punkte hält, lässt die Tickets des Gegners zusätzlich schrumpfen. Einsetzen an der Basis oder an eigenen Punkten. **Auf eigenen Flaggenpunkten füllt sich die Munition** nach und nach auf (alle 12 s auch eine Granate); Bots mit wenig Munition laufen dafür eigene Punkte an.
 - **Team-Deathmatch** – Abschusslimit oder 15 Minuten.
+- **Alle gegen alle** – keine Teams, 4–24 Spieler; wer zuerst das Abschusslimit erreicht oder nach 10 Minuten vorn liegt, gewinnt.
 - **Battle Royale** – nur auf der eigens gebauten **Insel Sturmhaken**. Jeder gegen jeden, **keine Teams** (jeder Spieler trägt ein eigenes Tarnmuster, keine Armbinden, keine Teamfarben im Killfeed). Kein Flugzeug: Man wählt auf der Inselkarte (mit Ortsnamen) den Punkt, an dem man **aufwacht** – nur mit einer Pistole und einem Magazin; Klicks ins Wasser rasten am Ufer ein. **Waffen liegen in Munitionskisten** (in Häusern und an den Orten der Insel, öffnen mit **F**), dazu Verbandskästen (**V**, +45 Leben in 3 s), Schutzwesten und Granaten. Eine **Zone** zieht sich in sechs Phasen zusammen (auf der Insel mit längeren Phasen), außerhalb gibt es steigenden Schaden. **Bis zu 100 Spieler** (Regler im Menü). In der Nähe deines Startpunkts wacht kein Gegner auf (70–130 m je nach Spielerzahl), und die ersten **10 Sekunden sind eine Schutzphase**: Niemand kann verletzt werden, niemand schießt. Bots reservieren Kisten (nicht alle laufen zur selben) und kämpfen in der Plünderphase nur auf kurze Distanz. **Oben rechts steht nur die Zahl der übrigen Spieler** – wo sie sind, zeigt niemand an (Gegner erscheinen in keinem Modus auf der Minikarte). Bots wachen verteilt an Land auf, plündern, ziehen zu Orten im nächsten Kreis und halten dort Stellung; sie kennen keine Positionen, sondern reagieren nur auf das, was sie sehen und hören (Schüsse), Wald verdeckt sie; wer nur eine Pistole hat, weicht Gewehrschützen aus. Kein Wiedereinstieg – am Ende steht die Platzierung.
+- **Monster-Modus** – auf allen Gefechtskarten und im eigens gebauten **Horrorwald**, immer bei Nacht und nur mit der Lampe an der Waffe. In der Kartenmitte brennt ein **Lagerfeuer, das du beschützen musst**: Zombies versuchen, es auszutreten; ist es aus, hast du verloren. Die Gegner kommen in Wellen: Schlurfer, schnelle Geher, Kriecher, ab Welle 3 Renner und ab Welle 2 vereinzelt große, mehrbeinige Monster. Zwischen den Wellen gibt es 14 s Pause, neue Munition und volles Feuer. Leben (1, 3, 5 oder unbegrenzt) und Wellenzahl (5, 10, 20 oder endlos) stellst du im Menü ein.
 - **Schießstand** – Stahlziele auf 25–500 m, Durchschuss-Station (Holz, Blech, Beton, Erde), sichtbare Flugbahnen und Messwerte für jeden Schuss.
 
 ### Gegner (Bots)
 
-Die Bots spielen mit denselben Regeln wie du: gleicher Körper, gleiche Waffen, echte Ballistik, Rückstoß, Sichtlinien. Sie sehen nicht durch Wände und kennen deine Position nur, wenn sie dich sehen, hören oder von dir beschossen werden. Wie das im Einzelnen funktioniert, steht im Kapitel **[So funktioniert die Gegner-KI](#so-funktioniert-die-gegner-ki)**.
+Die Bots spielen mit denselben Regeln wie du: gleicher Körper, gleiche Waffen, echte Ballistik, Rückstoß, Sichtlinien. Sie schießen nur, wenn sie dich wirklich sehen und du nah genug für ihre Waffe bist; Geräusche und Treffer verraten ihnen nur ungefähr, wo du bist. Wie das im Einzelnen funktioniert, steht im Kapitel **[So funktioniert die Gegner-KI](#so-funktioniert-die-gegner-ki)**.
 
 ## So funktioniert die Gegner-KI
 
-Jeder Bot ist ein `Bot` (`src/ai/bot.js`), der einen `Soldier` steuert – dieselbe Klasse, die auch der Spieler benutzt. Die KI drückt sozusagen nur die Tasten: Sie bewegt den Körper, dreht den Kopf, wählt die Haltung und zieht den Abzug. Treffer, Rückstoß, Flugbahn und Verletzungen rechnet das Spiel für Bots genauso wie für dich.
+*Ausführlich und mit allen Formeln auf Englisch: **[README_AI.md](README_AI.md)***
+
+**Kurz gesagt:** Ein Bot ist ein Soldat mit demselben Körper, denselben Waffen und derselben Ballistik wie du. Die KI drückt nur die Tasten. Sie besteht aus lesbaren Regeln, nicht aus einem neuronalen Netz. Die wichtigste Regel lautet: **Ein Bot schießt nur auf jemanden, den er gerade wirklich sieht.** Nach jedem Tod zeigt die Killcam, warum er dich gesehen hat, zum Beispiel „Sah dich seit 1,3 s · 100 % von dir sichtbar · du warst in seinem Blickfeld“.
 
 ```
-          alle 0,2–0,32 s                       jedes Bild
- ┌───────────────┐   ┌───────────────┐   ┌──────────────────────────────┐
- │ Wahrnehmung   │ → │ Entscheidung  │ → │ Handeln                      │
- │ perceive()    │   │ decide()      │   │ update(): laufen, drehen,    │
- │ Wen sehe ich? │   │ Was tue ich?  │   │ zielen, schießen, stechen    │
- └───────────────┘   └───────────────┘   └──────────────────────────────┘
-          ↑                   ↑
-   Lernen (learn.js)    Spielmodus (match.js: Ziele, Punkte, Zone)
+          alle 0,2–0,32 s                            jedes Bild
+ ┌────────────────────┐   ┌─────────────────┐   ┌────────────────────────┐
+ │ 1. Wahrnehmen      │ → │ 2. Entscheiden  │ → │ 3. Handeln             │
+ │ sehen, hören,      │   │ kämpfen,        │   │ laufen, umsehen,       │
+ │ Treffer spüren     │   │ nachsehen oder  │   │ zielen – und schießen, │
+ │                    │   │ Auftrag?        │   │ wenn alles passt       │
+ └────────────────────┘   └─────────────────┘   └────────────────────────┘
 ```
 
-Das Denken läuft nicht in jedem Bild, sondern alle 0,2–0,32 s und für jeden Bot zu einem leicht anderen Zeitpunkt. Das spart Rechenzeit und wirkt menschlicher: Niemand reagiert in derselben Hundertstelsekunde.
+Jeder Bot denkt zu einem leicht anderen Zeitpunkt. Nur die Frage „Sehe ich mein Ziel noch?“ prüft er öfter, alle 0,08 s. Deshalb endet sein Feuer sofort, wenn du in Deckung gehst.
 
-### 1. Wahrnehmung – wen sieht der Bot?
+### 1. Sehen
 
-Für jeden Gegner innerhalb der Sichtweite der Karte wird geprüft:
+**Wie viel ist von dir zu sehen?** (`src/ai/vision.js`) Der Bot zieht Sehstrahlen von seinem Auge zu neun Punkten deines Körpers: Kopf, Brust, Bauch, Schultern, Knie und Schienbeine. Wände, Gelände, Baumstämme, Rauch und die Wasseroberfläche verdecken ganz. Laub, hohes Gras und Dunst schwächen die Sicht. Die Laubdichte stammt aus den gezeichneten Bäumen und das Gras aus derselben Regel, nach der es wächst: **Was dich auf dem Bildschirm verdeckt, verdeckt dich auch für die Bots.** Heraus kommt der sichtbare Anteil deines Körpers:
 
-1. **Blickfeld:** Gegner hinter dem Bot (außerhalb von etwa ±78°) werden nicht bemerkt. Ausnahmen: näher als 7 m, gerade schießend (hörbar bis 90 m, mit Schalldämpfer nur 35 m) oder der Gegner, der ihn zuletzt angegriffen hat.
-2. **Sichtlinie:** Strahlen vom Auge des Bots zu Kopf und Brustmitte des Gegners gegen die Kartengeometrie. Rauch blockiert die Sicht. Dichter Wald verkürzt die Sichtweite (am Standort des Gegners stärker als am eigenen).
-3. **Entdecken ist Wahrscheinlichkeit, kein Schalter.** Pro Denkschritt würfelt der Bot, ob er einen sichtbaren Gegner auch *bemerkt*:
+- unter 8 %: Er kann dich nicht bemerken.
+- ab 20 %: Es reicht, um das Feuer zu eröffnen (12 %, solange ein Feuerstoß läuft).
 
-   | Einfluss | Faktor |
-   |---|---|
-   | Grundwert der Schwierigkeit (`spot`) | 0,7 – 1,5 |
-   | Entfernung | sinkt linear bis auf 12 % am Rand der Sichtweite |
-   | liegend / kniend | × 0,35 / × 0,7 |
-   | schießt gerade | × 2,5 |
-   | bewegt sich (> 1 m/s) | × 1,4 |
-   | seitlich im Blickfeld | × 0,5 |
-   | im Bewuchs | bis × 0,45 |
-   | an einer Stelle, von der du schon oft geschossen hast (Lernen) | bis × 1,4 |
+**Bemerken braucht Zeit.** Für jeden Gegner füllt sich eine Anzeige von 0 bis 1, erst bei 1 hat er dich bemerkt. Nah, aufrecht und rennend geht das sofort. Fern, geduckt oder halb verdeckt dauert es Sekunden oder klappt nie. Bestenfalls braucht er (Stufe „normal“, freie Sicht, er schaut in deine Richtung):
 
-4. **Zielwahl:** der nächste bemerkte Gegner. Das bisherige Ziel und der letzte Angreifer werden bevorzugt, damit der Bot nicht ständig umschwenkt.
-5. **Gedächtnis:** Die letzte bekannte Position wird gespeichert. Verschwindet das Ziel kurz hinter einem Baum, bleibt der Bot 1 s im Gefecht, statt neu zu reagieren. Nach 7 s ohne Sicht wird das Ziel vergessen. Kugeln, die knapp vorbeizischen, verraten die Richtung des Schützen.
+| Entfernung | stehend | rennend | geduckt | liegend (ohne Gras) |
+|---|---|---|---|---|
+| 10 m | 0,2 s | 0,1 s | 0,2 s | 0,2 s |
+| 25 m | 0,4 s | 0,2 s | 0,4 s | 0,7 s |
+| 50 m | 1,0 s | 0,4 s | 1,2 s | 2,2 s |
+| 75 m | 2,0 s | 0,9 s | 2,6 s | nie |
+| 100 m | 3,4 s | 1,5 s | nie | nie |
 
-### 2. Entscheidung – was tut der Bot?
+Im Gelände dauert es länger: Im Wald gemessen bemerkte ein Bot einen stehenden Spieler auf 50 m nach etwa 1,8 s und schoss nach etwa 2,8 s. Einen liegenden bemerkten dort nur 3 von 10 innerhalb von 14 s.
 
-Die KI ist ein kleiner Zustandsautomat mit vier Zuständen:
+- **Blickfeld:** voll bis ±35°, aus dem Augenwinkel bis ±78° (40 % Tempo), dahinter nichts, außer du bist näher als 1,8 m.
+- **Schießen verrät dich** (2,5-mal so schnell bemerkt, mit Schalldämpfer nicht), Bewegung und Rennen ebenfalls (× 1,6 und × 2,2).
+- **Sichtgrenze:** 100 m, mit Präzisionsgewehr 130 m, mit Scharfschützengewehr 160 m; im Wald für alle höchstens 120 m.
 
-| Zustand | Wann | Was der Bot tut |
+### 2. Hören und spüren – nur ein Verdacht
+
+| Hinweis | Reichweite |
+|---|---|
+| Schuss / mit Schalldämpfer | 110 m / 25 m |
+| rennende / gehende Schritte | 15 m / 7 m (geduckt und liegend lautlos) |
+| Kugel zischt vorbei, eigener Treffer | – |
+| Zuruf eines Kameraden | bis 30 m, kommt nach 0,8–1,8 s an |
+
+Ein Hinweis verrät ihm nur **ungefähr**, wo jemand ist. Er schaut hin, geht in Deckung oder sucht, **aber er schießt nie auf einen Verdacht.** Beim Nachsehen geht er so vor: unter Beschuss erst in Deckung, dann kurz abwarten und hinzielen, vorsichtig hingehen (die letzten 13 m geduckt), dort nach beiden Seiten suchen und schließlich aufgeben. Weit entfernte Schüsse sind ihm nur einen kurzen Blick wert.
+
+### 3. Entscheiden
+
+| Zustand | Wann | Was er tut |
 |---|---|---|
-| `objective` | kein Gegner in Sicht | Er erfüllt den Spielmodus: Eroberungspunkte einnehmen und halten, Gegner suchen (Team-Deathmatch), im Battle Royale in die Zone laufen, Kisten plündern, Stellungen halten. Das Ziel vergibt `Match.assignGoal()`. |
-| `combat` | Gegner sichtbar und in Kampfentfernung | Er sucht Deckung, wählt die Haltung, weicht seitlich aus, wirft Granaten und schießt. |
-| `hunt` | Gegner vor weniger als 7 s verloren, näher als 70 m | Er läuft zur letzten bekannten Position und wirft gelegentlich eine Granate dorthin. |
-| `melee` | nur ein Messer in der Hand | Er läuft im Zickzack direkt an, bremst vor dem Gegner ab und sticht aus 1,6 m zu. |
+| `combat` | sieht einen Gegner in Reichweite | Deckung, schießen, Stellung wechseln |
+| `hunt` | hat nur einen Verdacht | nachsehen |
+| `objective` | keins von beiden | Auftrag des Spielmodus: Punkte einnehmen, Karte absuchen, in die Zone laufen, plündern |
+| `melee` | hat nur noch ein Messer | im Zickzack anlaufen und zustechen |
 
-**Deckung** (`findCover`): Gesucht wird ein Hindernis von 0,75–1,75 m Höhe im Umkreis von 16 m. Der Platz dahinter (vom Gegner aus gesehen) muss begehbar sein. Mit einem Schussstrahl wird geprüft, ob er dort wirklich geschützt ist. Plätze, an denen schon ein Kamerad steht, sind unbeliebt. In Deckung wechselt der Bot zwischen Ducken und Auftauchen; unter Beschuss bleibt er länger unten.
+**Im Gefecht:** Näher als 14 m schießt er in Bewegung. Weiter weg verhält er sich wie ein geübter Schütze: anhalten, 1,6–3,4 s schießen, ein paar Schritte wechseln, wieder anhalten. Er sucht Deckung im Umkreis von 16 m und lädt möglichst dahinter nach. Schwer verletzt (unter 35) bleibt er 3–6 s unten. Granaten wirft er nur dorthin, wo er dich sieht oder zuletzt gesehen hat, und nie in die Nähe eines Kameraden. Sieht er einen Schützen, der für seine Waffe zu weit weg ist, verlässt er die Schusslinie, statt sinnlos zurückzuschießen.
 
-**Haltung:** Mit Scharfschützengewehr oder MG legt er sich ab 45 m oft hin, ab 25 m kniet er häufig, unter starkem Beschuss duckt er sich.
+**Battle Royale:** Jeder kämpft für sich. 60 % der Bots sind zurückhaltend, in den ersten 100 s gibt es nur Nahbegegnungen. Wer nur eine Pistole hat, weicht Gewehrschützen aus.
 
-**Ausweichen:** Im Gefecht läuft er seitlich. Meist weiter in dieselbe Richtung oder er bleibt kurz stehen, denn stehend trifft man besser. Selten kehrt er abrupt um. Mit der Schrotflinte drängt er auf kurze Distanz nach vorn.
+### 4. Wann er schießen darf
 
-**Unterdrückung:** Jede Kugel, die nah vorbeigeht oder trifft, erhöht den Wert `suppression` (0–1). Das verlängert die Reaktionszeit, vergrößert den Zielfehler, lässt ihn sich ducken und bremst das Sprinten.
+`mayFire()` prüft vor jedem Schuss diese Liste. **Alles muss zutreffen:**
 
-**Waffen:** Nachladen in ruhigen Momenten. Bei leerem Gewehr die Seitenwaffe, ohne alles das Messer. Wer seine Waffe durch einen Armtreffer verliert, hebt die nächste herumliegende auf.
+- Er sieht dich **jetzt**, und zwar mindestens 20 % von dir.
+- Seine Reaktionszeit ist vorbei.
+- Du bist nah genug für seine Waffe (siehe Tabelle).
+- Die Waffe ist bereit, er sprintet nicht und liegt nicht am Boden.
+- Über 14 m Entfernung steht er (fast) still.
+- Er duckt sich nicht gerade hinter seine eigene Deckung.
+- Die Schussbahn ist von Auge und Mündung aus frei (Glas darf dazwischen sein).
+- Kein Kamerad steht in der Schusslinie.
 
-**Battle Royale:** Jeder kämpft für sich. 60 % der Bots sind zurückhaltend und kämpfen nur auf kurze Distanz oder gegen den, der sie angreift. In der Plünderphase (erste 100 s) gibt es nur Nahbegegnungen. Wer nur eine Pistole hat, weicht Gewehrschützen aus und sucht weiter nach Waffen.
+| Waffe | schießt höchstens bis | Waffe | schießt höchstens bis |
+|---|---|---|---|
+| Schrotflinte | 20 m | Sturmgewehr, Bullpup | 75 m |
+| Pistole | 25 m | Maschinengewehr | 80 m |
+| Revolver | 30 m | Kampfgewehr | 90 m |
+| Maschinenpistole | 40 m | Präzisionsgewehr | 110 m |
+| Sturmgewehr 39 | 70 m | Scharfschützen- und Anti-Material-Gewehr | 150 m |
 
-### 3. Zielen und Schießen – wie ein Mensch, nicht wie ein Aimbot
+### 5. Zielen – wie ein Mensch, nicht wie ein Aimbot
 
-Ein Bot zielt nie perfekt. Sein Fadenkreuz hat einen **Zielfehler**, der sich aus mehreren Teilen zusammensetzt:
+Er zielt auf die Mitte dessen, was er von dir sieht. Sein Zielfehler setzt sich zusammen aus:
 
-1. **Reaktionszeit:** Nach dem Entdecken vergeht je nach Stufe 0,3–0,95 s (zufällig ±30 %, länger unter Beschuss), bevor er schießt.
-2. **Anfangsfehler:** Beim ersten Anvisieren liegt er 20–60 mrad daneben, mehr auf große Entfernung und unter Beschuss.
-3. **Einschwingen:** Beim Nachführen wird der Fehler mit der Rate `settle` kleiner – aber nie null.
-4. **Bleibendes Zittern** (`sway`): Ein Mensch hält nie still. Es wächst, wenn der Bot läuft, steht statt kniet, ohne Visier schießt, beschossen wird oder einem schnellen Ziel folgt.
-5. **Rückstoß:** Jeder Schuss reißt sein Ziel nach oben und etwas zur Seite; liegend halb so stark, kniend 80 %. Getroffene Bots zucken zusammen und verreißen.
+1. **Reaktionszeit:** 0,3–0,95 s je nach Stufe, unter Beschuss länger.
+2. **Anfangsfehler:** 20–60 mrad daneben (1–3 m auf 50 m), mehr auf Distanz und wenn wenig von dir zu sehen ist.
+3. **Einschwingen:** Der Fehler wird beim Nachführen kleiner.
+4. **Bleibendes Zittern:** verschwindet nie. Es wächst in Bewegung, im Stehen, ohne Visier, unter Beschuss und bei schnellen Zielen.
+5. **Rückstoß und Zusammenzucken:** Jeder Schuss reißt die Waffe hoch, jeder Treffer verreißt sie.
 
-**Ballistik:** Bots rechnen mit derselben Ballistik-Tabelle wie die Geschosse im Spiel: Flugzeit und Fallhöhe je Munition und Entfernung. Daraus ergibt sich der **Vorhalt** auf bewegte Ziele und das **Höherhalten** auf Distanz. Schwächere Stufen berücksichtigen davon nur einen Teil (`lead`, `drop`) und schießen deshalb auf große Entfernung öfter vorbei.
+Für Vorhalt und Höherhalten nutzt er dieselbe Ballistik-Tabelle wie das Spiel, auf leichteren Stufen nur zum Teil. Automatikwaffen schießen Feuerstöße (nah bis 12 Schuss, mittel 3–6, weit 2–3). Drehungen beschleunigen und laufen aus, statt einzurasten.
 
-**Zielpunkt:** normalerweise die Brustmitte. Nur in wenigen Gefechten unter 60 m zielen sie bewusst auf den Kopf (leicht 0 %, normal 3 %, schwer 7 %, Elite 12 %). Kopftreffer sind sonst Zufall.
+### 6. Laufen und Wege finden
 
-**Feuerrhythmus:** Automatikwaffen schießen Feuerstöße (nah bis 12 Schuss, mittel 3–7, weit 2–4) mit Pausen, die mit der Entfernung länger werden. Einzelfeuer hat einen Takt. Scharfschützen drücken erst ab, wenn der Fehler klein genug ist.
+Ohne Gefahr wechseln Bots zwischen Laufen und Gehen, halten ab und zu kurz an und sehen sich um. Nach Feindkontakt gehen sie mit schussbereiter Waffe. `src/ai/navgrid.js` legt ein Raster aus 1-m-Feldern über die Karte und sucht Wege mit **A\***; danach werden sie geglättet und Ecken ausgerundet. Wird eine Wand zerstört, rechnet das Raster dort neu. Höchstens drei Wegsuchen pro Bild halten das Spiel flüssig. Wer hängen bleibt, macht erst einen Schritt zur Seite, springt dann und plant zuletzt neu.
 
-**Drehen:** Drehungen beschleunigen und laufen aus, statt auf das Ziel einzurasten. Die höchste Drehrate hängt von der Stufe ab.
+### 7. So lernen die Bots
 
-### 4. Bewegung und Wegfindung
+`src/ai/learn.js` ist ein kleines Gedächtnis für alle Bots einer Runde. Es beobachtet nur dich, ist eng begrenzt und beginnt in jeder Runde leer.
 
-`src/ai/navgrid.js` legt beim Laden ein **Raster aus 1-m-Zellen** über die Karte. Eine Zelle ist begehbar, wenn dort fester Boden ist, der Hang nicht zu steil ist und kein Wasser steht. Zellen neben Hindernissen sind etwas teurer, so laufen Bots nicht an Wänden entlang. Wege werden mit **A\*** (mit Binärheap) gesucht und danach geglättet, damit der Bot nicht im Zickzack von Zelle zu Zelle läuft. Wird eine Wand oder Kiste zerstört, rechnet das Raster dort neu. Pro Bild sind höchstens 3 Wegsuchen erlaubt, damit 40 Bots auf einmal nicht ruckeln; wer warten muss, versucht es kurz danach erneut. Wer hängen bleibt, merkt das nach 1,5 s und plant neu. Kameraden halten etwas Abstand voneinander.
+- **Stellungen – „von dort schießt er gern“:** Die Karte ist in Felder von 12 × 12 m geteilt. Ein Treffer von dir gibt deinem Feld +0,35, ein Abschuss +1, höchstens 4. Der Wert halbiert sich alle **2 Minuten**, gemerkt werden höchstens 24 Stellungen. Dort bemerken dich Bots bis zu 40 % schneller, und Bots ohne Aufgabe schauen manchmal hin.
+- **Form – „er dominiert uns“:** ein Wert zwischen −20 % und +12 %, der Reaktion und Zielfehler gegen dich leicht verändert. Deine Abschüsse heben ihn immer weniger (`form + 0,008 · (1 − form / 0,12)`, nach 10 Abschüssen etwa die Hälfte der Grenze). Schaltet dich ein Bot aus, sinkt er um 5 Prozentpunkte. Er halbiert sich alle **3 Minuten**.
 
-### 5. Schwierigkeitsstufen
+**Warum so wenig?** Die Gegner sollen auf dich reagieren, aber schlagbar bleiben.
+
+### 8. Schwierigkeitsstufen
 
 Alle Werte stehen in `DIFF` in `src/ai/bot.js`:
 
-| Stufe | Reaktion | Anfangsfehler | Einschwingen | Drehrate | Vorhalt | Fallkorrektur | Granaten | Entdecken | Zittern | Kopf |
+| Stufe | Reaktion | Anfangsfehler | Einschwingen | Drehrate | Vorhalt | Fallkorrektur | Granaten | Bemerken | Zittern | zielt bewusst auf den Kopf |
 |---|---|---|---|---|---|---|---|---|---|---|
-| leicht | 0,95 s | 60 mrad | 1,0 /s | 3,0 rad/s | 40 % | 50 % | 4 % | 0,7 | 13 mrad | 0 % |
-| normal | 0,60 s | 40 mrad | 1,5 /s | 4,5 rad/s | 65 % | 80 % | 10 % | 1,0 | 9 mrad | 3 % |
-| schwer | 0,42 s | 28 mrad | 2,1 /s | 6,0 rad/s | 85 % | 95 % | 18 % | 1,25 | 6,5 mrad | 7 % |
-| elite | 0,30 s | 20 mrad | 2,8 /s | 7,5 rad/s | 95 % | 100 % | 25 % | 1,5 | 4,8 mrad | 12 % |
+| leicht | 0,95 s | 60 mrad | 1,0 /s | 3,0 rad/s | 40 % | 50 % | 4 % | × 0,7 | 13 mrad | 0 % |
+| normal | 0,60 s | 40 mrad | 1,5 /s | 4,5 rad/s | 65 % | 80 % | 10 % | × 1,0 | 9 mrad | 3 % |
+| schwer | 0,42 s | 28 mrad | 2,1 /s | 6,0 rad/s | 85 % | 95 % | 18 % | × 1,25 | 6,5 mrad | 7 % |
+| elite | 0,30 s | 20 mrad | 2,8 /s | 7,5 rad/s | 95 % | 100 % | 25 % | × 1,5 | 4,8 mrad | 12 % |
 
-### 6. So lernen die Bots
+### 9. Zombies und Monster
 
-Das Lernen steckt in `src/ai/learn.js`. Es ist bewusst **kein neuronales Netz** und nichts, das über Runden hinweg stärker wird. Es ist ein kleines Gedächtnis, das alle Bots einer Runde gemeinsam haben und das mit jeder neuen Runde leer beginnt. Es beobachtet nur dich, den Spieler, und es hat zwei Teile:
+Im Monster-Modus steuern einfachere Instinkte die Gegner.
 
-**a) Stellungsgedächtnis – „von dort schießt er gern“**
+- **Zombies** wollen entweder zum **Lagerfeuer** (in der ersten Welle etwa 45 %, später bis 70 %) oder zu **dir**. Im Dunkeln bemerken sie dich auf 13 m, im Sprint auf 14 m, mit eingeschalteter Lampe auf 18 m und direkt angeleuchtet auf 48 m. Auch sie müssen dich sehen können. Wer auf dem Weg zum Feuer ist, achtet nur auf 7 m. Ein Biss trifft eine halbe Sekunde nach dem Ansetzen: Wer rechtzeitig zurückweicht, entgeht ihm. Schwachpunkt ist der Kopf. Mit zerschossenen Beinen kriechen sie weiter.
+- **Das große Monster** kommt ab Welle 2 und streift um das Lager in der Kartenmitte. Es sieht dich auf 28 m, mit Lampe auf 55 m, brüllt 1,6 s lang und stürmt dann mit 5,7 m/s los. Im Sprint (6,4 m/s) bist du etwas schneller. Ein Treffer ist tödlich. Schwachpunkt ist der Kopf, und jedes abgeschossene Bein macht es 17 % langsamer.
 
-- Die Karte ist dafür in Felder von 12 × 12 m eingeteilt. Trifft der Spieler einen Bot, bekommt das Feld, in dem der Spieler steht, Gewicht: **+1 für einen Abschuss, +0,35 für einen Treffer**, höchstens 4. Die gemerkte Position wandert dabei zu 30 % an die neue Stelle.
-- Das Gewicht **verblasst mit einer Halbwertszeit von 2 Minuten**: Wer die Stellung wechselt, wird bald wieder überrascht.
-- Höchstens 24 Stellungen werden gemerkt; die schwächste fällt heraus.
-- **Wirkung:** Steht der Spieler an einer bekannten Stelle, bemerken ihn Bots dort bis zu 40 % eher. Bots ohne Ziel schauen alle 4–9 s mit 60 % Wahrscheinlichkeit für 1–2 s zu der bekanntesten Stellung in 6–70 m Entfernung – so, wie ein Mensch zum Fenster blickt, aus dem vorhin geschossen wurde.
+### 10. Wo das Spiel der KI noch hilft
 
-**b) Form – „er dominiert uns“**
+Ehrlicherweise gibt es ein paar Hilfen. **Keine davon erlaubt einem Bot, auf dich zu schießen.**
 
-- Ein Wert `form` zwischen −20 % und +12 % wirkt als Faktor auf **Reaktionszeit und Anfangsfehler** der Bots gegen den Spieler (`skillMul = 1 − form`).
-- Jeder Abschuss durch den Spieler erhöht ihn: `form ← form + 0,008 · (1 − form / 0,12)`. Der Zuwachs wird also immer kleiner, und die Grenze von 12 % wird nie erreicht. Nach 10 Abschüssen ist etwa die Hälfte erreicht (`0,12 · (1 − 0,933¹⁰) ≈ 6 %`).
-- Jedes Mal, wenn ein Bot den Spieler ausschaltet, sinkt er um 5 Prozentpunkte.
-- Ohne neue Abschüsse **klingt er mit einer Halbwertszeit von 3 Minuten ab**.
+- **Team-Deathmatch und Alle gegen alle:** Hat ein Team 45 s lang keinen Kontakt, kann ein Bot als nächstes Laufziel eine Stelle 15–45 m neben einem echten Gegner bekommen. Sonst schlafen Runden auf großen Karten ein.
+- **Battle Royale:** Bewaffnete Bots können als Laufziel die Gegend (etwa 18 m genau) eines Gegners wählen, der gerade auf sie oder in 70 m Umkreis geschossen hat.
+- **Zombies** kennen grob die Gegend, in der du bist.
 
-**Warum so begrenzt?** Bots sollen schlagbar bleiben. Das Lernen soll sich lebendig anfühlen – die Gegner reagieren auf deinen Spielstil, campen lohnt sich nicht ewig – aber es macht sie nie stärker als ihre Schwierigkeitsstufe plus einen kleinen Zuschlag. Andere Bots werden nicht beobachtet: Bots gegen Bots kämpfen immer mit ihren reinen Stufenwerten.
+Was Bots **nie** haben: Blick durch Wände, mehr Leben, Extraschaden oder Raketenwerfer in ihrer Ausrüstung. Ein Messer bekommen sie nur, wenn im Menü für ihr Team keine Waffen ausgewählt sind, oder wenn alles leergeschossen ist.
 
-### 7. Was Bots bewusst *nicht* können oder haben
-
-- Kein Blick durch Wände, keine Kenntnis deiner Position ohne Sicht, Geräusch oder Beschuss.
-- Keine perfekte Treffsicherheit: Der Zielfehler wird nie null.
-- In der Standardausrüstung keine Raketenwerfer und kein Messer. Ein Messer bekommen sie nur, wenn im Menü für ihr Team keine Waffen ausgewählt sind, oder als letzte Waffe, wenn alles leergeschossen ist.
-- Eigenbeschuss ist standardmäßig aus (im Menü einschaltbar). Bots prüfen allerdings nicht, ob ein Kamerad in der Schusslinie steht – mit Eigenbeschuss können sie also auch eigene Leute treffen.
+**Nachprüfen:** `tools/duell.js` protokolliert jeden Schuss der Bots, `tools/sichttest.js` vergleicht ihre Sicht mit echten Bildpunkten. Letzte Messung (Waldfront, 10 Bots, 240 s): Schüsse auf völlig verdeckte Ziele früher 34 %, jetzt 0 %.
 
 ## Karten
 
-Hügeldorf · Waldfront · Hafen · Wüstenstadt (Eroberung, Team-Deathmatch) · **Insel Sturmhaken** (Battle Royale) · Schießstand
+Hügeldorf · Waldfront · Hafen · Wüstenstadt · Industriepark · Gebirgspass · **Insel Sturmhaken** (Battle Royale) · **Horrorwald** (Monster-Modus) · Schießstand
 
 **Insel Sturmhaken** (800 × 800 m Gelände, Insel ca. 680 m): Küste mit Stränden, Kaps und Palmen, ein 50 m hoher Funkberg, Waldsee, große Wälder, Asphalt- und Schotterstraßen mit Strommasten und liegengebliebenen Autos. 14 Orte: **Neustadt** (Straßenraster, Markt mit Brunnen, Kirche mit Turm, Rathaus), **Kaserne** (Mauer mit drei Toren, Baracken, Fahrzeughalle, Wachtürme, Landeplatz), **Flugfeld** (Rollbahn mit Markierungen, Hangars, Kontrollturm, Tanks, Windsack), **Hafen** (Kaimauer, Piers, Fischerboot, Lagerhallen, Containerstapel, Portalkran), **Fabrik** (Halle, Schornstein, Silos), Altdorf, drei Bauernhöfe, Tankstelle, Sägewerk, Funkberg mit Sendemast, Burgruine, Leuchtturm sowie verstreute Hütten und Hochsitze. Gras wird auf der großen Karte nur in Spielernähe erzeugt, weit entfernte Kacheln im Dunst werden nicht gezeichnet.
 
@@ -350,14 +374,16 @@ Weitere Effekte: weicher Rauch und Feuerbälle, Druckwelle und Brandflecken, Ein
 
 ```
 Stahlregen/
+├── README_AI.md              Die Gegner-KI im Detail (Englisch)
 ├── index.html, style.css     Seite, HUD und Menüs
 ├── start.py                  Lokaler Webserver + Browserstart
 ├── assets/textures/          Foto-Texturen (Poly Haven, CC0) mit Quellenliste
 ├── assets/sky/               Himmelsfotos (Poly Haven, CC0) mit Quellenliste
 ├── assets/menu/              Menübilder (eigene Aufnahmen aus dem Spiel)
 ├── tools/                    Entwickler-Werkzeuge: vergleich.js (Waffe gegen Foto), trefferstudio.js (Treffer und Laufzyklen),
-│                             trefferformen.js (Trefferform gegen sichtbare Form), geschlossen.js (Modelle auf Löcher prüfen), aufsatzstudio.js (Nahaufnahmen von Aufsätzen und Visierbild), gpuzeit.js und fpsmessung.js (Leistung),
-│                             rundblick.js (Kartenansichten), menubilder.js (Menübilder aufnehmen)
+│                             trefferformen.js (Trefferform gegen sichtbare Form), geschlossen.js (Modelle auf Löcher prüfen), aufsatzstudio.js (Nahaufnahmen von Aufsätzen und Visierbild), gpuzeit.js, gpuprofil.js und fpsmessung.js (Leistung),
+│                             rundblick.js (Kartenansichten), menubilder.js (Menübilder aufnehmen), duell.js und sichttest.js (Gegner-KI prüfen),
+│                             visiertest.js (verdeckt die Hand das Visier?), spielbogen.js (Waffen und Figuren im laufenden Spiel)
 └── src/
     ├── main.js               Spielschleife, Menüs, Rendering
     ├── core/                 Eingabe, Sound, Hilfsfunktionen
@@ -366,15 +392,17 @@ Stahlregen/
     ├── combat/               Ballistik, Waffen, Granaten, Effekte, Partikel
     │   └── guns/             Waffenmodelle: kit.js (Baukasten), gtex.js (Holz/Metall), ar.js (M4, M110),
     │                         hk.js (G3, MP5), long.js (M249, AWM, M82, AUG), extra.js (AK), others.js (870, Glock, 686)
-    ├── actors/               Soldat, Körper und Gesichter (body.js), Wunden (wounds.js), Spieler, Ego-Waffe (Animationen), Ragdoll
-    ├── ai/                   Bot-KI und Wegfindung (A*)
-    ├── game/                 Spielmodi (match.js), Battle Royale: Kisten & Zone (br.js); Inselkarte: world/maps/island.js
+    ├── actors/               Soldat, Körper und Gesichter (body.js), Wunden (wounds.js), Spieler, Ego-Waffe (Animationen), Hände (hands.js), Ragdoll,
+    │                         Zombies (zombie.js), großes Monster (monster.js)
+    ├── ai/                   Gegner-KI: Verhalten (bot.js), Sehen (vision.js), Lernen (learn.js), Wegfindung mit A* (navgrid.js)
+    ├── game/                 Spielmodi (match.js), Battle Royale: Kisten & Zone (br.js), Monster-Modus: Wellen (horde.js), Lagerfeuer (campfire.js),
+    │                         Nacht und Lampe (night.js); Inselkarte: world/maps/island.js
     └── ui/                   HUD, Minimap, Punktestand, Inventar, Waffenbilder
 ```
 
 **Eigene Waffe:** Eintrag in `src/combat/weapons.js` (`WEAPONS`) ergänzen, die ID in `PRIMARIES` bzw. `SECONDARIES` aufnehmen und ein Modell in `src/combat/guns/` bauen (oder ein vorhandenes `model` verwenden).
 **Eigene Karte:** Datei in `src/world/maps/` anlegen (Vorlage: `village.js`) und in `maps/index.js` eintragen.
 
-Zum Testen ohne Menü: `index.html?test&map=forest&bots=10` (weitere Parameter: `mode=conquest|tdm|br|range`, `w=<Waffen-ID>`).
+Zum Testen ohne Menü: `index.html?test&map=forest&bots=10` (weitere Parameter: `mode=conquest|tdm|ffa|br|monster|range`, `w=<Waffen-ID>`).
 
 Häuser: Türen werden beim Bau freigehalten (keine Innenwand und keine Requisiten im Durchgang), Häuser am Hang bekommen ein tieferes Fundament und Stufen vor erhöhten Türen.

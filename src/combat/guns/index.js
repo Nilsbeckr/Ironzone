@@ -10,6 +10,7 @@ import { buildHeavyPistol, buildAutoPistol, buildModular } from './newguns.js';
 import { buildRPG, buildLAW, buildKnife } from './launchers.js';
 import { fitAttachments } from './attach.js';
 import { bakeAO } from './bake.js';
+import { weld } from '../../core/weld.js';
 
 const BUILDERS = { rifle: buildRifle, dmr: buildDMR, lmg: buildLMG, sniper: buildSniper, smg: buildSMG, shotgun: buildShotgun, pistol: buildPistol, revolver: buildRevolver,
   ak: buildAK, bullpup: buildBullpup, battle: buildBattle, amr: buildAMR, heavypistol: buildHeavyPistol, autopistol: buildAutoPistol, modular: buildModular, rpg: buildRPG, law: buildLAW, knife: buildKnife };
@@ -75,7 +76,7 @@ export function buildGunLOD(model, att = null) {
   const key = model + ':' + (att ? ['optic', 'muzzle', 'under', 'side'].map((s) => att[s] || '').join('.') : '');
   if (!lodCache.has(key)) {
     const far = buildGunModel(model, false, true, att), near = buildGunModel(model, true, true, att, false);
-    lodCache.set(key, { near: mergeToVertexColors(near), far: mergeToVertexColors(far, 0.6), ud: far.userData });
+    lodCache.set(key, { near: weld(mergeToVertexColors(near)), far: weld(mergeToVertexColors(far, 0.6)), ud: far.userData });   // weld: nahe Stufe ~100k -> ~25k Ecken
   }
   if (!LOD_MAT) LOD_MAT = vertexGunMaterial();
   const { near, far, ud } = lodCache.get(key);

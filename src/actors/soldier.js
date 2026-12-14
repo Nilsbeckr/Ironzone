@@ -5,6 +5,7 @@ import { Weapon, buildGun, WEAPONS } from '../combat/weapons.js';
 import { raySphere, rayCapsule } from '../combat/ballistics.js';
 import { angleDiff, clamp, lerp, rand } from '../core/utils.js';
 import { bodyKit, addKit, setLod, lodFor } from './body.js';
+import { BodyBatch } from './batchbody.js';
 import { WoundBody, woundProfile } from './wounds.js';
 import { ejectState } from '../combat/casings.js';
 import { Input } from '../core/input.js';
@@ -12,7 +13,7 @@ import { Input } from '../core/input.js';
 export const RADIUS = 0.33, STEP = 0.45;
 const HEIGHTS = { stand: 1.8, crouch: 1.25, prone: 0.55 };
 const EYES = { stand: 1.62, crouch: 1.12, prone: 0.42 };
-const HIP_H = { stand: 0.93, crouch: 0.6, prone: 0.24 };
+export const HIP_H = { stand: 0.93, crouch: 0.6, prone: 0.24 };
 const ZONE_MULT = { head: 3, torso: 1.0, arm: 0.5, leg: 0.65 };
 const DMG_K = 1.35; // Schaden = DMG_K * Wurzel(Auftreffenergie in J) * Zonenfaktor
 
@@ -61,6 +62,8 @@ export class Soldier {
     this.gait = Math.random(); this.gw = 0; this.accX = this.accZ = 0; this.down = null; this.stagger = 0;
     this.hr = { x: 0, y: 0, z: 0, n: 0, d: 0, vx: 0, vy: 0, vz: 0, vn: 0, vd: 0 };   // Federn der Trefferreaktion: Rumpf neigen/drehen/kippen, Kopf, Einsacken
     this.buildModel();
+    this.bb = new BodyBatch(this);   // Performance: Körper als wenige zusammengefasste Meshes zeichnen (siehe batchbody.js)
+    this.wounds.onBind = () => this.bb.block('wound'); this.wounds.onClear = () => this.bb.unblock('wound');
     this.hb = { head: new THREE.Vector3(), neck: new THREE.Vector3(), pelv: new THREE.Vector3(), pts: [] };
     this.muzzleWorld = new THREE.Vector3();
   }
@@ -73,7 +76,7 @@ export class Soldier {
 
   // ---------------------------------------------------------------- Modell
   buildModel() {
-    const tone = this.id % 7 === 0 ? 2 : this.id % 3 === 0 ? 1 : 0, kit = this.kit = bodyKit(this.look, this.look < 2 && this.team < 2 ? this.team : -1, tone, this.id % 3 === 1);
+    const tone = this.id % 7 === 0 ? 2 : this.id % 3 === 0 ? 1 : 0, kit = this.kit = this.makeKit ? this.makeKit() : bodyKit(this.look, this.look < 2 && this.team < 2 ? this.team : -1, tone, this.id % 3 === 1);   // makeKit: eigener Körper (Zombies)
     this.lodM = []; this.lod = 0;
     const grp = (parent, x, y, z, list) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); if (list) this.lodM.push(...addKit(g, list)); return g; };
     const root = this.root = new THREE.Group();
@@ -110,6 +113,8 @@ export class Soldier {
     if (def.launcher) this.gunHome.set(0.12, -0.15, -0.14);   // Werfer liegt auf der rechten Schulter, Visier vor dem Auge
     if (def.melee) { this.gunHome.set(0.17, -0.3, -0.33); this.pose = POSE.pist; }
     this.gp = this.gp || [0, 0, 0, 0, 0, 0]; this.magAt = ud.magWell ? ud.magWell.clone().add(_v.set(0, -0.07, 0.01)) : ud.grip.clone().lerp(ud.fore, 0.4).add(_v.set(0, -0.05, 0));
+    // Stützhand: unter dem Vorderschaft (Waffe liegt auf der Hand), nicht seitlich darüber; Kurzwaffe und Senkrechtgriff werden umfasst
+    this.foreAt = ud.fore ? ud.fore.clone() : null; if (this.foreAt && !pistol && !def.melee && ud.foreKind !== 'griff') { this.foreAt.y -= 0.042; this.foreAt.z += 0.035; }
     this.aim.add(gun); this._holdGun(0, 1, 0, 0);
   }
 
@@ -133,7 +138,7 @@ export class Soldier {
       if (i) _t.copy(ud.grip).applyMatrix4(g.matrix);
       else {
         if (melee) _t.set(-0.17 + G6[0] * 0.3, -0.24 + G6[1] * 0.5, -0.27 + G6[2] * 0.4);   // Messer: linke Hand frei als Deckung vor der Brust
-        else _t.copy(ud.fore).applyMatrix4(g.matrix);
+        else _t.copy(this.foreAt || ud.fore).applyMatrix4(g.matrix);
         if (rl && !melee) {
           const u = 1 - W.reloadT / (W.reloadTotal || 1), shell = W.shellMode, m = _d.copy(this.magAt).applyMatrix4(g.matrix), pouch = _p.set(-0.1, -0.36, -0.2);
           if (shell) _t.copy(pouch).lerp(m, smooth(0.2, 0.75, u));
@@ -205,6 +210,7 @@ export class Soldier {
     if (this.health < 35) max *= 0.85;
     if (limp) max *= 0.62 + 0.1 * Math.sin(this.gait * Math.PI * 2); // Humpeln im Schritttakt
     if (this.stagger > G.time && !this.isPlayer) max *= 0.4;                // Treffer bringt aus dem Tritt
+    if (this.slowT > G.time) max *= this.slowK ?? 0.6;                       // festgehalten (Zombie hat zugepackt)
     const tx = wx * max, tz = wz * max;
     const accel = this.onGround ? (this.isPlayer ? (wx || wz ? 28 : 20) : (wx || wz ? 10 : 9)) : 2.5;   // Bots mit Körpermasse: kein schlagartiges Anlaufen und Wenden
     const acc = this.shoveT > G.time && !this.isPlayer ? accel * 0.3 : accel;   // nach einem Treffer fängt er sich erst nach einem Schritt
@@ -249,9 +255,10 @@ export class Soldier {
    *  Becken federt, kippt und dreht, Oberkörper gleicht aus und lehnt sich in die Beschleunigung; seitwärts und rückwärts dreht die Hüfte mit. */
   animate(dt) {
     const st = this.stance, sp = Math.hypot(this.vel.x, this.vel.z), TAU = Math.PI * 2, damp = (a, b, k) => a + (b - a) * (1 - Math.exp(-k * dt)), D = this.down ? this._downPose(dt) : null, near = G.camera && G.camera.position.distanceToSquared(this.pos) < 45 * 45;
-    if (G.camera && !this.isPlayer) { const l = lodFor(G.camera.position.distanceTo(this.pos), G.camera.fov); if (l !== this.lod) { this.lod = l; setLod(this.lodM, l); } }
+    if (G.camera && !this.isPlayer) { const l = lodFor(G.camera.position.distanceTo(this.pos), G.camera.fov); if (l !== this.lod) { this.lod = l; setLod(this.lodM, l); this.bb.setLod(l); } }
+    this.bb.update();
     for (let i = 0, n = Math.max(1, Math.ceil(dt / 0.017)); i < n; i++) { this.hipV = (this.hipV || 0) + ((HIP_H[st] - this.hipH) * 95 - (this.hipV || 0) * 18) * dt / n; this.hipH += this.hipV * dt / n; }
-    const B = this.brain, alert = this.isPlayer || this.ads || this.suppression > 0.15 || (B && (B.mode === 'combat' || B.target)) || G.time - this.lastThreatTime < 4 || G.time - this.lastHurt < 4 || G.time - (this._shot ?? -9) < 3;
+    const B = this.brain, alert = this.isPlayer || this.ads || this.suppression > 0.15 || (B && (B.mode === 'combat' || B.target || B.alert)) || G.time - this.lastThreatTime < 4 || G.time - this.lastHurt < 4 || G.time - (this._shot ?? -9) < 3;
     this.ready = damp(this.ready || 0, alert ? 1 : 0, alert ? 13 : 3); this.tired = damp(this.tired || 0, this.sprinting ? 1 : 0, this.sprinting ? 0.35 : 0.12);
     this.lean = lerp(this.lean, st === 'prone' ? 0 : this.leanT, Math.min(1, dt * 9));
     this.adsT = clamp(this.adsT + (this.ads ? dt : -dt) / (this.weapon ? this.weapon.def.adsTime : 0.2), 0, 1);
@@ -593,7 +600,7 @@ export class Soldier {
     if (this.gun) { this.aim.remove(this.gun); this.gun = null; }
     const expl = (info.weapon === 'Handgranate' || info.explosive) && !info.W;
     const hit = !info.point ? null : expl ? { explosive: true, ix: info.ix, iy: info.iy, iz: info.iz, blast: info.blast, point: info.point } : { zone: info.zone || 'torso', point: info.point, dir: info.dir, W: info.W };
-    if (G.ragdolls) G.ragdolls.spawn(pts, this.vel.clone(), this.kit, hit, this.wounds);
+    if (G.ragdolls) { const r = G.ragdolls.spawn(pts, this.vel.clone(), this.kit, hit, this.wounds); if (this.onRagdoll) this.onRagdoll(r, info); }
     this.wounds.clear(); if (this.down && this.down.rag) G.ragdolls.release(this.down.rag); this.down = null; this._restBones();
     this.root.visible = false;
     if (G.match) G.match.onKill(this, attacker, info);

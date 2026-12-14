@@ -59,9 +59,12 @@ export class Killcam {
     }
     // Einblendung
     const zone = { head: 'Kopftreffer', torso: 'Rumpftreffer', arm: 'Armtreffer', leg: 'Beintreffer', neck: 'Halstreffer', pelv: 'Beckentreffer' }[info.zone] || '';
+    // Warum hat er dich gesehen? (ai/bot.js legt es bei jedem Schuss ab)
+    const R = killer.brain && killer.brain.report, WHY = { schuss: 'dein Schuss hat dich verraten', rennen: 'du bist gerannt', bewegung: 'du hast dich bewegt', offen: 'du warst in seinem Blickfeld', schritte: 'er hat deine Schritte gehört', ruf: 'ein Kamerad hat dich gemeldet', treffer: 'du hattest ihn getroffen', pfiff: 'du hattest auf ihn geschossen', sicht: 'er hat nach dir gesucht' };
+    const why = R && R.who === victim && victim.isPlayer && !def.melee ? `<em>Sah dich seit ${R.since.toFixed(1).replace('.', ',')} s · ${Math.round(Math.min(1, R.v) * 100)} % von dir sichtbar · ${WHY[R.because] || WHY.offen}</em>` : '';
     if (this.el) {
       this.el.innerHTML = (this.scope ? '<div class="kc-scope"><div class="r"></div><div class="h"></div><div class="v"></div></div>' : '') + `<div class="kc-bar top"></div><div class="kc-bar bot"></div><div class="kc-tag"><i></i>KILLCAM</div>` +
-        `<div class="kc-info"><b>${killer.name}</b><span>${def.name}${zone ? ' · ' + zone : ''} · ${Math.round(this.dist)} m</span><em>Gesundheit des Schützen: ${Math.max(1, Math.round(killer.health))}</em></div>`;
+        `<div class="kc-info"><b>${killer.name}</b><span>${def.name}${zone ? ' · ' + zone : ''} · ${Math.round(this.dist)} m</span><em>Gesundheit des Schützen: ${Math.max(1, Math.round(killer.health))}</em>${why}</div>`;
       this.el.classList.remove('hidden');
     }
     G.hud && G.hud.el.hud.classList.add('killcam');
@@ -84,7 +87,7 @@ export class Killcam {
       cyl.position.addVectors(A, S).multiplyScalar(0.5); cyl.quaternion.setFromUnitVectors(UP, d.normalize()); this.root.add(cyl);
     };
     if (ud.grip) { const R = rightFrame(ud, model); arm(R, 1, [0.3, -0.55, 0.12], { index: 0.9, thumb: R.thumb, thumbUp: R.thumbUp, palmDrop: R.drop }); }
-    if (ud.fore) { const F = leftFrame(ud, model); arm(F, -1, [-0.22, -0.52, 0.0], { thumb: F.thumb, curl: F.curl, palmDrop: F.drop, thumbUp: F.thumbUp }); }
+    if (ud.fore) { const F = leftFrame(ud, model); arm(F, -1, [-0.22, -0.52, 0.0], { thumb: F.thumb, curl: F.curl, palmDrop: F.drop, thumbUp: F.thumbUp, palmBend: F.palmBend }); }
   }
 
   /** pro Bild: Kamera in die Augen des Schützen, Blick auf den Einschlag/Gefallenen; danach normal weiter */

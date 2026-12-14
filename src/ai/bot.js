@@ -4,6 +4,8 @@ import { AMMO, ballisticTable, tableLookup } from '../combat/ballistics.js';
 import { angleDiff, clamp, gauss, rand } from '../core/utils.js';
 import { PRIMARIES } from '../combat/weapons.js';
 import { Learn } from './learn.js';
+import { exposure, haze } from './vision.js';
+import { MAT } from '../world/physics.js';
 const PRIM = new Set(PRIMARIES);
 
 /** Schwierigkeitsgrade: Reaktionszeit (s), Anfangs-Zielfehler (mrad), Einschwingrate (1/s), Drehrate (rad/s),
@@ -16,19 +18,21 @@ export const DIFF = {
   elite: { react: 0.3, err: 20, settle: 2.8, turn: 7.5, lead: 0.95, drop: 1.0, nade: 0.25, spot: 1.5, sway: 4.8, head: 0.12 },
 };
 const KEEP = 1.0;   // s: so lange bleibt ein Ziel nach dem Verlust der Sichtlinie „im Gefecht“ (kein Flackern zwischen Kampf und Suche)
-export const RANGE = { pistol: 55, revolver: 70, smg: 70, shotgun: 32, rifle: 220, ak: 200, bullpup: 240, lmg: 220, battle: 300, dmr: 350, sniper: 650, amr: 800 };
+export const RANGE = { pistol: 55, revolver: 70, smg: 70, shotgun: 32, rifle: 220, ak: 200, bullpup: 240, lmg: 220, battle: 300, dmr: 350, sniper: 650, amr: 800 };   // Reichweite der Waffen (Anzeige im Inventar)
+/** m: weiter schießt kein Bot – Entfernungen, auf die ein Mensch mit dieser Waffe ein Ziel im Gefecht noch sicher erkennt und trifft */
+export const ENGAGE = { pistol: 25, revolver: 30, smg: 40, shotgun: 20, rifle: 75, ak: 70, bullpup: 75, lmg: 80, battle: 90, dmr: 110, sniper: 150, amr: 150 };
+/** m: so weit kann ein Bot jemanden überhaupt ausmachen (mit Zielfernrohrwaffen weiter); dazu kommt die Grenze der Karte (viewDist) */
+const SIGHT = { dmr: 130, sniper: 160, amr: 160 }, SIGHT_DEF = 100;
+const SEE_MIN = 0.08, FIRE_MIN = 0.2;             // Anteil des Körpers, der zu sehen sein muss: zum Bemerken bzw. um zu schießen
+const SIZE = { stand: 1, crouch: 0.75, prone: 0.4 };   // wie groß jemand in dieser Haltung erscheint
+const PRIO = { schuss: 1, ruf: 2, schritte: 3, pfiff: 3, treffer: 4, sicht: 4 };   // ein besserer Hinweis verdrängt den schlechteren
 const _eye = new THREE.Vector3(), _t = new THREE.Vector3();
 
-function smokeBlocks(ax, ay, az, bx, by, bz) {
-  for (const s of G.smokes) {
-    if (s.r < 1) continue;
-    const dx = bx - ax, dy = by - ay, dz = bz - az, L2 = dx * dx + dy * dy + dz * dz;
-    let t = ((s.x - ax) * dx + (s.y - ay) * dy + (s.z - az) * dz) / (L2 || 1); t = clamp(t, 0, 1);
-    const qx = ax + dx * t - s.x, qy = ay + dy * t - s.y, qz = az + dz * t - s.z;
-    if (qx * qx + qy * qy * 2 + qz * qz < s.r * s.r) return true;
-  }
-  return false;
-}
+// Ablauf in drei Schritten (alles Weitere steht in README_AI.md):
+//   1. wahrnehmen  perceive() sieht, hear() hört, onDamaged()/onNearMiss() spürt Beschuss
+//   2. entscheiden decide(): kämpfen (Gegner im Blick) – nachsehen (nur ein Verdacht) – Auftrag erledigen
+//   3. handeln     update(): laufen, umsehen, zielen; geschossen wird nur, wenn mayFire() zustimmt
+const arrivedAt = (g, s) => g && Math.hypot(g.x - s.pos.x, g.z - s.pos.z) < (g.r || 3);
 
 export class Bot {
   constructor(soldier, diff = 'normal') {
@@ -48,12 +52,15 @@ export class Bot {
     this.stuckT = 0; this.stuckPos = new THREE.Vector3(Infinity, 0, 0); this.stuckN = 0;
     this.nadeT = G.time + rand(8, 20); this.threat = null; this.aimHead = false; this.sway.set(0, 0); this.lastSol = null; this.glance = null; this.glanceNext = G.time + rand(2, 6);
     this.holdT = 0; this.stabAt = 0; this.direct = false;
+    this.aware = new Map();          // je Gegner: wie sicher ist er erkannt? 0 = nicht bemerkt, 1 = erkannt
+    this.alert = null;               // Verdacht: ungefähre Stelle eines Gegners, den er gerade nicht sieht
+    this.expo = 0; this.lookT = 0; this.aimAt = new THREE.Vector3(); this.seenAt = 0; this.because = 'offen'; this.lineT = 0; this.lineOk = false; this.report = null;
+    this.moving = false; this.moveT = 0; this.runT = G.time + rand(4, 9); this.running = true; this.scan = 0; this.scanT = 0; this.idleYaw = null; this.haltT = G.time + rand(8, 20); this.haltEnd = 0; this.cower = 0; this.hurt = false;
   }
 
   onDamaged(attacker) {
-    if (attacker && attacker.team !== this.s.team && attacker.alive) {
-      this.threat = attacker; this.lastKnown.copy(attacker.pos); this.lastSeen = Math.max(this.lastSeen, G.time - 2);
-      if (!this.target) { this.target = attacker; this.reactAt = G.time + this.k.react * 1.3; }
+    if (attacker && attacker !== this.s && attacker.team !== this.s.team && attacker.alive) {
+      this.suspect('treffer', attacker.pos, 0.12, 14);   // er spürt nur die Richtung, nicht die genaue Stelle
       if (attacker.isPlayer) Learn.playerHit(attacker.pos);
     }
     // getroffen: Zusammenzucken – Ziel verrissen, kurz kein Schuss
@@ -62,41 +69,53 @@ export class Bot {
   }
   onNearMiss(b) {
     const o = b.owner && b.owner.ref ? b.owner.ref : b.owner;
-    if (o && o.alive && o.team !== this.s.team && !this.targetVisible) { this.threat = o; this.lastKnown.copy(o.pos); if (!this.target) this.lastSeen = G.time - 3; }
+    if (o && o.alive && o.team !== this.s.team) this.suspect('pfiff', o.pos, 0.18, 11);
+  }
+
+  /** Verdacht: Ein Gegner könnte ungefähr dort sein. err = Ungenauigkeit (Anteil der Entfernung), ttl = wie lange er der Sache nachgeht.
+   *  Ein Verdacht lässt ihn hinschauen, in Deckung gehen und suchen – geschossen wird darauf nie. */
+  suspect(kind, pos, err, ttl) {
+    if (this.targetVisible) return;
+    const s = this.s, A = this.alert, now = G.time, pr = PRIO[kind]; if (A && now < A.until && (pr < A.prio || (pr === A.prio && now - A.t < 1.5))) return;
+    const dx = pos.x - s.pos.x, dz = pos.z - s.pos.z, d = Math.hypot(dx, dz), a = gauss() * err, r = 1 + clamp(gauss(), -2, 2) * err * 1.5, c = Math.cos(a) * r, q = Math.sin(a) * r;
+    const x = s.pos.x + dx * c - dz * q, z = s.pos.z + dx * q + dz * c;
+    if (A && now < A.until && A.kind === kind && !A.arrived) {   // weiterer Hinweis derselben Art: Stelle verbessern, nicht von vorn anfangen
+      if (Math.hypot(A.x - x, A.z - z) > 8) A.way = false; A.x = x; A.z = z; A.t = now; A.until = Math.max(A.until, now + ttl); this.lastKnown.set(x, pos.y, z); return;
+    }
+    // weit entfernte Schüsse und (im Battle Royale) alles, was ihn nicht selbst betrifft: nur kurz hinsehen
+    const br = G.match.mode === 'br', shy = br && (s.id % 10 < 6 || G.match.time < 100);
+    if ((kind === 'schuss' && (d > 45 || br)) || (shy && pr < 3)) { if (!this.glance || now > this.glance.until + 2) this.glance = { x, z, until: now + rand(0.9, 1.8) }; return; }
+    this.alert = { kind, x, z, t: now, until: now + ttl, prio: pr, hold: now + (kind === 'sicht' ? rand(1.2, 2.8) : kind === 'ruf' || kind === 'schuss' ? rand(0.3, 1) : rand(0.8, 2)), arrived: 0 };
+    this.lastKnown.set(x, pos.y, z);
   }
 
   // ---------------------------------------------------------------- Wahrnehmung
-  perceive() {
-    const s = this.s, eye = s.eyePos(_eye), vd = G.map.viewDist;
-    const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
-    let best = null, bestScore = Infinity;
-    const grace = G.match.graceUntil && G.time < G.match.graceUntil, conceal = G.map.conceal;
+  /** Sehen. Jeder Gegner im Blickfeld füllt langsam eine „Erkannt“-Anzeige (aware): schnell, wenn er nah, groß und in Bewegung ist,
+   *  langsam, wenn er fern, klein, geduckt oder halb verdeckt ist. Erst bei 1 hat der Bot ihn bemerkt. Verdecktes füllt nichts. */
+  perceive(dt) {
+    const s = this.s, eye = s.eyePos(_eye), model = s.weapon && s.weapon.def.model, far = Math.min(G.map.viewDist, SIGHT[model] || SIGHT_DEF), M = G.match;
+    const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw), grace = M.graceUntil && G.time < M.graceUntil, A = this.alert;
+    let best = null, bestScore = Infinity, bv = 0;
     for (const e of G.soldiers) {
-      if (!e.alive || e.team === s.team) continue;
-      if (grace && e !== s.lastThreat && e !== this.threat) continue;   // Battle Royale: Schonfrist beim Aufwachen (wer beschossen wird, wehrt sich)
-      const dx = e.pos.x - s.pos.x, dz = e.pos.z - s.pos.z, d = Math.hypot(dx, dz);
-      if (d > vd) continue;
-      const loud = e.weapon && G.time - e.weapon.lastShot < 1.2 && d < (e.weapon.def.suppressed ? 35 : 90); // Schalldämpfer: schwerer zu orten
-      // Wald verdeckt: je dichter der Bewuchs am Standort des Gegners (und am eigenen), desto kürzer die Sichtweite
-      const cv = conceal && !loud && e !== this.target ? Math.max(conceal(e.pos.x, e.pos.z), conceal(s.pos.x, s.pos.z) * 0.7) : 0;
-      if (cv > 0 && d > 45 + (1 - cv) * 125) continue;
-      const facing = (dx * fx + dz * fz) / (d || 1);
-      if (facing < 0.2 && d > 7 && !loud && e !== this.threat && e !== this.target) continue;
-      const hy = e.pos.y + e.eyeY(), cy = e.pos.y + e.height() * 0.5;
-      const vis = G.world.lineClear(eye.x, eye.y, eye.z, e.pos.x, hy, e.pos.z) || G.world.lineClear(eye.x, eye.y, eye.z, e.pos.x, cy, e.pos.z);
-      if (!vis || smokeBlocks(eye.x, eye.y, eye.z, e.pos.x, hy, e.pos.z)) continue;
-      if (e !== this.target) {
-        let p = this.k.spot * clamp(1.3 - d / vd, 0.12, 1);
-        if (e.stance === 'prone') p *= 0.35; else if (e.stance === 'crouch') p *= 0.7;
-        if (loud) p *= 2.5;
-        if (Math.hypot(e.vel.x, e.vel.z) > 1) p *= 1.4;
-        if (facing < 0.2) p *= 0.5;
-        if (cv > 0) p *= 1 - 0.55 * cv;
-        if (e.isPlayer) p *= 1 + 0.4 * Learn.expect(e.pos.x, e.pos.z);   // gelernt: „dort schießt er gern“ – dort schauen sie genauer hin
-        if (Math.random() > p) continue;
+      if (!e.alive || e.team === s.team) { this.aware.delete(e); continue; }
+      if (grace && e !== s.lastThreat) continue;   // Battle Royale: Schonfrist beim Aufwachen (wer beschossen wird, wehrt sich)
+      const dx = e.pos.x - s.pos.x, dz = e.pos.z - s.pos.z, d = Math.hypot(dx, dz), had = this.aware.get(e) || 0, held = had >= 1 && e === this.target && G.time - this.lastSeen < 1.5, facing = (dx * fx + dz * fz) / (d || 1);
+      // Blickfeld: scharf nach vorn (±35°), aus dem Augenwinkel bis ±78° schwächer, dahinter nichts – außer er stößt fast mit ihm zusammen
+      const view = held || facing > 0.82 || d < 1.8 ? 1 : facing > 0.2 ? 0.4 : 0;
+      const v = view && d < far * (held ? 1.12 : 1) ? exposure(eye, e, true).v : 0;
+      // „gefühlte“ Entfernung: halb verdeckt oder geduckt wirkt jemand so klein, als stünde er weiter weg
+      const D = v > 0 ? d / Math.sqrt(v * SIZE[e.stance]) : Infinity;
+      if (v < (held ? 0.05 : SEE_MIN) || (!held && D > far)) { if (had > 0 && !held) this.aware.set(e, Math.max(0, Math.min(1, had) - dt * 0.35)); continue; }
+      if (!held) {
+        const sp = Math.hypot(e.vel.x, e.vel.z), shot = e.weapon && G.time - e.weapon.lastShot < 1 && !e.weapon.def.suppressed, hint = A && Math.hypot(A.x - e.pos.x, A.z - e.pos.z) < 8 + d * 0.15;
+        let rate = this.k.spot * view * haze(d) / (0.15 + 0.8 * (D / 50) ** 2);                    // 10 m: sofort · 50 m: knapp 1 s · 100 m: gut 3 s
+        rate *= (sp > 5 ? 2.2 : sp > 1 ? 1.6 : 1) * (shot ? 2.5 : 1) * (hint ? 1.6 : 1);             // Bewegung und Mündungsfeuer fallen auf; wer sucht, sieht eher
+        if (e.isPlayer) rate *= 1 + 0.4 * Learn.expect(e.pos.x, e.pos.z);                          // gelernt: „dort schießt er gern“
+        const now = had >= 1 ? had : Math.min(1, had + rate * dt); this.aware.set(e, now); if (now < 1) continue;
+        this.because = shot ? 'schuss' : hint ? A.kind : sp > 5 ? 'rennen' : sp > 1 ? 'bewegung' : 'offen';
       }
       const score = d * (e === this.target ? 0.6 : 1) * (e === s.lastThreat ? 0.6 : 1);
-      if (score < bestScore) { bestScore = score; best = e; }
+      if (score < bestScore) { bestScore = score; best = e; bv = v; }
     }
     if (best) {
       if (best !== this.target || !this.targetVisible) {
@@ -105,22 +124,45 @@ export class Bot {
         this.target = best;
         if (fresh) {   // nur bei neuem Ziel bzw. nach echtem Sichtverlust neu reagieren – kurzes Verdecken (Baum, Zaun) setzt nichts zurück
           const m = best.isPlayer ? Learn.skillMul() : 1;
-          this.reactAt = G.time + this.k.react * m * rand(0.75, 1.35) * (1 + s.suppression);
-          this.aimErr.set(gauss(), gauss()).multiplyScalar(this.k.err * m * 0.001 * (1 + d / 120) * (1 + s.suppression));
+          this.reactAt = G.time + this.k.react * m * rand(0.75, 1.35) * (1 + s.suppression); this.seenAt = G.time;
+          this.aimErr.set(gauss(), gauss()).multiplyScalar(this.k.err * m * 0.001 * (1 + d / 120) * (1 + s.suppression) * (1.4 - 0.4 * bv));   // von wem wenig zu sehen ist, der ist schwerer anzuvisieren
+          this.callOut(best);
         }
+        this.lookT = 0; this.lineT = 0;
       }
-      this.targetVisible = true; this.lastSeen = G.time; this.lastKnown.copy(best.pos);
+      this.targetVisible = true; this.lastSeen = G.time; this.lastKnown.copy(best.pos); this.alert = null;
     } else {
-      this.targetVisible = false;
-      if (this.target && (!this.target.alive || G.time - this.lastSeen > 7)) this.target = null;
+      if (this.targetVisible) this.loseSight();
+      if (this.target && (!this.target.alive || G.time - this.lastSeen > 7)) { if (this.target.alive) this.aware.delete(this.target); this.target = null; }
     }
     // gelernt: ohne Ziel ab und zu zur Stelle schauen, von der aus der Spieler zuletzt geschossen hat
     const P = G.player && G.player.s;
-    if (!this.target && P && P.team !== s.team && G.time > this.glanceNext) {
+    if (!this.target && !this.alert && P && P.team !== s.team && G.time > this.glanceNext) {
       this.glanceNext = G.time + rand(4, 9);
       const sp = Learn.likelySpot(s.pos.x, s.pos.z);
       this.glance = sp && Math.random() < 0.6 ? { x: sp.x, z: sp.z, until: G.time + rand(1, 2.2) } : null;
     }
+  }
+  /** Sicht verloren: Er merkt sich, wo der Gegner zuletzt war und wohin er lief */
+  loseSight() {
+    this.targetVisible = false; this.burst = 0; const t = this.target; if (!t || !t.alive) return;
+    _t.copy(t.pos).addScaledVector(t.vel, 0.5); _t.y = t.pos.y; this.suspect('sicht', _t, 0.01, 18); if (this.cover && this.alert) this.alert.hold = G.time + rand(3, 6);
+  }
+  /** Hören: Schüsse (gedämpfte nur nah), rennende und gehende Schritte. Wer schleicht oder liegt, ist nicht zu hören. Richtung und Entfernung bleiben ungenau. */
+  hear() {
+    if (this.targetVisible) return; const s = this.s, M = G.match;
+    if (M.graceUntil && G.time < M.graceUntil) return;
+    for (const e of G.soldiers) {
+      if (!e.alive || e.team === s.team) continue;
+      const d = Math.hypot(e.pos.x - s.pos.x, e.pos.z - s.pos.z); if (d > 110) continue;
+      if (e.weapon && G.time - e.weapon.lastShot < 0.35 && d < (e.weapon.def.suppressed ? 25 : 110)) this.suspect('schuss', e.pos, 0.12, 9);
+      const sp = Math.hypot(e.vel.x, e.vel.z); if (e.stance === 'stand' && d < (sp > 5 ? 15 : sp > 2.6 ? 7 : 0)) this.suspect('schritte', e.pos, 0.15, 8);
+    }
+  }
+  /** Zuruf: Kameraden in der Nähe erfahren nach einem Moment ungefähr, wo der Gegner ist */
+  callOut(e) {
+    const s = this.s; if (G.match.contact) G.match.contact(s.team, e.pos.x, e.pos.z);
+    for (const o of G.soldiers) if (o !== s && o.alive && o.team === s.team && o.brain && o.brain.suspect && o.pos.distanceTo(s.pos) < 30) o.brain.call = { at: G.time + rand(0.8, 1.8), x: e.pos.x + gauss() * 3, y: e.pos.y, z: e.pos.z + gauss() * 3 };
   }
 
   // ---------------------------------------------------------------- Entscheidungen
@@ -161,9 +203,9 @@ export class Bot {
     // Battle Royale: jeder ist auf sich gestellt -> Gefechte nur auf kürzere Distanz suchen (wer beschossen wird, wehrt sich immer)
     // Zurückhaltende Bots (60 %) und alle in der Anfangsphase (Aufwachen, Plündern) kämpfen nur auf kurze Distanz.
     const passive = br && (s.id % 10 < 6 || G.match.time < 100);
-    let engageR = Math.min(RANGE[w.def.model] || 150, G.map.viewDist) * (br && t !== s.lastThreat ? (passive ? 0.17 : 0.5) : 0.8);
+    let engageR = (ENGAGE[w.def.model] || 80) * (br && t !== s.lastThreat ? (passive ? 0.33 : 0.8) : 1);
     if (passive && t !== s.lastThreat) engageR = Math.min(engageR, G.match.time < 100 ? 12 : 30);   // Plünderphase: nur Nahbegegnungen
-    this.engageR = br ? engageR : Infinity;
+    this.engageR = engageR;
     const tDist = t ? t.pos.distanceTo(s.pos) : Infinity;
     // nur mit Pistole gegen einen Gewehrschützen: ausweichen und weiter nach Waffen suchen statt anzugreifen
     if (br && t && this.targetVisible && !s.weapons[0] && t.weapons[0] && tDist > 14 && G.time > (this.evadeT || 0)) {
@@ -176,13 +218,15 @@ export class Bot {
     if (seen && tDist < engageR) {
       this.mode = 'combat';
       const d = tDist;
-      if (!this.cover && G.time > this.coverCheckT && d > 12) {
-        this.coverCheckT = G.time + rand(3, 6);
-        const c = this.findCover(t);
+      if (s.health < 35 && !this.hurt) { this.hurt = true; this.cower = G.time + rand(3, 6); this.coverCheckT = 0; } else if (s.health > 50) this.hurt = false;   // schwer getroffen: erst einmal weg vom Feuer
+      if (!this.cover && d > 12 && (G.time > this.coverCheckT || (w.reloading && !this.reloadCover))) {   // nachladen: möglichst hinter Deckung
+        this.coverCheckT = G.time + rand(3, 6); this.reloadCover = w.reloading;
+        const c = this.findCover(t.pos.x, t.pos.y, t.pos.z, this.cower > G.time ? 26 : 16);
         if (c) { this.cover = c; this.setPath(c.x, c.z); }
       }
+      if (!w.reloading) this.reloadCover = false;
       // Haltung auf Distanz
-      if (!this.cover && G.time > this.holdT) {
+      if (!this.cover && !this.moving && G.time > this.holdT) {
         this.holdT = G.time + rand(2, 5);
         const def = w.def.model;
         const r = Math.random();
@@ -190,21 +234,16 @@ export class Bot {
         else if (d > 25 && r < 0.55) s.setStance('crouch');
         else s.setStance('stand');
       }
-      if (G.time > this.nadeT && s.grenades.frag > 0 && d > 12 && d < 32 && Math.random() < this.k.nade) {
-        this.nadeT = G.time + rand(12, 25); this.throwGrenade(t.pos.x, t.pos.z);
+      if (G.time > this.nadeT && s.grenades.frag > 0 && d > 12 && d < 32 && Math.random() < this.k.nade && this.mateFree(this.lastKnown.x, this.lastKnown.z)) {
+        this.nadeT = G.time + rand(12, 25); this.throwGrenade(this.lastKnown.x, this.lastKnown.z);
       }
-    } else if (t && !this.targetVisible && G.time - this.lastSeen < 7 && tDist < 70 && !(passive && t !== s.lastThreat)) {   // zurückhaltende Bots verfolgen nur, wer sie angegriffen hat
+    } else if (seen && !br && t === s.lastThreat && G.time - s.lastThreatTime < 5 && this.duckAway(t)) {   // sieht ihn, ist aber zu weit weg, um zurückzuschießen: aus der Schusslinie
       this.mode = 'hunt';
-      if (this.cover && G.time - this.lastSeen > 4) this.cover = null;
-      if (!this.cover && (!this.path || G.time > this.repathT)) { this.setPath(this.lastKnown.x, this.lastKnown.z); this.repathT = G.time + 4; }
-      if (G.time > this.nadeT && s.grenades.frag > 0 && Math.random() < this.k.nade * 2) {
-        const d = this.lastKnown.distanceTo(s.pos);
-        if (d > 10 && d < 30) { this.nadeT = G.time + rand(12, 25); this.throwGrenade(this.lastKnown.x, this.lastKnown.z); }
-      }
-      if (!this.cover && s.stance === 'prone') s.setStance('crouch');
+    } else if (this.alert && G.time < this.alert.until) {
+      this.mode = 'hunt'; this.investigate();
     } else {
-      if (this.mode !== 'objective') { this.mode = 'objective'; this.cover = null; this.goal = null; }
-      if (s.stance !== 'stand' && s.suppression < 0.3) s.setStance('stand');
+      if (this.mode !== 'objective') { this.mode = 'objective'; this.cover = null; this.goal = null; this.alert = null; this.running = false; this.runT = G.time + rand(4, 8); }
+      if (s.stance !== 'stand' && s.suppression < 0.3 && G.time > this.haltEnd && !(arrivedAt(this.goal, s) && this.goal.hold)) s.setStance('stand');
       const g = this.goal;
       const arrived = g && Math.hypot(g.x - s.pos.x, g.z - s.pos.z) < (g.r || 3);
       if (!g || G.time > this.goalT || (arrived && G.time > this.goalT - (g.hold ? 0 : 15))) {   // hold: am Ziel abwarten (Battle Royale: Stellung halten statt ständig weiterziehen)
@@ -218,28 +257,50 @@ export class Bot {
     if (s.suppression > 0.7 && s.stance === 'stand' && this.mode !== 'objective') s.setStance('crouch');
   }
 
+  duckAway(t) {
+    if (!this.cover && G.time > this.coverCheckT) { this.coverCheckT = G.time + rand(2, 4); this.cover = this.findCover(t.pos.x, t.pos.y, t.pos.z, 26); if (this.cover) this.setPath(this.cover.x, this.cover.z); }
+    return !!this.cover;
+  }
+  /** Einem Verdacht nachgehen: unter Beschuss in Deckung – kurz abwarten und hinzielen – vorsichtig hin – dort umsehen – aufgeben */
+  investigate() {
+    const s = this.s, A = this.alert, d = Math.hypot(A.x - s.pos.x, A.z - s.pos.z), hot = A.kind === 'treffer' || A.kind === 'pfiff';
+    if (!this.cover && !A.arrived && G.time > this.coverCheckT && ((hot && G.time - A.t < 2) || s.health < 35)) {
+      this.coverCheckT = G.time + rand(2, 4); const c = this.findCover(A.x, this.lastKnown.y, A.z, 22);
+      if (c) { this.cover = c; this.path = null; this.setPath(c.x, c.z); A.hold = G.time + rand(4, 7); A.until = Math.max(A.until, A.hold + 9); } else if (Math.random() < 0.6) s.setStance('crouch');
+    }
+    if (this.cover) { if (G.time < A.hold || this.cower > G.time) return; this.cover = null; this.path = null; }
+    if (G.time < A.hold) { this.path = null; if (d > 12 && s.stance === 'stand' && Math.random() < 0.15) s.setStance('crouch'); return; }
+    if (G.time > this.nadeT && s.grenades.frag > 0 && A.kind === 'sicht' && d > 10 && d < 30 && Math.random() < this.k.nade * 2 && this.mateFree(A.x, A.z)) { this.nadeT = G.time + rand(12, 25); this.throwGrenade(A.x, A.z); }
+    if (A.arrived) return;
+    if (d < 2.5 || (A.way && (!this.path || this.pathIdx >= this.path.length))) { A.arrived = G.time; A.until = G.time + rand(3, 4.8); this.path = null; return; }
+    if (!A.way && G.time > this.repathT) { const q = G.nav.randomNear(A.x, A.z, 2.5); if (this.setPath(q.x, q.z)) A.way = true; else if (G.nav.budget > 0) A.until = G.time; this.repathT = G.time + 0.4; }
+    if (s.stance === 'prone' || (d > 16 && s.stance === 'crouch')) s.setStance('stand'); else if (d < 13 && s.stance === 'stand') s.setStance('crouch');   // das letzte Stück geduckt
+  }
+  /** steht kein Kamerad in der Nähe der Stelle, auf die eine Granate soll? */
+  mateFree(x, z) { for (const o of G.soldiers) if (o !== this.s && o.alive && o.team === this.s.team && Math.hypot(o.pos.x - x, o.pos.z - z) < 8) return false; return true; }
+
   setPath(x, z) {
     if (G.nav.budget <= 0) { this.repathT = G.time + 0.3; return false; }
     G.nav.budget--;
     const p = G.nav.findPath(this.s.pos.x, this.s.pos.z, x, z);
-    this.path = p; this.pathIdx = p ? 1 : 0;
+    this.path = p; this.pathIdx = p && p.length > 1 && G.nav.lineWalkable(this.s.pos.x, this.s.pos.z, p[1].x, p[1].z) ? 1 : 0;   // dicht an einem Hindernis (Deckung): erst einen Schritt davon weg
     if (!p && this.mode === 'objective') { this.goal = null; this.repathT = G.time + 1; } // unerreichbar -> neues Ziel
     return !!p;
   }
 
-  findCover(enemy) {
+  findCover(ex0, ey0, ez0, reach = 16) {
     const s = this.s; let best = null, bd = Infinity;
     for (const c of G.map.cover) {
       if (c.building || c.h > 1.75 || c.h < 0.75) continue;
       const d = Math.hypot(c.x - s.pos.x, c.z - s.pos.z);
-      if (d > 16) continue;
-      const ex = c.x - enemy.pos.x, ez = c.z - enemy.pos.z, el = Math.hypot(ex, ez) || 1;
+      if (d > reach) continue;
+      const ex = c.x - ex0, ez = c.z - ez0, el = Math.hypot(ex, ez) || 1;
       if (el < 8) continue;
       const off = c.wall ? 0.75 : c.r + 0.6;
       const px = c.x + ex / el * off, pz = c.z + ez / el * off;
       if (!G.nav.walkableAt(px, pz)) continue;
       const gy = G.world.groundHeight(px, pz, s.pos.y + 2);
-      if (G.world.lineClear(enemy.pos.x, enemy.pos.y + 1.5, enemy.pos.z, px, gy + 0.85, pz, 'bullet')) continue;
+      if (G.world.lineClear(ex0, ey0 + 1.5, ez0, px, gy + 0.85, pz, 'bullet')) continue;
       let score = d;
       for (const o of G.soldiers) if (o !== s && o.alive && o.team === s.team && Math.hypot(o.pos.x - px, o.pos.z - pz) < 1.5) score += 12;
       if (score < bd) { bd = score; best = { x: px, z: pz, h: c.h }; }
@@ -271,11 +332,11 @@ export class Bot {
       return { yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(ty - eye.y, d), d };
     }
     const def = s.weapon.def, tab = ballisticTable(AMMO[def.ammo], def.v0);
-    let ty;
-    if (e.stance === 'prone') ty = e.pos.y + 0.3; else ty = e.pos.y + (this.aimHead ? e.eyeY() + 0.05 : e.height() * 0.6);
-    const d0 = Math.hypot(e.pos.x - eye.x, e.pos.z - eye.z);
+    // auf das zielen, was zu sehen ist: Mitte des sichtbaren Körpers; nur selten bewusst der Kopf
+    const ty = this.aimHead && e.stance !== 'prone' && this.headSeen ? e.pos.y + e.eyeY() + 0.05 : e.pos.y + this.aimAt.y;
+    const ax = e.pos.x + this.aimAt.x, az = e.pos.z + this.aimAt.z, d0 = Math.hypot(ax - eye.x, az - eye.z);
     const tof = tableLookup(tab, tab.tof, d0);
-    const tx = e.pos.x + e.vel.x * tof * this.k.lead, tz = e.pos.z + e.vel.z * tof * this.k.lead;
+    const tx = ax + e.vel.x * tof * this.k.lead, tz = az + e.vel.z * tof * this.k.lead;
     const drop = tableLookup(tab, tab.drop, d0) * this.k.drop;
     const dx = tx - eye.x, dz = tz - eye.z, dy = ty - eye.y + drop, d = Math.hypot(dx, dz);
     return { yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, d), d: d0 };
@@ -285,33 +346,40 @@ export class Bot {
   update(dt) {
     const s = this.s; if (!s.alive) return;
     this.thinkT -= dt;
-    if (this.thinkT <= 0) { this.thinkT = 0.2 + Math.random() * 0.12; this.perceive(); this.decide(); }
+    this.thinkDt = (this.thinkDt || 0) + dt;
+    if (this.thinkT <= 0) {
+      this.thinkT = 0.2 + Math.random() * 0.12; this.perceive(this.thinkDt); this.hear(); this.thinkDt = 0;
+      if (this.call && G.time > this.call.at) { this.suspect('ruf', this.call, 0.03, 9); this.call = null; }
+      this.decide();
+    }
+    this.watch(dt);
     if (this.stabAt && G.time >= this.stabAt) { this.stabAt = 0; this.stabHit(); }
     const w = s.weapon;
     let wx = 0, wz = 0, sprint = false, jump = false;
     // --- Bewegung
     const following = this.path && this.pathIdx < this.path.length;
     const inCombat = this.mode === 'combat';
-    if (inCombat && this.cover) {
+    if ((inCombat || this.mode === 'hunt') && this.cover) {
       const dc = Math.hypot(this.cover.x - s.pos.x, this.cover.z - s.pos.z);
-      if (dc > 0.6 && following) [wx, wz] = this.follow();
+      if (dc > 0.6 && following) { [wx, wz] = this.follow(); if (dc > 3 && s.stance !== 'stand') s.setStance('stand'); sprint = dc > 4 && (!inCombat || this.cower > G.time || s.suppression > 0.25); }   // in Deckung hasten
       else {
         // in Deckung: abwechselnd ducken und auftauchen
         this.peekT -= dt;
         if (this.peekT <= 0) { this.peeking = !this.peeking; this.peekT = this.peeking ? rand(1.4, 3) : rand(0.9, 2.2) * (1 + s.suppression); }
-        s.setStance(this.peeking && !w.reloading ? 'stand' : 'crouch');
+        s.setStance(this.peeking && !w.reloading && G.time > this.cower ? 'stand' : 'crouch');
       }
     } else if (inCombat) {
-      this.strafeT -= dt;
-      const t = this.target;
-      if (this.strafeT <= 0) {
-        // seitlich ausweichen: meist weiter in dieselbe Richtung oder kurz stehen bleiben (stehend trifft man besser), selten abrupt umkehren
-        const far = t && t.pos.distanceTo(s.pos) > 40, r = Math.random();
-        this.strafeT = far ? rand(1.4, 3.4) : rand(1.0, 2.6);
-        this.strafe = r < (far ? 0.45 : 0.25) ? 0 : r < 0.75 ? (this.strafe || (Math.random() < 0.5 ? -1 : 1)) : -(this.strafe || 1);
+      const t = this.target, close = t && t.pos.distanceTo(s.pos) < 14;
+      // Nah: in Bewegung schießen. Sonst wie ein Schütze: anhalten, schießen, ein paar Schritte wechseln, wieder anhalten
+      if (close) this.moving = true;
+      else if ((this.moveT -= dt) <= 0) { this.moving = !this.moving && s.stance !== 'prone' && Math.random() < 0.45 + s.suppression * 0.5 + (w.reloading || this.expo < FIRE_MIN ? 0.4 : 0); this.moveT = this.moving ? rand(0.8, 1.7) : rand(1.6, 3.4); if (this.moving && s.stance === 'crouch') s.setStance('stand'); this.strafe = Math.random() < 0.5 ? -1 : 1; }
+      if (close && (this.strafeT -= dt) <= 0) {
+        // seitlich ausweichen: meist weiter in dieselbe Richtung oder kurz stehen bleiben, selten abrupt umkehren
+        const r = Math.random(); this.strafeT = rand(1.0, 2.6);
+        this.strafe = r < 0.25 ? 0 : r < 0.75 ? (this.strafe || (Math.random() < 0.5 ? -1 : 1)) : -(this.strafe || 1);
       }
-      if (t && s.stance !== 'prone' && this.strafe) {
-        const dx = t.pos.x - s.pos.x, dz = t.pos.z - s.pos.z, d = Math.hypot(dx, dz) || 1;
+      if (t && s.stance !== 'prone' && this.moving && this.strafe) {
+        const dx = this.lastKnown.x - s.pos.x, dz = this.lastKnown.z - s.pos.z, d = Math.hypot(dx, dz) || 1;
         wx = -dz / d * this.strafe; wz = dx / d * this.strafe;
         if (!G.nav.walkableAt(s.pos.x + wx * 1.2, s.pos.z + wz * 1.2)) { this.strafe = -this.strafe; wx = -wx; wz = -wz; }
         if (d < 8 && w.def.model === 'shotgun') { wx += dx / d * 0.6; wz += dz / d * 0.6; }
@@ -323,9 +391,14 @@ export class Bot {
       if (this.direct && d > 7) { const k = Math.sin(G.time * 2.1 + s.id * 1.7) * 0.45; wx += -dz / d * k; wz += dx / d * k; }   // im Zickzack anlaufen
       sprint = d > 3.8 && s.suppression < 0.9;
     } else if (following) {
-      [wx, wz] = this.follow();
-      const g = this.goal;
-      sprint = this.mode === 'objective' && g && Math.hypot(g.x - s.pos.x, g.z - s.pos.z) > 14 && s.suppression < 0.3;
+      const g = this.goal, far = g ? Math.hypot(g.x - s.pos.x, g.z - s.pos.z) : 0;
+      // Tempo: außer Gefahr abwechselnd laufen und gehen; nach Feindkontakt und beim Nachsehen mit schussbereiter Waffe gehen
+      if (G.time > this.runT) { this.running = !this.running; this.runT = G.time + (this.running ? rand(5, 9) : rand(4, 8)); }
+      const calm = G.time - this.lastSeen > 9 && G.time - s.lastThreatTime > 9;
+      if (this.mode === 'objective' && !(g && g.run) && !this.running && far > 10 && G.time > this.haltT) { this.haltT = G.time + rand(10, 24); this.haltEnd = G.time + rand(0.9, 2); if (Math.random() < 0.5) s.setStance('crouch'); }
+      if (G.time > this.haltEnd) [wx, wz] = this.follow();   // sonst: kurz stehen bleiben, horchen, umsehen
+      sprint = this.mode === 'objective' && far > 14 && s.suppression < 0.3 && ((g && g.run) || (this.running && calm));
+      if (!sprint && s.stance === 'stand') { const k = this.mode === 'hunt' ? 0.8 : 0.72; wx *= k; wz *= k; }   // zügiges Gehen statt Dauerlauf
     }
     // Abstand zu Kameraden
     for (const o of G.soldiers) {
@@ -333,23 +406,25 @@ export class Bot {
       const dx = s.pos.x - o.pos.x, dz = s.pos.z - o.pos.z, d2 = dx * dx + dz * dz;
       if (d2 < 1.4 && d2 > 1e-4) { const d = Math.sqrt(d2); wx += dx / d * 0.6; wz += dz / d * 0.6; }
     }
+    if (this.sideT > G.time && (wx || wz)) { const x = wx; wx = wx * 0.3 - wz * this.sideD; wz = wz * 0.3 + x * this.sideD; }
     const wl = Math.hypot(wx, wz); if (wl > 1) { wx /= wl; wz /= wl; }
     // Festgefahren?
-    this.stuckT += dt;
+    if (wl > 0.3 && !s.down) this.stuckT += dt; else { this.stuckT = 0; this.stuckPos.copy(s.pos); }   // nur zählen, solange er wirklich laufen will
     if (this.stuckT > 1.5) {
       const moved = Math.hypot(s.pos.x - this.stuckPos.x, s.pos.z - this.stuckPos.z);
       if (wl > 0.3 && moved < 0.4) {
-        this.stuckN++; jump = true;
+        this.stuckN++; jump = this.stuckN > 1; this.sideT = G.time + 0.6; this.sideD = Math.random() < 0.5 ? -1 : 1;   // erst einen Schritt zur Seite, dann springen, dann umplanen
         if (this.stuckN > 2) { this.stuckN = 0; this.path = null; this.goal = null; this.cover = null; this.repathT = 0; }
       } else this.stuckN = 0;
       this.stuckT = 0; this.stuckPos.copy(s.pos);
     }
-    s.ads = inCombat && this.target && s.drawT <= 0 && !s.sprinting && this.target.pos.distanceTo(s.pos) > 12;
+    const A = this.mode === 'hunt' ? this.alert : null, holding = A && !A.arrived && G.time < A.hold && (!this.cover || this.peeking);   // Waffe im Anschlag auf die verdächtige Stelle
+    s.ads = s.drawT <= 0 && !s.sprinting && !!((inCombat && this.target && (!this.moving || this.cover) && this.target.pos.distanceTo(s.pos) > 12) || (holding && wl < 0.1));
     s.move(dt, wx, wz, sprint, jump);
     // --- Zielen & Feuern
     const t = this.target;
     let wantYaw = s.yaw, wantPitch = 0;
-    if (t && t.alive && (this.targetVisible || (G.time - this.lastSeen < KEEP && this.lastSol))) {
+    if (t && t.alive && !s.sprinting && (this.targetVisible || (G.time - this.lastSeen < KEEP && this.lastSol))) {
       // sichtbar: Lösung neu rechnen; kurz verdeckt: auf die letzte Stelle halten (kein Mitführen durch die Deckung)
       const sol = this.targetVisible ? (this.lastSol = this.aimSolution(t)) : this.lastSol;
       this.aimErr.multiplyScalar(Math.exp(-this.k.settle * dt));
@@ -357,36 +432,74 @@ export class Bot {
       if (lat > 2) this.aimErr.x += gauss() * 0.0006 * lat * dt * 10;
       // bleibendes Zittern und Nachführfehler (Ornstein-Uhlenbeck-Rauschen): größer in Bewegung, im Stehen, ohne Visier, unter Beschuss
       const own = Math.hypot(s.vel.x, s.vel.z), stF = s.stance === 'prone' ? 0.55 : s.stance === 'crouch' ? 0.8 : 1;
-      let sig = this.k.sway * 0.001 * (1 + own * 0.3) * stF * (1 + s.suppression * 1.5) * (s.ads ? 1 : 1.5) * (1 + lat * 0.08);
+      let sig = this.k.sway * 0.00115 * (1 + own * 0.26) * stF * (1 + s.suppression * 1.5) * (s.ads ? 1 : 1.5) * (1 + lat * 0.08);
       if (t.isPlayer) sig *= Learn.skillMul();
       const a = Math.exp(-1.8 * dt), q = sig * Math.sqrt(1 - a * a);
       this.sway.x = this.sway.x * a + gauss() * q; this.sway.y = this.sway.y * a + gauss() * q * 0.8;
       wantYaw = sol.yaw + this.aimErr.x + this.sway.x; wantPitch = sol.pitch + this.aimErr.y + this.sway.y;
       this.turn(dt, wantYaw, wantPitch);
       const err = Math.abs(angleDiff(s.yaw, wantYaw)) + Math.abs(s.pitch - wantPitch);
-      const range = RANGE[w.def.model] || 150;
-      const canShoot = this.targetVisible && G.time > this.reactAt && err < 0.06 && sol.d < range && (sol.d < (this.engageR ?? Infinity) || t === s.lastThreat) && s.drawT <= 0 && !s.sprinting
-        && (!this.cover || this.peeking || s.stance === 'stand');
       if (w.def.melee) { if (this.targetVisible && G.time > this.reactAt && sol.d < 1.6 && err < 0.45 && s.drawT <= 0 && !this.stabAt) this.stab(w); }
-      else if (canShoot) this.trigger(w, sol.d);
+      else if (err < 0.06 && this.mayFire(t, sol.d)) this.trigger(w, sol.d);
       else this.burst = 0;
     } else {
-      if (t && G.time - this.lastSeen < 7) {
-        const dx = this.lastKnown.x - s.pos.x, dz = this.lastKnown.z - s.pos.z;
-        wantYaw = Math.atan2(-dx, -dz);
-      } else if (this.glance && G.time < this.glance.until) wantYaw = Math.atan2(-(this.glance.x - s.pos.x), -(this.glance.z - s.pos.z));
-      else if (Math.hypot(s.vel.x, s.vel.z) > 0.6) wantYaw = Math.atan2(-s.vel.x, -s.vel.z);
+      // kein Ziel im Blick: wohin sieht er?
+      const go = Math.hypot(s.vel.x, s.vel.z) > 0.6, dir = Math.atan2(-s.vel.x, -s.vel.z); let quick = 0.45;
+      if ((this.scanT -= dt) <= 0) { const r = Math.random(); this.scanT = rand(1.2, 3.2); this.scan = (r < 0.35 ? 0 : (Math.random() < 0.5 ? -1 : 1) * rand(0.35, 1)); }   // Blick wandert
+      if (A) {
+        const to = Math.atan2(-(A.x - s.pos.x), -(A.z - s.pos.z)); quick = 0.8;
+        if (A.arrived) { wantYaw = (A.base ?? (A.base = s.yaw)) + Math.sin((G.time - A.arrived) * 1.5) * 1.9; quick = 0.5; }   // am Ort: nach beiden Seiten absuchen
+        else wantYaw = go && (s.sprinting || Math.abs(angleDiff(dir, to)) > 1.5) ? dir : to;
+      } else if (this.mode === 'melee' && t) wantYaw = Math.atan2(-(this.lastKnown.x - s.pos.x), -(this.lastKnown.z - s.pos.z));
+      else if (this.glance && G.time < this.glance.until && !s.sprinting) { wantYaw = Math.atan2(-(this.glance.x - s.pos.x), -(this.glance.z - s.pos.z)); quick = 0.7; }
+      else if (go) { wantYaw = dir + (s.sprinting ? 0 : this.scan * 0.75); this.idleYaw = null; if (s.sprinting) quick = 0.8; }   // beim Gehen nach links und rechts sehen, beim Rennen nach vorn
+      else { if (this.idleYaw === null) this.idleYaw = s.yaw; wantYaw = this.idleYaw + this.scan * 1.5; }                        // im Stehen die Umgebung absuchen
       // ohne Ziel weich drehen: Drehgeschwindigkeit baut sich auf und läuft aus
-      const want = clamp(angleDiff(s.yaw, wantYaw) * 5, -this.k.turn * 0.8, this.k.turn * 0.8); this.av = (this.av || 0) + clamp(want - (this.av || 0), -22 * dt, 22 * dt); s.yaw += this.av * dt;
+      const tm = this.k.turn * quick, want = clamp(angleDiff(s.yaw, wantYaw) * 4, -tm, tm); this.av = (this.av || 0) + clamp(want - (this.av || 0), -22 * dt, 22 * dt); s.yaw += this.av * dt;
       s.pitch += clamp((wantPitch - s.pitch) * 5, -3, 3) * dt; return;
     }
   }
 
+  /** Blick auf das Ziel zwischen zwei Denkschritten (alle 0,08 s): Verschwindet es hinter einer Deckung, endet das Feuer sofort */
+  watch(dt) {
+    const t = this.target; if (!t || !t.alive || !this.targetVisible || (this.lookT -= dt) > 0) return;
+    this.lookT = 0.08; const x = exposure(this.s.eyePos(_eye), t); this.expo = x.v; this.headSeen = x.head > 0.5;
+    if (x.v < 0.05) { this.loseSight(); return; }
+    const k = this.seenAt === this.aimSeen ? 0.35 : 1; this.aimSeen = this.seenAt;   // Zielpunkt gleitet, statt zu springen
+    this.aimAt.x += (x.x - t.pos.x - this.aimAt.x) * k; this.aimAt.y += (x.y - t.pos.y - this.aimAt.y) * k; this.aimAt.z += (x.z - t.pos.z - this.aimAt.z) * k;
+  }
+  /** Darf er jetzt schießen? Alle Bedingungen müssen gelten. */
+  mayFire(t, d) {
+    const s = this.s;
+    if (!this.targetVisible || this.expo < (this.burst > 0 ? FIRE_MIN * 0.6 : FIRE_MIN)) return false;       // sieht genug von ihm
+    if (G.time < this.reactAt) return false;                                                               // hat schon reagiert
+    if (d > (ENGAGE[s.weapon.def.model] || 80) || (d > this.engageR && t !== s.lastThreat)) return false;  // nah genug für diese Waffe
+    if (s.drawT > 0 || s.sprinting || s.down) return false;                                                // Waffe bereit
+    if (d > 14 && Math.hypot(s.vel.x, s.vel.z) > 1.8) return false;                                        // auf Entfernung nur im Stehen
+    if (this.cover && !this.peeking && s.stance !== 'stand') return false;                                 // nicht durch die eigene Deckung
+    if (G.time > this.lineT) { this.lineT = G.time + 0.12; this.lineOk = this.lineFree(d); }               // freie Schussbahn
+    return this.lineOk;
+  }
+  /** Schussbahn: kein Hindernis davor, kein Kamerad in der Linie */
+  lineFree(d) {
+    const s = this.s, e = s.eyePos(_eye), a = s.aimDir(_t), m = s.muzzlePos(), n = Math.min(d * 0.85, d - 1);
+    const hard = (p, l) => { const h = G.world.raycast(p.x, p.y, p.z, a.x, a.y, a.z, l, 'bullet'); return h && h.mat !== MAT.glass; };   // durch Glas wird geschossen
+    if (n > 0.5 && hard(e, n)) return false;
+    if (m && n > 2 && hard(m, Math.min(n, 6))) return false;   // Mündung steckt hinter der Kante
+    for (const o of G.soldiers) {
+      if (o === s || !o.alive || o.team !== s.team) continue;
+      const x = o.pos.x - e.x, y = o.pos.y + o.height() * 0.6 - e.y, z = o.pos.z - e.z, k = x * a.x + y * a.y + z * a.z; if (k < 0.5 || k > d) continue;
+      if (Math.hypot(x - a.x * k, z - a.z * k) < 0.45 && Math.abs(y - a.y * k) < 0.9) return false;
+    }
+    return true;
+  }
+
   follow() {
-    const s = this.s, wp = this.path[this.pathIdx];
-    const dx = wp.x - s.pos.x, dz = wp.z - s.pos.z, d = Math.hypot(dx, dz);
-    if (d < 0.9) { this.pathIdx++; return [0, 0]; }
-    return [dx / d, dz / d];
+    const s = this.s; let wp = this.path[this.pathIdx], dx = wp.x - s.pos.x, dz = wp.z - s.pos.z, d = Math.hypot(dx, dz); const nx = this.path[this.pathIdx + 1];
+    if (d < 0.9) { this.pathIdx++; if (!nx) return [0, 0]; dx = nx.x - s.pos.x; dz = nx.z - s.pos.z; d = Math.hypot(dx, dz) || 1; return [dx / d, dz / d]; }
+    dx /= d; dz /= d;
+    if (nx && d < 2) { const ex = nx.x - wp.x, ez = nx.z - wp.z, l = Math.hypot(ex, ez) || 1, k = (2 - d) * 0.3, qx = dx + ex / l * k, qz = dz + ez / l * k, q = Math.hypot(qx, qz) || 1; if (G.nav.walkableAt(s.pos.x + qx / q, s.pos.z + qz / q)) { dx = qx / q; dz = qz / q; } }   // Ecken ausrunden
+    return [dx, dz];
   }
 
   /** Zielbewegung wie ein Mensch: Drehgeschwindigkeit baut sich auf und läuft beim Ziel aus (kein Einrasten mit fester Rate) */
@@ -440,6 +553,7 @@ export class Bot {
       if (fired) this.nextShot = G.time + (def.model === 'sniper' ? rand(0.3, 0.8) : rand(0.2, 0.5) * (d / 50 + 0.6));
     }
     if (fired) {
+      if (s.weapon.lastShot === G.time) this.report = { who: this.target, since: G.time - this.seenAt, v: this.expo, d, because: this.because };   // für die Killcam: warum er geschossen hat
       // Bots kämpfen ebenfalls mit dem Rückstoß
       const k = def.kick * 0.27 * Math.PI / 180 * (s.stance === 'prone' ? 0.5 : s.stance === 'crouch' ? 0.8 : 1);
       this.aimErr.y += k * rand(0.5, 1); this.aimErr.x += gauss() * k * 0.4;

@@ -301,6 +301,93 @@ export class Audio {
     const out = this._out(sp), t = this.ctx.currentTime;
     this._noise(out, t, 0.06, 'lowpass', 500 + Math.random() * 300, 0.7, 0.14 * k, 0.07);
   }
+  // ---------------------------------------------------------------- Kreaturen (Monster-Modus)
+  /** Stimme: Sägezahn (zwei leicht verstimmte) mit Zittern, rauem Knarren (Amplitudenmodulation) und Formantfiltern (Vokal), dazu Atemrauschen.
+   *  o: { f0, f1, dur, att, gain, form: [[f, q, g]...], rough (0..1), rate (Hz des Knarrens), breath (0..1), dist (0..1 Verzerrung), detune } */
+  _voice(dest, t, o) {
+    const ctx = this.ctx, dur = o.dur, end = t + dur;
+    const mix = ctx.createGain(); mix.gain.value = 1;
+    // Formanten parallel
+    const outG = ctx.createGain(); outG.gain.setValueAtTime(0.0001, t); outG.gain.linearRampToValueAtTime(o.gain, t + (o.att || 0.08)); outG.gain.setValueAtTime(o.gain, Math.max(t + (o.att || 0.08), end - dur * 0.45)); outG.gain.exponentialRampToValueAtTime(0.0001, end);
+    let src = mix;
+    if (o.dist) { const ws = ctx.createWaveShaper(); ws.curve = this._distCurve || (this._distCurve = (() => { const n = 1024, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.tanh(x * 3.5) * 0.9; } return c; })()); const pre = ctx.createGain(); pre.gain.value = 1 + o.dist * 6; mix.connect(pre); pre.connect(ws); src = ws; }
+    for (const [f, q, g] of o.form) { const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(f * (o.fs0 || 1), t); bp.frequency.linearRampToValueAtTime(f * (o.fs1 || 1), end); bp.Q.value = q; const gg = ctx.createGain(); gg.gain.value = g; src.connect(bp); bp.connect(gg); gg.connect(outG); }
+    outG.connect(dest);
+    // Quelle: Kehlkopf (Sägezahn), Knarren per Amplitudenmodulation
+    const am = ctx.createGain(); am.gain.value = 1 - (o.rough || 0) * 0.5; am.connect(mix);
+    for (const dt of [0, o.detune || 0]) {
+      if (dt === 0 && o.detune === undefined && false) continue;
+      const osc = ctx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(o.f0 * (1 + dt), t); osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.f1 * (1 + dt)), end);
+      const vib = ctx.createOscillator(), vg = ctx.createGain(); vib.frequency.value = 4 + Math.random() * 3; vg.gain.value = o.f0 * 0.025; vib.connect(vg); vg.connect(osc.frequency); vib.start(t); vib.stop(end + 0.05);
+      const g = ctx.createGain(); g.gain.value = dt === 0 ? 0.5 : 0.35; osc.connect(g); g.connect(am); osc.start(t); osc.stop(end + 0.05);
+      if (!o.detune) break;
+    }
+    if (o.rough) { const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.type = 'square'; lfo.frequency.setValueAtTime(o.rate || 28, t); lfo.frequency.linearRampToValueAtTime((o.rate || 28) * (0.7 + Math.random() * 0.5), end); lg.gain.value = o.rough * 0.5; lfo.connect(lg); lg.connect(am.gain); lfo.start(t); lfo.stop(end + 0.05); }
+    if (o.breath) { const nb = ctx.createBufferSource(); nb.buffer = this.noise; const ng = ctx.createGain(); ng.gain.value = o.breath * 0.9; nb.connect(ng); ng.connect(mix); nb.start(t, Math.random() * 1.5); nb.stop(end + 0.05); }
+  }
+  /** Zombie: Stöhnen, Aufschrei beim Entdecken, Hecheln auf der Jagd, Fauchen beim Angriff, Biss, Zähneklappern ins Leere. n: Stimmlage je Zombie */
+  /** Lagerfeuer: Knistern (k = Stärke), Austreten (dumpfer Schlag, Zischen), Erlöschen */
+  fire(kind, x, y, z, k = 1) {
+    if (!this.ctx) return;
+    const sp = this._spatial(x, y, z, kind === 'crackle' ? 32 : 60); if (!sp || !this._ok(kind === 'crackle' ? 0.25 : 1)) return;
+    const t = this.ctx.currentTime + sp.delay, out = this._route(sp, 1, 0.2);
+    if (kind === 'crackle') {
+      const n = 1 + (Math.random() < 0.35 ? 1 + Math.floor(Math.random() * 3) : 0);
+      for (let i = 0; i < n; i++) this._noise(out, t + i * (0.008 + Math.random() * 0.03), 0.006 + Math.random() * 0.02, 'bandpass', 1800 + Math.random() * 4200, 2 + Math.random() * 3, (0.06 + Math.random() * 0.14) * k, 0.012);
+      if (Math.random() < 0.12) this._noise(out, t, 0.05, 'bandpass', 700 + Math.random() * 500, 3, 0.22 * k, 0.05);   // Knall eines Harzeinschlusses
+    } else if (kind === 'douse') {
+      this._noise(out, t, 0.12, 'lowpass', 380, 1, 0.5, 0.1);                       // Erde fällt hinein
+      this._noise(out, t + 0.03, 0.7, 'highpass', 3400, 0.7, 0.22, 0.5, 1800);      // Zischen
+    } else if (kind === 'out') {
+      this._noise(out, t, 1.8, 'highpass', 3000, 0.7, 0.32, 1.5, 1200);
+      this._noise(out, t, 0.5, 'lowpass', 220, 1, 0.4, 0.4);
+    }
+  }
+  zombie(kind, x, y, z, n = 0) {
+    if (!this.ctx) return;
+    const range = kind === 'bite' ? 40 : kind === 'groan' ? 45 : 70, sp = this._spatial(x, y, z, range); if (!sp || !this._ok(kind === 'bite' ? 0.6 : 1)) return;
+    const t = this.ctx.currentTime + sp.delay, out = this._route(sp, 1, 0.32), v = 0.82 + ((n * 37) % 11) / 25, r = () => 0.9 + Math.random() * 0.2;
+    const VOW = [[[620, 5, 1], [1080, 6, 0.7], [2500, 8, 0.25]], [[480, 5, 1], [900, 6, 0.6], [2300, 8, 0.2]], [[700, 4, 1], [1250, 6, 0.6], [2650, 8, 0.3]], [[400, 5, 1], [780, 5, 0.7], [2400, 8, 0.2]]];
+    const form = VOW[n % 4];
+    if (kind === 'groan') this._voice(out, t, { f0: 95 * v * r(), f1: 70 * v, dur: 1.1 + Math.random() * 1.1, att: 0.25, gain: 0.32, form, rough: 0.75, rate: 22 + Math.random() * 14, breath: 0.25, fs0: 1, fs1: 0.85 });
+    else if (kind === 'alert') this._voice(out, t, { f0: 210 * v * r(), f1: 120 * v, dur: 0.85, att: 0.04, gain: 0.42, form: form.map(([f, q, g]) => [f * 1.35, q, g]), rough: 0.6, rate: 34, breath: 0.5, dist: 0.5, fs0: 1.15, fs1: 0.9 });
+    else if (kind === 'chase') { for (let i = 0; i < 3; i++) this._voice(out, t + i * 0.42, { f0: 120 * v * r(), f1: 95 * v, dur: 0.32, att: 0.03, gain: 0.26, form, rough: 0.9, rate: 30, breath: 0.8 }); }
+    else if (kind === 'attack') this._voice(out, t, { f0: 150 * v, f1: 230 * v, dur: 0.5, att: 0.03, gain: 0.45, form: form.map(([f, q, g]) => [f * 1.25, q, g]), rough: 0.8, rate: 40, breath: 0.7, dist: 0.6, fs0: 0.9, fs1: 1.2 });
+    else if (kind === 'snap') { this._noise(out, t, 0.03, 'bandpass', 3200, 4, 0.4, 0.04); this._noise(out, t + 0.09, 0.03, 'bandpass', 2900, 4, 0.3, 0.04); }
+    else if (kind === 'bite') {
+      this._noise(out, t, 0.04, 'bandpass', 2800, 3, 0.55, 0.05);                         // Zähne
+      this._noise(out, t + 0.02, 0.18, 'lowpass', 900, 0.8, 0.8, 0.22);                    // Fleisch reißt
+      this._noise(out, t + 0.05, 0.3, 'bandpass', 700, 2, 0.5, 0.35, 220);                 // nass, schmatzend
+      this._tone(out, t, 140, 55, 0.35, 0.16);
+      this._voice(out, t + 0.05, { f0: 110 * v, f1: 80 * v, dur: 0.5, att: 0.02, gain: 0.25, form, rough: 0.9, rate: 26, breath: 0.6 });
+    }
+  }
+  /** Großes Monster: tiefes Knurren, Brüllen (verzerrt, mehrstimmig), Schmerzschrei, Todesröcheln, schwere Schritte, Zerreißen */
+  monster(kind, x, y, z, k = 1) {
+    if (!this.ctx) return;
+    const range = kind === 'roar' || kind === 'death' ? 320 : kind === 'step' ? 60 : kind === 'growl' ? 70 : 140, sp = this._spatial(x, y, z, range); if (!sp || !this._ok(kind === 'step' ? 0.4 : 1.5)) return;
+    const t = this.ctx.currentTime + sp.delay, loud = kind === 'roar' || kind === 'death' || kind === 'tear', out = this._route(loud ? { ...sp, g: Math.min(1.6, sp.g * 1.9) } : sp, 1, kind === 'step' ? 0.15 : 0.45);
+    const F = [[320, 4, 1], [720, 5, 0.8], [1500, 6, 0.4], [2900, 8, 0.15]];
+    if (kind === 'growl') this._voice(out, t, { f0: 52, f1: 44, dur: 1.4 + Math.random(), att: 0.3, gain: 0.5, form: F, rough: 0.85, rate: 16 + Math.random() * 8, breath: 0.4, detune: 0.03, dist: 0.3 });
+    else if (kind === 'snarl') this._voice(out, t, { f0: 75, f1: 58, dur: 0.8, att: 0.05, gain: 0.55, form: F.map(([f, q, g]) => [f * 1.2, q, g]), rough: 0.9, rate: 24, breath: 0.7, detune: 0.04, dist: 0.6 });
+    else if (kind === 'roar' || kind === 'attack') {
+      const d = kind === 'roar' ? 1.9 : 0.75;
+      this._voice(out, t, { f0: 105, f1: 62, dur: d, att: 0.08, gain: 0.85, form: F, rough: 0.7, rate: 31, breath: 0.6, detune: 0.045, dist: 0.9, fs0: 1.2, fs1: 0.8 });
+      this._voice(out, t + 0.03, { f0: 210, f1: 140, dur: d * 0.9, att: 0.1, gain: 0.35, form: F.map(([f, q, g]) => [f * 1.6, q, g]), rough: 0.5, rate: 47, breath: 0.4, detune: 0.02, dist: 0.8 });
+      this._noise(out, t, d, 'bandpass', 900, 0.9, 0.45, d, 380);
+      { const w = this._route({ ...sp, lp: Math.max(300, sp.lp * 0.5) }, 0.6, 0.9); this._tone(w, t, 48, 32, 0.6, d); }
+    }
+    else if (kind === 'pain') this._voice(out, t, { f0: 330, f1: 170, dur: 0.7, att: 0.02, gain: 0.6, form: F.map(([f, q, g]) => [f * 1.9, q, g]), rough: 0.5, rate: 38, breath: 0.6, detune: 0.05, dist: 0.8 });
+    else if (kind === 'death') { this._voice(out, t, { f0: 140, f1: 38, dur: 2.8, att: 0.05, gain: 0.8, form: F, rough: 0.8, rate: 20, breath: 0.6, detune: 0.05, dist: 0.8, fs0: 1.2, fs1: 0.6 }); this._voice(out, t + 2.2, { f0: 60, f1: 40, dur: 1.4, att: 0.2, gain: 0.3, form: F, rough: 1, rate: 12, breath: 0.9 }); }
+    else if (kind === 'step') { this._tone(out, t, 70, 34, 0.55 * k, 0.22); this._noise(out, t, 0.12, 'lowpass', 320, 0.7, 0.45 * k, 0.16); this._noise(out, t + 0.01, 0.05, 'bandpass', 1800, 2, 0.12 * k, 0.06); }
+    else if (kind === 'miss') this._noise(out, t, 0.25, 'bandpass', 1600, 1.2, 0.35, 0.26, 500);
+    else if (kind === 'tear') {
+      for (let i = 0; i < 6; i++) { const ti = t + i * 0.09 + Math.random() * 0.05; this._noise(out, ti, 0.14, 'bandpass', 1400 + Math.random() * 1600, 1.5, 0.6, 0.16, 400); this._noise(out, ti, 0.1, 'lowpass', 600, 0.8, 0.5, 0.14); }
+      this._noise(out, t + 0.05, 0.06, 'bandpass', 3000, 3, 0.5, 0.07);   // Knochen knackt
+      this._tone(out, t, 120, 40, 0.6, 0.4);
+      this._voice(out, t + 0.1, { f0: 85, f1: 60, dur: 1.2, att: 0.05, gain: 0.6, form: F, rough: 0.9, rate: 22, breath: 0.6, detune: 0.04, dist: 0.7 });
+    }
+  }
   click() { if (!this.ctx) return; this.mech('click', this.ctx.currentTime, 0.28, 0.9); }
   dryFire(s) { if (s.isPlayer) this.click(); }
   /** Nachladegeräusche passend zum Ablauf der Animation (Anteile der Nachladezeit) */

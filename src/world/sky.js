@@ -105,6 +105,38 @@ void main(){
     col = mix(hz, ph, smoothstep(0.0, 0.14, h));
     col += uSunCol * (0.10 * pow(sa, 90.0) + 0.5 * pow(sa, 1200.0)) + uSunCol * uDisc * 40.0 * smoothstep(0.99990, 0.99997, sa);
   } else col = mix(hz, uGround, smoothstep(0.0, -0.25, h));
+#elif defined(NIGHT)
+  if (h >= 0.0) {
+    // Nacht: Horizont im Dunst etwas heller (Mondlicht im Nebel), Zenit fast schwarz-blau
+    col = mix(hz, uZenith, pow(h, 0.42));
+    // Sterne: je Himmelszelle höchstens einer, Helligkeit und Funkeln zufällig, am Horizont im Dunst verschluckt
+    vec3 sc = d * 230.0, ce = floor(sc); vec3 sf = sc - ce - 0.5;
+    float sr = hash(ce.xy + ce.z * 17.13);
+    if (sr > 0.972) {
+      vec3 so = vec3(hash(ce.xy + 3.1 + ce.z), hash(ce.zy + 7.7), hash(ce.xz + 1.3)) - 0.5;
+      float sd = length(sf - so * 0.5), b = (sr - 0.972) / 0.028;
+      float tw = 0.7 + 0.3 * sin(uTime * (1.5 + sr * 9.0) + sr * 91.0);
+      col += mix(vec3(1.0, 0.86, 0.72), vec3(0.78, 0.86, 1.0), hash(ce.xz)) * smoothstep(0.3, 0.0, sd) * (0.25 + b * b * 2.2) * tw * smoothstep(0.03, 0.3, h) * uDisc;
+    }
+    // Mond: Scheibe mit Maren (dunkle Flecken), Hof im Dunst
+    float ma = acos(clamp(dot(d, uSun), -1.0, 1.0));
+    vec3 mT = normalize(cross(uSun, vec3(0.0, 1.0, 0.0))), mB = cross(mT, uSun);
+    vec2 mp = vec2(dot(d, mT), dot(d, mB)) / 0.0105;
+    float mare = smoothstep(0.42, 0.62, fbm(mp * 1.6 + 4.0)) * 0.42 + (fbm3(mp * 6.0) - 0.5) * 0.12;
+    float limb = sqrt(max(0.0, 1.0 - dot(mp, mp)));
+    col = mix(col, vec3(1.0, 0.98, 0.93) * (0.95 - mare) * (0.72 + 0.28 * limb) * 2.6 * uDisc, smoothstep(0.0108, 0.0098, ma));
+    col += uSunCol * (0.05 * pow(sa, 24.0) + 0.22 * pow(sa, 400.0));   // Hof um den Mond
+    // Wolkenfetzen: vom Mond angeleuchtete Ränder, sonst dunkel vor den Sternen
+    vec2 p = d.xz / (h + 0.11), uv = p * 0.42 + uWind * uTime;
+    float n = fbm(uv), dens = smoothstep(uCover, uCover + 0.24, n + (fbm3(uv * 3.3 + 4.0) - 0.5) * 0.2);
+    if (dens > 0.001) {
+      vec2 sdir = normalize(uSun.xz + vec2(1e-4));
+      float lit = clamp(0.5 + (n - fbm(uv + sdir * 0.14)) * 3.2, 0.0, 1.0), thick = smoothstep(uCover, uCover + 0.45, n);
+      vec3 cc = mix(uZenith * 0.7 + uFog * 0.25, uSunCol * 0.18 + uFog * 0.5, lit * (1.0 - thick * 0.5));
+      cc += uSunCol * 0.35 * pow(sa, 8.0) * (1.0 - thick);
+      col = mix(col, mix(hz, cc, smoothstep(0.0, 0.22, h)), dens * smoothstep(0.005, 0.07, h));
+    }
+  } else col = mix(hz, uGround, smoothstep(0.0, -0.25, h));
 #else
   if (h >= 0.0) {
     // Verlauf Horizont -> Zenit; nahe der Sonne heller, gegenüber tiefer blau
@@ -164,11 +196,13 @@ export class Atmosphere {
     const sunDir = this.sunDir = new THREE.Vector3(...env.sunDir).normalize();
     const el = sunDir.y;
     // Sonnenfarbe nach Sonnenstand (tief = wärmer), Stärke: Verhältnis Sonne zu Himmel wie an einem klaren Tag
-    const sunCol = this.sunCol = new THREE.Color().setRGB(1.0, 0.94 - (1 - el) * 0.16, 0.86 - (1 - el) * 0.34).multiplyScalar(env.sunI2 ?? 4.6);
+    const sunCol = this.sunCol = env.night ? new THREE.Color(env.moonCol ?? 0x9db4ff).multiplyScalar(env.sunI2 ?? 0.5)   // Nacht: kühles, schwaches Mondlicht
+      : new THREE.Color().setRGB(1.0, 0.94 - (1 - el) * 0.16, 0.86 - (1 - el) * 0.34).multiplyScalar(env.sunI2 ?? 4.6);
+    this.night = !!env.night;
     const fogCol = this.fogCol = new THREE.Color(env.fog).multiplyScalar(env.hazeI ?? 0.86);
-    const photo = env.skyImg && SKY_IMGS[env.skyImg] ? skyTexture(env.skyImg) : null, gain = env.skyGain ?? 1.4;
+    const photo = !env.night && env.skyImg && SKY_IMGS[env.skyImg] ? skyTexture(env.skyImg) : null, gain = env.skyGain ?? 1.4;
     if (photo) fogCol.copy(photo.userData.hz).multiplyScalar(gain * 0.95);
-    const zen = this.zenith = new THREE.Color().setRGB(0.06, 0.21, 0.66).multiplyScalar(env.zenithI ?? 1.25);
+    const zen = this.zenith = env.night ? new THREE.Color(env.zenith ?? 0x03060d) : new THREE.Color().setRGB(0.06, 0.21, 0.66).multiplyScalar(env.zenithI ?? 1.25);
     // Boden im Umgebungslicht: von Sonne und Himmel beschienene Erde wirft Licht zurück (hellt Schattenseiten und Unterseiten auf)
     const ground = new THREE.Color(env.hemiGround).multiplyScalar(1.15);
     // Nebel: linear gemeinte Sichtweite -> Dichte (95 % bei fogFar)
@@ -183,7 +217,7 @@ export class Atmosphere {
     };
     if (photo) Object.assign(U, { uPhoto: { value: photo }, uGain: { value: gain }, uSpread: { value: env.skySpread ?? 1.6 }, uRot: { value: env.skyU - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) } });
     this.skyMat = new THREE.ShaderMaterial({
-      uniforms: U, defines: photo ? { PHOTO: 1 } : {}, vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
+      uniforms: U, defines: photo ? { PHOTO: 1 } : env.night ? { NIGHT: 1 } : {}, vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
       fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1200, 48, 24), this.skyMat);

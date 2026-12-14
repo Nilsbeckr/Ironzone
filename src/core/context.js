@@ -12,7 +12,7 @@ export const G = {
   time: 0, dt: 0, frame: 0,
   paused: true, running: false,
   wind: { x: 0, z: 0 },
-  settings: { sens: 1, fov: 78, vol: 0.7, quality: 2, rscale: 1, invert: false, aimAssist: true },
+  settings: { sens: 1, fov: 78, vol: 0.7, quality: 2, rscale: 1, invert: false, aimAssist: true, fps: 60, showFps: false },
 };
 
 export const TEAM_NAMES = ['Blau', 'Rot'];

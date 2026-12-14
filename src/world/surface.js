@@ -387,6 +387,10 @@ varying float vSurf; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vSurfR
   wp = instanceMatrix * wp; nm = nm * mat3(instanceMatrix);
   vSurfRot = normalize(vec2(instanceMatrix[0].x, -instanceMatrix[0].z) + vec2(1e-6, 0.0));
 #endif
+#ifdef USE_BATCHING
+  wp = batchingMatrix * wp; nm = nm * mat3(batchingMatrix);
+  vSurfRot = normalize(vec2(batchingMatrix[0].x, -batchingMatrix[0].z) + vec2(1e-6, 0.0));
+#endif
   wp = modelMatrix * wp; vWPos = wp.xyz; vWNrm = normalize(nm * objectNormal);
   ${mode === 'attr' ? 'vSurf = surf; vSurfRot = vec2(cos(surfYaw), sin(surfYaw));' : mode === 'inst' ? 'vSurf = isurf;' : mode.startsWith('const') ? `vSurf = ${(+mode.slice(5)).toFixed(1)};` : 'vSurf = 0.0;'} }`);
     sh.fragmentShader = sh.fragmentShader
