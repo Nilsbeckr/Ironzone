@@ -1,0 +1,6 @@
+// Grundform für die Stoffsimulation als Abstandsfeld auf einem Gitter ausgeben:  jsc -m tools/blender/gitter.mjs -- anzug jacke 6
+// erste Zeile = JSON (Gitter, Weite), zweite = Base64 (Float32, je Punkt f)
+const [datei, teil, h] = [globalThis.arguments ?? scriptArgs].flat(); const M = await import(`../formen/figur/${datei}.mjs`), g = M.GRUND[teil], s = +h, n = [0, 1, 2].map((i) => Math.ceil((g.b[i * 2 + 1] - g.b[i * 2]) / s) + 3), o = [0, 1, 2].map((i) => g.b[i * 2] - s);
+const T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'; function b64(u) { const out = []; let t = ''; for (let i = 0; i < u.length; i += 3) { const a = u[i], b = u[i + 1] ?? 0, c = u[i + 2] ?? 0; t += T[a >> 2] + T[(a & 3) << 4 | b >> 4] + (i + 1 < u.length ? T[(b & 15) << 2 | c >> 6] : '=') + (i + 2 < u.length ? T[c & 63] : '='); if (t.length > 60000) { out.push(t); t = ''; } } out.push(t); return out.join(''); }
+const F = new Float32Array(n[0] * n[1] * n[2]); let q = 0; for (let i = 0; i < n[0]; i++) for (let j = 0; j < n[1]; j++) for (let k = 0; k < n[2]; k++) F[q++] = Math.max(-60, Math.min(60, g.f(o[0] + i * s, o[1] + j * s, o[2] + k * s)));
+print(JSON.stringify({ n, o, s, weite: g.weite, tief: g.tief || 0, steif: g.steif || 1, saum: g.saum || 0 })); print(b64(new Uint8Array(F.buffer)));

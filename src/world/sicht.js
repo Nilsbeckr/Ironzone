@@ -1,0 +1,73 @@
+import * as THREE from 'three';
+
+// Nur zeichnen, was man sieht. Drei Bausteine:
+//  kacheln()   teilt große Flächen (Gelände, Umland, Gebirge) in Stücke mit eigener Hüllkugel – three.js lässt Stücke außerhalb des Bildes dann weg
+//  schnell()   gibt einem BatchedMesh eine schnelle Sichtprüfung je Stück: Hüllkugeln einmal berechnet, von vorn nach hinten gezeichnet
+//  blickfeld() + wirft(): im Schattendurchgang zählen nur Dinge, deren Schatten überhaupt ins Bild fallen kann
+const _M = new THREE.Matrix4(), _F = new THREE.Frustum(), _S = new THREE.Sphere(), _c = new THREE.PerspectiveCamera(), _k = new THREE.Vector3();
+
+export function kacheln(geo, mat, key, name = '') {
+  const I = geo.index.array, P = geo.attributes.position.array, M = new Map(), grp = new THREE.Group();
+  for (let t = 0; t < I.length; t += 3) {
+    const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, k = key((P[a] + P[b] + P[c]) / 3, (P[a + 2] + P[b + 2] + P[c + 2]) / 3);
+    let L = M.get(k); if (!L) M.set(k, (L = [])); L.push(I[t], I[t + 1], I[t + 2]);
+  }
+  for (const L of M.values()) {
+    const g = new THREE.BufferGeometry(); for (const n in geo.attributes) g.setAttribute(n, geo.attributes[n]);   // Eckpunkte gemeinsam, nur die Dreiecksliste je Kachel eigen
+    g.setIndex(new THREE.BufferAttribute(Uint32Array.from(L), 1));
+    let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+    for (const v of L) { const x = P[v * 3], y = P[v * 3 + 1], z = P[v * 3 + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 + 0.5);
+    const k = new THREE.Mesh(g, mat); k.renderOrder = 5; grp.add(k);   // Boden nach Gras, Laub und Häusern zeichnen: verdeckte Bodenpixel werden dann gar nicht erst berechnet (0,6–1,1 ms je Bild)
+  }
+  grp.name = name; grp.geometry = geo; grp.material = mat; return grp;   // geometry/material: für alle, die das ganze Netz ansprechen (Randnormalen, Schattenumschaltung)
+}
+
+// ------------------------------------------------------------------ Blickfeld für den Schattendurchgang
+const E = new Float32Array(20), D = [0, 1, 0], C = [0, 0, 0]; let an = false;
+/** einmal je Bild vor dem Zeichnen: Kamera und Richtung zur Sonne. Etwas weiter als das Bild, weil die Schattenkarte nur jedes zweite Bild neu entsteht */
+export function blickfeld(camera, dir) {
+  an = !!dir; if (!an) return;
+  _c.fov = Math.min(140, camera.fov * 1.2 + 8); _c.aspect = camera.aspect; _c.near = 0.1; _c.far = 220; _c.updateProjectionMatrix();
+  camera.updateMatrixWorld(); _M.copy(camera.matrixWorld).invert().premultiply(_c.projectionMatrix); _F.setFromProjectionMatrix(_M);
+  for (let i = 0; i < 5; i++) { const p = _F.planes[i]; E[i * 4] = p.normal.x; E[i * 4 + 1] = p.normal.y; E[i * 4 + 2] = p.normal.z; E[i * 4 + 3] = p.constant; }
+  _k.copy(dir).normalize(); D[0] = _k.x; D[1] = Math.max(0.12, _k.y); D[2] = _k.z; _k.setFromMatrixPosition(camera.matrixWorld); C[0] = _k.x; C[1] = _k.y; C[2] = _k.z;
+}
+/** Kann der Schatten einer Kugel ins Bild fallen? unten = tiefste Stelle, auf die er fallen kann. Der Schatten ist die Kugel, entlang der Sonnenrichtung nach unten gezogen */
+export function wirft(x, y, z, r, unten) {
+  if (!an) return true; const L = Math.min(120, Math.max(0, y + r - unten) / D[1]);
+  for (let i = 0; i < 20; i += 4) { const a = E[i] * x + E[i + 1] * y + E[i + 2] * z + E[i + 3], b = a - L * (E[i] * D[0] + E[i + 1] * D[1] + E[i + 2] * D[2]); if ((a > b ? a : b) < -r - 1) return false; }
+  return true;
+}
+
+// ------------------------------------------------------------------ BatchedMesh
+const EIMER = [12, 28, 60, Infinity].map((d) => ({ d2: d * d, L: [] }));
+/** o.fern(id) = grobe Form zu einer Form-Nummer (für Schatten ab o.fernAb m); o.klein(i) = Schattenweite des Stücks i in m (Infinity = immer); o.boden(x, z) = Bodenhöhe */
+export function schnell(b, o = {}) {
+  const N = b.maxInstanceCount, S = new Float32Array(N * 5), info = b._instanceInfo, geo = b._geometryInfo;
+  const kugel = (i) => { b.getMatrixAt(i, _M); b.getBoundingSphereAt(info[i].geometryIndex, _S).applyMatrix4(_M); S[i * 5] = _S.center.x; S[i * 5 + 1] = _S.center.y; S[i * 5 + 2] = _S.center.z; S[i * 5 + 3] = _S.radius; };
+  const sm = b.setMatrixAt, sg = b.setGeometryIdAt; b.setMatrixAt = function (i, m) { sm.call(this, i, m); kugel(i); return this; }; b.setGeometryIdAt = function (i, g) { sg.call(this, i, g); kugel(i); return this; };
+  for (let i = 0; i < info.length; i++) { kugel(i); S[i * 5 + 4] = (o.boden ? o.boden(S[i * 5], S[i * 5 + 2]) : S[i * 5 + 1] - S[i * 5 + 3]) - 7; }
+  const ebenen = new Float32Array(24), fernAb = (o.fernAb ?? 9) ** 2;
+  const lauf = (renderer, camera, geometry, schatten) => {
+    _M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _F.setFromProjectionMatrix(_M, renderer.coordinateSystem);
+    for (let i = 0; i < 6; i++) { const p = _F.planes[i]; ebenen[i * 4] = p.normal.x; ebenen[i * 4 + 1] = p.normal.y; ebenen[i * 4 + 2] = p.normal.z; ebenen[i * 4 + 3] = p.constant; }
+    const st = b._multiDrawStarts, ct = b._multiDrawCounts, ind = b._indirectTexture, ia = ind.image.data, by = geometry.index.array.BYTES_PER_ELEMENT, sonne = schatten && camera.isOrthographicCamera; let n = 0;
+    const kx = schatten ? C[0] : camera.matrixWorld.elements[12], ky = schatten ? C[1] : camera.matrixWorld.elements[13], kz = schatten ? C[2] : camera.matrixWorld.elements[14];
+    if (!schatten) for (const e of EIMER) e.L.length = 0;
+    aussen: for (let i = 0, l = info.length; i < l; i++) {
+      const I = info[i]; if (!I.visible || !I.active) continue; const q = i * 5, x = S[q], y = S[q + 1], z = S[q + 2], r = S[q + 3];
+      for (let e = 0; e < 24; e += 4) if (ebenen[e] * x + ebenen[e + 1] * y + ebenen[e + 2] * z + ebenen[e + 3] < -r) continue aussen;
+      const dx = x - kx, dy = y - ky, dz = z - kz, d2 = dx * dx + dy * dy + dz * dz;
+      if (schatten) {
+        if (o.klein) { const w = o.klein(i); if (d2 > w * w) continue; } if (sonne && !wirft(x, y, z, r, S[q + 4])) continue;
+        const g = geo[o.fern && d2 > fernAb ? o.fern(I.geometryIndex) : I.geometryIndex]; st[n] = g.start * by; ct[n] = g.count; ia[n++] = i;
+      } else { for (const e of EIMER) if (d2 < e.d2) { e.L.push(i); break; } }
+    }
+    if (!schatten) for (const e of EIMER) for (const i of e.L) { const g = geo[info[i].geometryIndex]; st[n] = g.start * by; ct[n] = g.count; ia[n++] = i; }   // von vorn nach hinten: Verdecktes kostet dann kaum etwas
+    ind.needsUpdate = true; b._multiDrawCount = n; b._visibilityChanged = false;
+  };
+  b.onBeforeRender = (renderer, scene, camera, geometry) => lauf(renderer, camera, geometry, false);
+  b.onBeforeShadow = (renderer, object, camera, shadowCamera, geometry) => lauf(renderer, shadowCamera, geometry, true);
+  return b;
+}
