@@ -1,0 +1,45 @@
+# Läuft bei jedem Hochladen: Fehlen Dateien? Schreibfehler? Startet jede Karte? Die Bilder jeder Karte liegen danach beim Lauf unter „Artifacts“.
+name: Prüfung
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pruefung-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  vollstaendig:
+    name: Dateien und Schreibfehler
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fehlt eine Datei?
+        run: python3 tools/pruefen.py --git
+      - name: Schreibfehler
+        run: |
+          git ls-files 'src/*.js' 'tools/*.js' 'tools/*.mjs' | while read -r f; do cp "$f" /tmp/pruefling.mjs; node --check /tmp/pruefling.mjs || { echo "Schreibfehler in $f"; exit 1; }; done
+  karten:
+    name: Karten (${{ matrix.karten }})
+    needs: vollstaendig
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        karten: ["village mission:kontakt", "forest harbor", "desert industrie", "pass horror", "insel", "provinz", "herbsttal", "buero range"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Karten starten (Grafik rechnet der Prozessor)
+        run: python3 tools/kartentest.py ${{ matrix.karten }} --guete 1 --breite 960 --bots 4 --frist 600
+      - name: Name für die Bilder
+        if: always()
+        run: echo "NAME=$(echo '${{ matrix.karten }}' | tr ' :' '__')" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bilder-${{ env.NAME }}
+          path: bilder/pruefung
+          if-no-files-found: ignore

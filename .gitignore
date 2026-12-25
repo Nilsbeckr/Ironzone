@@ -4,3 +4,5 @@ __pycache__/
 .idea/
 .vscode/
 .claude/settings.local.json
+bilder/
+waveletNoiseTile.bin

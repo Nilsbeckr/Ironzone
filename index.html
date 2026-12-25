@@ -8,12 +8,12 @@
 <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
 </script>
 </head>
 <body>
 <div id="app">
-  <div id="loading" class="screen"><div class="load-box"><small id="load-mode"></small><h1 id="load-map">IRONZONE</h1><div class="load-bar"><i></i></div><p id="load-text">Lade…</p><p id="load-tip"></p></div></div>
+  <div id="loading" class="screen"><div class="load-box"><small id="load-mode"></small><h1 id="load-map">IRONZONE</h1><div class="load-bar"><i></i></div><p id="load-text">Lade…</p><p id="load-tip"></p><button id="load-neu" class="btn ghost hidden">Neu laden</button></div></div>
 
   <!-- ===== HUD ===== -->
   <div id="hud" class="hidden">
@@ -176,6 +176,26 @@
 
   <div id="clickhint" class="hidden">Klicken zum Weiterspielen</div>
 </div>
+<script>
+/* Fehlt beim Start eine Datei oder bricht der Aufbau einer Karte ab, sagt der Ladebildschirm das (und lädt einmal von selbst neu), statt ewig „Lade…“ zu zeigen. */
+(() => {
+  const $ = (id) => document.getElementById(id), zu = () => $('loading').classList.contains('hidden'), NEU = 'ironzone-neuversuch'; let fehler = null;
+  const melde = () => {
+    if (zu() || !fehler) return; const start = !window.__bereit;
+    let n = 0; try { n = +sessionStorage.getItem(NEU) || 0; sessionStorage.setItem(NEU, n + 1); } catch (e) { n = 1; }
+    if (start && n < 1) { location.reload(); return; }
+    $('loading').classList.add('fehler'); $('load-text').textContent = start ? 'Das Spiel konnte nicht vollständig geladen werden.' : 'Die Karte konnte nicht aufgebaut werden.'; $('load-tip').textContent = fehler; $('load-neu').classList.remove('hidden');
+  };
+  const merk = (t) => { fehler = fehler || t; setTimeout(melde, 1200); };
+  addEventListener('error', (e) => {
+    const t = e.target; if (t && t.tagName === 'SCRIPT') { const weg = performance.getEntriesByType('resource').filter((r) => r.responseStatus >= 400 || (r.responseStatus === 0 && !r.transferSize && r.name.startsWith(location.origin))).map((r) => new URL(r.name).pathname.slice(1)); merk(weg.length ? `Diese Datei fehlt: ${weg[0]}` : 'Eine Datei des Spiels wurde nicht gefunden.'); }
+    else if (e.message) merk(e.message);
+  }, true);
+  addEventListener('unhandledrejection', (e) => merk(String((e.reason && e.reason.message) || e.reason || 'Unbekannter Fehler')));
+  $('load-neu').onclick = () => { try { sessionStorage.removeItem(NEU); } catch (e) { /* egal */ } location.reload(); };
+  window.__gestartet = () => { window.__bereit = true; try { sessionStorage.removeItem(NEU); } catch (e) { /* egal */ } };
+})();
+</script>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

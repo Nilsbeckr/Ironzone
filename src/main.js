@@ -691,7 +691,7 @@ $('loading').classList.add('hidden');
 try { showcase = new Showcase(renderer); showcase.onChange = showcaseInfo; showcaseInfo(showcase.current); } catch (e) { console.warn('Waffenschau nicht verfügbar', e); }
 renderMenu();
 syncSettingsUI();
-$('menu').classList.remove('hidden');
+$('menu').classList.remove('hidden'); if (window.__gestartet) window.__gestartet();
 if (params.has('test')) {
   if (params.get('map')) menuState.map = params.get('map');
   if (params.get('mode')) menuState.mode = params.get('mode');

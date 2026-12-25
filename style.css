@@ -308,6 +308,8 @@ button.at:focus-visible{outline:2px solid #fff;outline-offset:2px}
 @keyframes lb{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
 #load-text{color:#eaeceb;font-size:17px;margin-top:12px}
 #load-tip{color:#b0b4b2;font-size:17px;margin-top:4px}
+#loading.fehler .load-bar i{animation:none;width:100%;background:var(--feind)}
+#load-neu{margin-top:18px}
 
 #menu{display:block;background:#0b0d0c;overflow:hidden}
 #menu .bg,#menu .bg i,#menu .shade{position:absolute;inset:0}
