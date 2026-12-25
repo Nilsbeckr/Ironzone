@@ -3,6 +3,7 @@ import { G } from '../core/context.js';
 import { AMMO, ballisticTable, tableLookup } from '../combat/ballistics.js';
 import { angleDiff, clamp, gauss, rand } from '../core/utils.js';
 import { PRIMARIES } from '../combat/weapons.js';
+import { WURF, angriff } from '../actors/nahkampf.js';
 import { Learn } from './learn.js';
 import { exposure, haze } from './vision.js';
 import { MAT } from '../world/physics.js';
@@ -321,8 +322,13 @@ export class Bot {
   }
 
   throwGrenade(tx, tz) {
-    const s = this.s; if (s.grenades.frag <= 0) return;
-    const eye = s.eyePos(new THREE.Vector3());
+    const s = this.s, w = s.weapon; if (s.grenades.frag <= 0 || this.wurf || !w || w.reloading) return;
+    s.grenades.frag--; s.wurfT = G.time; this.wurf = { at: G.time + WURF.los, tx, tz }; w.cool = Math.max(w.cool, WURF.ende); this.ring = G.time + WURF.ring; this.burst = 0;   // erst die Bewegung (soldier.js _wurf), dann fliegt sie
+  }
+  /** Granate verlässt die Hand: Wurfbahn vom Ort der Hand zum Ziel */
+  werfen() {
+    const s = this.s, { tx, tz } = this.wurf; this.wurf = null;
+    const eye = s.eyePos(new THREE.Vector3()), n = s.nade; let quat = null; if (n && n.visible) { n.updateWorldMatrix(true, false); _t.setFromMatrixPosition(n.matrixWorld); if (_t.distanceTo(eye) < 0.9 && G.world.lineClear(eye.x, eye.y, eye.z, _t.x, _t.y, _t.z, 'solid')) { eye.copy(_t); quat = n.getWorldQuaternion(new THREE.Quaternion()); n.visible = false; } }
     const ty = G.world.groundHeight(tx, tz, G.world.heightAt(tx, tz) + 1.0);
     const dx = tx - eye.x, dz = tz - eye.z, d = Math.hypot(dx, dz) * 1.06, dy = ty - eye.y;
     const v = 15.5, g = 9.81;
@@ -331,9 +337,8 @@ export class Bot {
     const k = d / 1.06 || 1;
     const vel = new THREE.Vector3(dx / k * v * Math.cos(th), v * Math.sin(th), dz / k * v * Math.cos(th));
     vel.x += gauss() * 0.6; vel.z += gauss() * 0.6;
-    eye.y += 0.2;
-    G.grenades.throw(s, eye, vel, 'frag');
-    s.grenades.frag--;
+    if (!quat) eye.y += 0.2;
+    G.grenades.throw(s, eye, vel, 'frag', undefined, quat);
   }
 
   // ---------------------------------------------------------------- Zielen
@@ -366,6 +371,7 @@ export class Bot {
     }
     this.watch(dt);
     if (this.stabAt && G.time >= this.stabAt) { this.stabAt = 0; this.stabHit(); }
+    if (this.wurf) { if (this.ring && G.time >= this.ring) { this.ring = 0; G.audio && G.audio.pin(s.pos.x, s.pos.y + 1.3, s.pos.z); } if (G.time >= this.wurf.at) this.werfen(); }
     const w = s.weapon;
     let wx = 0, wz = 0, sprint = false, jump = false;
     // --- Bewegung
@@ -524,11 +530,11 @@ export class Bot {
     s.pitch += clamp((pitch - s.pitch) * 9, -W * 0.7, W * 0.7) * dt;
   }
 
-  /** Messerstich: ausholen, zustechen; ob er trifft, entscheidet sich 0,22 s später (stabHit) – wer ausweicht, entgeht ihm */
+  /** Messerstich: ausholen, zustechen; ob er trifft, entscheidet sich erst, wenn die Klinge vorn ist (stabHit) – wer ausweicht, entgeht ihm */
   stab(w) {
     const s = this.s;
     if (w.cool > 0 || G.match.safeUntil > G.time) return;
-    w.cool = 60 / w.def.rpm * rand(1, 1.5); this.stabAt = G.time + 0.22; s.stabT = G.time;   // lastShot bleibt: ein Messer ist lautlos
+    w.cool = 60 / w.def.rpm * rand(1, 1.5); s.stabKind = ((s.stabKind ?? 2) + 1 + (Math.random() < 0.3 ? 1 : 0)) % 3; this.stabAt = G.time + angriff(s.stabKind).hit; s.stabT = G.time;   // lastShot bleibt: ein Messer ist lautlos
     G.audio && G.audio.knife && G.audio.knife('swing', s.pos.x, s.pos.y + 1.3, s.pos.z);
   }
   stabHit() {

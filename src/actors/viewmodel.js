@@ -16,6 +16,7 @@ import { RETICLES, reticleMesh } from '../combat/guns/sights.js';
 import { stelleZweibein } from '../combat/guns/rifles.js';
 import { Flash, flashKind } from '../combat/muzzle.js';
 import { posenwerte, plan, spiele, revolver, patrone, rohr } from './nachladen.js';
+import { messer, messerGriff, angriff, wurf, WURF, NADE_Q, NADE_O, ringLage } from './nahkampf.js';
 import { key, resetPose, boltCycle, pumpCycle, launcherReload } from './viewanims.js';
 
 // Rückstoßprofile: Rückstoßweg (m), Hochschlag (rad), Federhärte/Dämpfung für Position und Drehung
@@ -67,8 +68,6 @@ function sightFront(g) {
   return zMin === Infinity ? -0.3 : zMin;
 }
 const OPTIC_PULL = { rotpunkt: 0.085, holo: 0.075, mikro: 0.07, kompakt: 0.06 };
-/** Grundhaltung des Messers (Drehung um x/y/z): Klinge schräg nach vorn oben zur Bildmitte */
-export const KNIFE_ROT = [0.45, 0.3, 0.2];
 export const ADS_Z = { rifle: -0.3, smg: -0.27, lmg: -0.3, dmr: -0.24, sniper: -0.22, shotgun: -0.3, pistol: -0.34, revolver: -0.34, ak: -0.3, bullpup: -0.17, battle: -0.32, amr: -0.37, rpg: -0.4, law: -0.42, quad: -0.51, minigun: -0.25, knife: -0.3, leise: -0.35, autoflinte: -0.36 };
 const UP = new THREE.Vector3(0, 1, 0);
 /** Kopie einer Ego-Waffe als Gegenstand für die Welt (ohne die Verweise in userData, ohne Rakete und Leuchtpunkte) */
@@ -149,6 +148,8 @@ export class ViewModel {
     this.wallT = 0; this.bipod = 0; this.strafe = 0; this.drumRot = 0; this.drumTarget = 0; this.modeT = 0; this.magDropped = false; this.ejected = false;
     this.nades = { frag: buildGrenadeModel('frag'), smoke: buildGrenadeModel('smoke') };
     for (const n of Object.values(this.nades)) { n.visible = false; this.root.add(schattenAn(n)); }
+    [this.ring, this.splint] = ['ring', 'splint'].map((k) => { const o = this.nades.frag.userData.parts[k].clone(true); o.visible = false; o.matrixAutoUpdate = false; this.root.add(o); return o; }); this.splintRel = new THREE.Matrix4();   // Ring und Splint: erst an der Granate, dann in der linken Hand
+    this.kn = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), knick: 0.4, links: null }; this.wf = {}; this.stabKind = 2; this.versatz = new THREE.Vector3();   // Messer und Wurf (nahkampf.js)
   }
 
   makeArm(side) {
@@ -180,28 +181,27 @@ export class ViewModel {
     E.copy(T).addScaledVector(_u, -HAND_Y); arm.upper.quaternion.setFromUnitVectors(UP, _dv.subVectors(S, E).normalize()); arm.upper.position.copy(E).addScaledVector(_dv, 0.29);
   }
   /** Hände an Griff, Handschutz, Magazin oder frei (Nachladen, Wurf) legen, Finger um das Gegriffene schließen, dann die Arme per IK zu den Handgelenken */
-  placeHands(g, ud, model, o, parts, freeL = false) {
+  placeHands(g, ud, model, o, parts, wf = null) {
     const gq = g.getWorldQuaternion(_hq), W = (v) => g.localToWorld(v), D = (v) => v.applyQuaternion(gq);
     const legen = (A, h, pole) => { A.hand.pose(h[7], posenwerte(h, A.side < 0 && ud.fore ? ud.wand || (ud.wand = leftFrame(ud, model)) : null)); A.hand.setFrame(W(_hv.set(h[0], h[1], h[2])), _hq2.copy(gq).multiply(_hq3.set(h[3], h[4], h[5], h[6]).normalize())); this.solveArm(A, A.hand.wrist(_hw), pole); };
-    if (o.handR) legen(this.arms.r, o.handR, _poleR);
+    const frei = (A, h, pole, D3) => { const w = posenwerte(h, null); w.spreiz = h[24]; A.hand.pose(h[7], w); A.hand.setFrame(_hv.set(h[0], h[1], h[2]).add(D3), _hq2.set(h[3], h[4], h[5], h[6]).normalize()); this.solveArm(A, A.hand.wrist(_hw), pole); };   // Hand frei im Kameraraum (Messer, Wurf)
+    if (wf && wf.rechts) frei(this.arms.r, wf.rechts, _poleR, this.schwank);
+    else if (o.handR) legen(this.arms.r, o.handR, _poleR);
     // rechte Hand: Pistolengriff, beim Repetieren zum Kammerstängel
-    if (!o.handR) { const R = rightFrame(ud, model), hr = this.arms.r.hand, rb = o.rh && o.rhBlend ? o.rhBlend : 0;
+    else { const R = model === 'knife' ? messerGriff(this.kn.knick) : rightFrame(ud, model), hr = this.arms.r.hand, rb = o.rh && o.rhBlend ? o.rhBlend : 0;
     const ro = rb ? R.o.clone().lerp(o.rh, rb) : R.o;
     const ab = R.abzug; if (ab) { ab[2] += 0.0035 * this.trig; ab[1] -= 0.0008 * this.trig; }   // Finger zieht den Abzug
     hr.pose(lerp(R.r, 0.013, rb), haltung(R, { tief: (R.tief || 0) * (1 - rb), drop: R.drop * (1 - rb), thumbUp: lerp(R.thumbUp, 0.35, rb), abzugW: 1 - rb }));
     hr.setFrame(W(ro.clone()), frameQuat(D(R.x.clone()), D(R.y.clone()), _hq2));
     this.solveArm(this.arms.r, hr.wrist(_hw), _poleR); }
-    if (freeL) return;
-    if (o.hand && !this.throwHand) { legen(this.arms.l, o.hand, _poleL); return; }
+    if (wf && wf.links) { frei(this.arms.l, wf.links, _poleL, this.schwank); return; }
+    if (model === 'knife') { frei(this.arms.l, this.kn.links, _poleL, this.versatz); return; }
+    if (o.hand) { legen(this.arms.l, o.hand, _poleL); return; }
     // linke Hand
     const hl = this.arms.l.hand;
     let lhLocal = o.lh || ud.fore;
     if (!o.lh && parts.pump) lhLocal = ud.fore.clone().add(_hv.set(0, 0, o.pump));
     const F = leftFrame(ud, model, lhLocal), Fx = F.free || F.x, Fq = frameQuat(D(F.x.clone()), D(F.y.clone()), _hq2);
-    if (this.throwHand) {
-      // Granate in der Hand: locker um die Kugel
-      hl.pose(0.034, { thumb: 0.3 }); hl.setFrame(_hv.copy(this.throwHand).addScaledVector(D(Fx.clone()).normalize(), -0.034), frameQuat(D(Fx.clone()), D(F.y.clone()))); this.solveArm(this.arms.l, hl.wrist(_hw), _poleL); return;
-    }
     const home = leftFrame(ud, model).o, dist = F.o.distanceTo(home) - (o.lh ? 0 : 1);
     const wHome = 1 - THREE.MathUtils.smoothstep(dist, 0.015, 0.07);
     // am Magazin: Hand seitlich links am Magazinkörper, Finger vorn herum
@@ -249,8 +249,8 @@ export class ViewModel {
     if (this.loader) { this.loader.visible = false; if (w.def.model === 'revolver') g.add(this.loader); }
   }
 
-  /** Messer: Stich/Schnitt abwechselnd */
-  stab() { this.stabT = 0.0001; this.stabKind = this.stabKind ? 0 : 1; }
+  /** Messer: Stich, Schnitt nach links, Rückhand (nahkampf.js); gibt Dauer und Trefferzeitpunkt zurück */
+  stab() { this.stabT = 0.0001; this.stabKind = (this.stabKind + 1) % 3; return angriff(this.stabKind); }
   /** Klinge trifft eine Wand: kurzer Prellschlag zurück */
   stabBlock() { this.kickP.v.z += 0.9; this.kickR.v.x -= 0.6; }
   /** Leeres Einwegrohr beim Nachladen in die Welt werfen */
@@ -414,7 +414,8 @@ export class ViewModel {
     const sy = (ud.sightY || 0.1) + (ud.reticle ? 0 : EYE_UP[model] || 0);
     let px = lerp(hip[0], -(ud.sightX || 0), a), py = lerp(hip[1], -sy, a), pz = lerp(hip[2], (ADS_Z[d.mesh] || ADS_Z[model] || -0.3) + (OPTIC_PULL[ud.optic] || 0), a);
     let rx = 0, ry = 0.045 * (1 - a), rz = 0;
-    if (model === 'knife') { rx += KNIFE_ROT[0]; ry += KNIFE_ROT[1]; rz += KNIFE_ROT[2]; }   // Messer: Klinge schräg nach vorn links, Schneide unten
+    if (this.stabT > 0 && (this.stabT += dt) >= angriff(this.stabKind).dauer) this.stabT = 0;
+    const kn = model === 'knife' ? messer({ art: this.stabKind, t: this.stabT > 0 ? this.stabT : -1, lauf: this.sprintT || 0, ph: ctx.bob, gehen: ctx.bobAmt, zeit: G.time }, this.kn) : null; if (kn) px = py = pz = ry = 0;   // Messer: Haltung und Hiebe kommen aus nahkampf.js, hier nur noch die Trägheit
     // Bewegung: Achter-Wippen, Seitneigung, Atmung
     const bobA = ctx.bobAmt * (1 - a * 0.97), ph = ctx.bob;   // im Anschlag bleibt das Visier ruhig in der Bildmitte
     // Waffe folgt dem Körper mit etwas Verzug: pendelt zum Standbein, sackt beim Aufsetzen nach und federt zurück
@@ -427,7 +428,7 @@ export class ViewModel {
     py += br * 0.0016; rx += br * 0.004;
     // Sprinten
     this.sprintT = lerp(this.sprintT || 0, ctx.sprint ? 1 : 0, Math.min(1, dt * 7));
-    const spr = this.sprintT, pist = model === 'pistol' || model === 'revolver' || model === 'knife';
+    const spr = kn ? 0 : this.sprintT, pist = model === 'pistol' || model === 'revolver';
     px += spr * (pist ? -0.03 : 0.04); py += spr * (pist ? -0.12 : -0.05) + spr * Math.abs(Math.sin(ph)) * 0.02; pz += spr * 0.05;
     rx += spr * (pist ? -0.9 : -0.32); ry += spr * (pist ? 0.1 : 0.75); rz += spr * (pist ? 0.2 : 0.4) + spr * Math.sin(ph) * 0.06;
     // Liegen: Waffe tiefer, Zweibein ausklappen
@@ -447,32 +448,16 @@ export class ViewModel {
     const hol = Math.min(1, Math.max(this.holster, s.drawT > 0 ? s.drawT / 0.45 : 0));
     const he = hol * hol * (3 - 2 * hol);
     py -= he * 0.28; rx -= he * 0.9; rz += he * 0.35;
-    // Granatwurf
-    let nadeVis = false;
+    // Granatwurf: Waffe an den Riemen, Granate holen, Ring ziehen, ausholen (gedrückte Taste hält an), werfen
+    let wf = null, los = false;
     if (this.throwT > 0) {
-      this.throwT += dt; const t = this.throwT / 0.62;
-      if (t >= 1) this.throwT = 0;
-      const lower = key(t, [[0, 0], [0.15, 1], [0.75, 1], [1, 0]]);
-      px += lower * 0.08; py -= lower * 0.22; rx -= lower * 0.5; rz += lower * 0.5;
-      nadeVis = t < 0.52;
-      const n = this.nades[this.throwType];
-      n.position.set(key(t, [[0, -0.32], [0.3, -0.16], [0.42, -0.1], [0.52, 0.02]]), key(t, [[0, -0.5], [0.3, -0.1], [0.42, 0.02], [0.52, -0.02]]), key(t, [[0, -0.1], [0.3, -0.18], [0.42, -0.08], [0.52, -0.6]]));
-      n.rotation.set(t * 3, t * 2, 0);
-      this.throwHand = n.position;
-    } else this.throwHand = null;
-    this.nades.frag.visible = nadeVis && this.throwType === 'frag'; this.nades.smoke.visible = nadeVis && this.throwType === 'smoke';
-    // Messer: Stich nach vorn bzw. Schnitt von rechts nach links (abwechselnd)
-    if (this.stabT > 0) {
-      this.stabT += dt; const t = this.stabT / 0.42;
-      if (t >= 1) this.stabT = 0;
-      else if (this.stabKind) {
-        px += key(t, [[0, 0], [0.16, 0.07], [0.42, -0.17], [0.7, -0.12], [1, 0]]); py += key(t, [[0, 0], [0.16, 0.06], [0.42, -0.03], [1, 0]]); pz += key(t, [[0, 0], [0.16, 0.03], [0.4, -0.12], [1, 0]]);
-        ry += key(t, [[0, 0], [0.16, -0.55], [0.42, 0.75], [0.7, 0.55], [1, 0]]); rz += key(t, [[0, 0], [0.16, -0.35], [0.42, 0.45], [1, 0]]); rx += key(t, [[0, 0], [0.16, 0.15], [0.42, -0.1], [1, 0]]);
-      } else {
-        pz += key(t, [[0, 0], [0.14, 0.07], [0.31, -0.22], [0.5, -0.19], [1, 0]]); py += key(t, [[0, 0], [0.14, 0.015], [0.31, 0.05], [1, 0]]); px += key(t, [[0, 0], [0.31, -0.09], [0.6, -0.07], [1, 0]]);
-        rx += key(t, [[0, 0], [0.14, 0.22], [0.31, -0.12], [1, 0]]); ry += key(t, [[0, 0], [0.31, -0.25], [1, 0]]);
-      }
+      const t0 = this.throwT; this.throwT += dt; if (this.halten && t0 <= WURF.halt && this.throwT > WURF.halt) this.throwT = WURF.halt; const t = this.throwT;
+      if (t0 < WURF.ring && t >= WURF.ring) { this.lagS.v.y += 0.25; P.punch.vr -= 0.05; if (G.audio) { const c = G.camera.position; G.audio.pin(c.x, c.y, c.z); } }
+      if (t0 < WURF.halt + 0.06 && t >= WURF.halt + 0.06) { P.punch.vp -= 0.35; P.punch.vr += 0.22; if (G.audio && G.audio.knife) G.audio.knife('swing'); }   // Oberkörper geht mit
+      los = t0 < WURF.los && t >= WURF.los;
+      if (t >= WURF.ende) this.throwT = 0; else { wf = wurf(t, G.time, this.wf); const w = wf.waffe; px += w[0]; py += w[1]; pz += w[2]; rx += w[3]; ry += w[4]; rz += w[5]; }
     }
+    this.wurfAn = !!wf;
     // Feuermodus-Wechsel
     if (this.modeT > 0) { this.modeT -= dt; rz += Math.sin((1 - this.modeT / 0.25) * Math.PI) * 0.12; if (parts.selector) parts.selector.rotation.z = (w.mode ? 1 : 0) * 0.8; }
     // im Dauerfeuer drückt es die Waffe tiefer in die Schulter, der Schütze lehnt sich dagegen
@@ -482,12 +467,13 @@ export class ViewModel {
     const K = this.kickP.x, KR = this.kickR.x, B = this.buzz.x;
     this.pivot.position.set(px + o.px + Pp.x + K.x + L.y * 0.02, py + o.py + Pp.y + K.y + B.y + this.landS.x.y * 0.06, pz + o.pz + Pp.z + K.z + B.z);
     const bx = rx + o.rx + L.x * 0.5 + this.landS.x.y * 0.4, by = ry + o.ry + L.y * 0.6, bzr = rz + o.rz + L.y * 0.4;
+    this.versatz.copy(this.pivot.position); this.schwank = this.schwank || new THREE.Vector3(); this.schwank.set(L.y * 0.02 + (ctx.bobAmt || 0) * Math.sin(ph - 0.45) * 0.008, this.landS.x.y * 0.06 - (ctx.bobAmt || 0) * Math.abs(Math.sin(ph)) * 0.006, 0);
     this.pivot.rotation.set(bx + R2.x + KR.x, by + R2.y + KR.y, bzr + R2.z + KR.z, 'YXZ');
     // Hochschlag um die Schulter statt um die Waffenmitte: Drehpunkt bleibt (zu 80 %) stehen, die Mündung steigt
     const pv = PIVOT[model] || PIVOT.rifle;
     _qa.setFromEuler(_ea.set(bx, by, bzr, 'YXZ')); _qb.copy(this.pivot.quaternion);
     _pv.set(pv[0], pv[1], pv[2]).applyQuaternion(_qa); _pw.set(pv[0], pv[1], pv[2]).applyQuaternion(_qb);
-    this.pivot.position.addScaledVector(_pv.sub(_pw), 0.8);
+    this.pivot.position.addScaledVector(_pv.sub(_pw), 0.8); if (kn) { this.pivot.position.add(kn.pos); this.pivot.quaternion.multiply(kn.quat); }
     // Lage des Okulars zum Auge (für den Schattenrand im Zielfernrohr): Versatz aus der Grundlage im Anschlag plus Kippung
     this.eyeOff = this.eyeOff || new THREE.Vector2();
     this.eyeOff.set(this.pivot.position.x + this.pivot.rotation.y * 0.05, this.pivot.position.y + sy - this.pivot.rotation.x * 0.05);
@@ -503,8 +489,8 @@ export class ViewModel {
       const auf = prone && !(this.holster > 0) ? 1 : 0, alt = this.zb || 0; this.zb = clamp(alt + (auf ? dt / 0.55 : -dt / 0.4), 0, 1);
       if (alt < 0.68 && this.zb >= 0.68 && auf && G.audio) G.audio.click();
       // ruhig liegend: die linke Hand geht vom Vorderschaft an den Kolben (die Waffe steht ja auf dem Zweibein)
-      const still = this.zb > 0.6 && !reloading && !this.throwHand && !o.lh && !o.hand && Math.hypot(s.vel.x, s.vel.z) < 0.15;
-      this.zbH = clamp((this.zbH || 0) + (still ? dt / 0.45 : -dt / 0.3), 0, 1); if (this.zbH > 0 && !o.lh && !o.hand && !this.throwHand && ud.fore) { const u = this.zbH * this.zbH * (3 - 2 * this.zbH), G0 = ud.grip; o.lh = new THREE.Vector3(lerp(ud.fore.x, G0.x, u), lerp(ud.fore.y, G0.y - 0.02, u) - Math.sin(u * Math.PI) * 0.09, lerp(ud.fore.z, G0.z + 0.17, u)); }
+      const still = this.zb > 0.6 && !reloading && !wf && !o.lh && !o.hand && Math.hypot(s.vel.x, s.vel.z) < 0.15;
+      this.zbH = clamp((this.zbH || 0) + (still ? dt / 0.45 : -dt / 0.3), 0, 1); if (this.zbH > 0 && !o.lh && !o.hand && !wf && ud.fore) { const u = this.zbH * this.zbH * (3 - 2 * this.zbH), G0 = ud.grip; o.lh = new THREE.Vector3(lerp(ud.fore.x, G0.x, u), lerp(ud.fore.y, G0.y - 0.02, u) - Math.sin(u * Math.PI) * 0.09, lerp(ud.fore.z, G0.z + 0.17, u)); }
       if (this.zb > 0 || alt > 0) {
         cam.getWorldDirection(_a); const nick = Math.asin(clamp(_a.y, -1, 1)), h = parts.bipodL.userData.home; g.updateWorldMatrix(true, false); _b.set(0, h.y, h.z).applyMatrix4(g.matrixWorld);
         const fern = -_b.z, gy = G.world.groundHeight(cam.position.x + _a.x * fern, cam.position.z + _a.z * fern, cam.position.y);
@@ -529,10 +515,8 @@ export class ViewModel {
     }
     if (this.loader) { this.loader.visible = !!o.loader; if (o.loader) this.loader.position.copy(o.loader); }
     // --- Arme (IK)
-    const freeL = model === 'knife' && !this.throwHand, A = this.arms.l;
-    A.upper.visible = A.fore.visible = A.hand.root.visible = !freeL;
-    this.root.updateMatrixWorld(true);
-    this.placeHands(g, ud, model, o, parts, freeL);
+    g.visible = !(wf && wf.weg); this.root.updateMatrixWorld(true);
+    this.placeHands(g, ud, model, o, parts, wf); this.wurfTeile(wf, los);
     // --- Mündungsfeuer
     this.flashT = Math.max(0, this.flashT - dt);
     const fl = this.flashT > 0;
@@ -555,6 +539,19 @@ export class ViewModel {
     if (d.sight === 'none') vf = 50; else if (d.sight !== 'scope') { const D = -((ADS_Z[d.mesh] || ADS_Z[model] || -0.3) + (OPTIC_PULL[ud.optic] || 0) + (ud.sightZ ?? -0.3)); vf = Math.max(d.launcher ? 40 : model === 'shotgun' ? 32 : 24, Math.min(vf, ud.optic ? 36 : 2 * Math.atan(VM_SIGHT / Math.max(0.2, D)) * 180 / Math.PI)); }
     this.cam.fov = lerp(56, vf, a);
     this.cam.aspect = innerWidth / innerHeight; this.cam.updateProjectionMatrix();
+  }
+
+  /** Granate in der rechten, gezogener Ring in der linken Hand; beim Loslassen übernimmt die Welt */
+  wurfTeile(wf, los) {
+    const typ = this.throwType, n = this.nades[typ], h = this.arms.r.hand.root, l = this.arms.l.hand.root, alt = this.ringArt || 0, P = n.userData.parts, r = this.ring, s = this.splint; this.nades.frag.visible = this.nades.smoke.visible = r.visible = s.visible = false; this.ringArt = wf ? wf.ring : 0; if (!wf && !los) return;
+    n.quaternion.copy(h.quaternion).multiply(NADE_Q); n.position.copy(NADE_O).applyQuaternion(h.quaternion).add(h.position); n.updateMatrix(); n.visible = !!(wf && wf.nade && wf.rechts); P.ring.visible = P.splint.visible = false;
+    if (wf && wf.links && wf.rechts && wf.ring < 2) {
+      l.updateMatrix(); P.ring.updateMatrix(); P.splint.updateMatrix(); r.visible = s.visible = true;
+      r.matrix.multiplyMatrices(l.matrix, ringLage()); if (wf.haken < 1) { _m.multiplyMatrices(n.matrix, P.ring.matrix); _m.decompose(_a, _qa, _b); r.matrix.decompose(_c, _qb, _b); r.matrix.compose(_a.lerp(_c, wf.haken), _qa.slerp(_qb, wf.haken), _b); }   // der Finger richtet den hängenden Ring auf
+      if (wf.ring === 1) { if (alt !== 1) this.splintRel.copy(r.matrix).invert().multiply(n.matrix).multiply(P.splint.matrix); s.matrix.multiplyMatrices(r.matrix, this.splintRel); } else s.matrix.multiplyMatrices(n.matrix, P.splint.matrix);
+    }
+    if (!los) return; const cam = G.camera, k = Math.tan(cam.fov * Math.PI / 360) / Math.tan(this.cam.fov * Math.PI / 360);   // die Welt hat einen anderen Bildwinkel als die Ego-Ansicht: gleiche Stelle im Bild
+    this.P.nadeLos(typ, cam.localToWorld(new THREE.Vector3(h.position.x * k, h.position.y * k, h.position.z)), cam.getWorldQuaternion(new THREE.Quaternion()).multiply(n.quaternion));
   }
 
   /** Leuchtabsehen weit vorn auf der Visierachse (wirkt wie im Unendlichen, das Gehäuse schneidet es auf das Fenster zu);

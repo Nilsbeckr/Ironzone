@@ -43,7 +43,7 @@ export function bild(id, view = 'side', W = 1200, H = 420, focus = null, att = n
 }
 export async function to(name, c) {
   const bl = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
-  try { await fetch('http://127.0.0.1:8799/' + name, { method: 'POST', body: bl }); return name; } catch (e) { return c; }
+  try { await fetch((new URLSearchParams(location.search).has('pruefung') ? '/__pruefung/' : 'http://127.0.0.1:8799/') + name, { method: 'POST', body: bl }); return name; } catch (e) { return c; }   // Empfänger: tools/kartentest.py --warte, sonst tools/bildempfang.py
 }
 /** Vergleichsblatt einer Waffe: rechte Seite, linke Seite, schräg von hinten, vorn, oben und das Visierbild */
 export async function sechs(name, id, att = null, W = 1000, H = 600) { const c = document.createElement('canvas'), x = c.getContext('2d'), V = ['side', 'left', 'h', 'v', 'fpl', 'o']; c.width = W * 2; c.height = H * 3; V.forEach((v, i) => x.drawImage(bild(id, v, W, H, null, att), (i % 2) * W, Math.floor(i / 2) * H)); return to(name, c); }

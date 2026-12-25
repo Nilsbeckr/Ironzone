@@ -138,13 +138,24 @@ export function buildRevolver(k) {
 
 
 /** Handgranaten aus tools/formen/granate.mjs (Kugel, Zünder, Bügel und Ring nach „M67“ von Firewarden3D, Sketchfab, CC BY 4.0) */
+/** Öse des Splints an der Granate (m), Radius des Rings */
+export const OESE = [0.0148, 0.0534, 0.0072], RING_R = 0.0136;
+/** Splint und Ring. In der Ego-Ansicht getrennte Teile: Der Ring hängt an der Öse (sein Ursprung) und richtet sich beim Ziehen auf (viewmodel.js) */
+function splint(k, dy) {
+  if (!k.d) { k.form(k.root, 'steel', 'granate', 'ring', 0, dy, 0); return; }
+  const [x, y, z] = OESE, s = k.part('splint', x, y + dy, z), r = k.part('ring', x, y + dy, z), stab = (p, a, b, d) => { const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), l = A.distanceTo(B), m = k.mesh(p, new THREE.CylinderGeometry(d, d, l, 10), 'steel', true); m.position.copy(A).lerp(B, 0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.sub(A).normalize()); };
+  stab(s, [-0.0244, 0.0006, -0.0012], [-0.0012, 0.0004, -0.0006], 0.001); stab(s, [-0.0244, 0.0006, -0.0012], [-0.0264, -0.0014, -0.0038], 0.0009); stab(s, [-0.0244, 0.0006, -0.0012], [-0.0264, 0.0022, 0.0016], 0.0009);
+  k.mesh(s, new THREE.TorusGeometry(0.0021, 0.0008, 8, 20), 'steel', true);
+  for (const d of [-0.0011, 0.0011]) { const m = k.mesh(r, new THREE.TorusGeometry(RING_R, 0.0011, 10, 56).rotateY(Math.PI / 2), 'steel', true); m.position.set(d, -RING_R, 0); }
+  r.rotation.set(0.12, 0, 0.1); r.userData.homeRot = r.rotation.clone();
+}
 export function buildGrenade(k, type = 'frag') {
   const R = k.root, F = (key, part, dy = 0) => k.form(R, key, 'granate', part, 0, dy, 0), hoch = type === 'frag' ? 0 : 0.021;
   if (type === 'frag') {
-    F('od', 'ball'); F('park', 'fuze'); F('od', 'lever'); F('steel', 'ring');
+    F('od', 'ball'); F('park', 'fuze'); F('od', 'lever'); splint(k, 0);
     if (k.d) for (const s of [1, -1]) { k.mark(R, 'SPLITTER', s > 0 ? 'r' : 'l', s * 0.0314, 0.0075, 0.003, 0.0055, 'yellow'); k.mark(R, 'COMP B', s > 0 ? 'r' : 'l', s * 0.0316, -0.007, 0.003, 0.0042, 'yellow'); }
   } else {
-    F('grey', 'can'); k.cyl(R, 'green', 0.031, 0.02, 0, 0.026, 0, 32, 0.031, 'y'); F('park', 'fuze', hoch); F('grey', 'lever', hoch); F('steel', 'ring', hoch);
+    F('grey', 'can'); k.cyl(R, 'green', 0.031, 0.02, 0, 0.026, 0, 32, 0.031, 'y'); F('park', 'fuze', hoch); F('grey', 'lever', hoch); splint(k, hoch);
     if (k.d) for (const s of [1, -1]) k.mark(R, 'RAUCH', s > 0 ? 'r' : 'l', s * 0.0309, 0.002, 0.006, 0.0075, 'white');
   }
   R.userData.sightY = 0;

@@ -9,6 +9,7 @@ import { angleDiff, clamp, lerp, rand } from '../core/utils.js';
 import { figurKit } from './zivil.js';
 import { bodyKit, addKit, setLod, lodFor, handWrist, REST_HAND, HAND_Y } from './body.js';
 import { rightFrame, leftFrame, frameQuat } from './hands.js';
+import { messer, angriff, wurf, WURF, NADE_Q, NADE_O } from './nahkampf.js';
 import { BodyBatch } from './batchbody.js';
 import { WoundBody, woundProfile } from './wounds.js';
 import { ejectState } from '../combat/casings.js';
@@ -37,6 +38,8 @@ const POSE = {
 };
 POSE.huefte = { ...POSE.long, aim: [0, 0, 0, 0, 0, 0], ads: [-0.02, 0.03, 0, 0, 0, 0], low: [0, -0.02, 0.02, -0.22, 0.1, 0], run: [-0.02, -0.02, 0.04, -0.2, 0.35, 0.05], load: [-0.02, 0.05, 0.02, 0.12, 0.1, 0.12] };
 POSE.rohr = { ...POSE.long, aim: [0, 0, 0, 0, 0, 0], ads: [-0.015, 0.02, 0, 0, 0, 0], low: [0, -0.02, 0.03, 0.12, 0.08, 0], run: [0, -0.02, 0.04, 0.2, 0.2, 0], load: [0, -0.06, 0.05, 0.1, 0.1, 0.1] };
+/** Kameraraum der Ego-Bahnen (nahkampf.js) -> Schulterraum des Soldaten; KLINGE = Winkel zwischen Unterarm und Klinge je Angriff (sonst 1,0); HAENGT = Waffe am Riemen, Lauf nach unten */
+const augenraum = (h, out) => out.set(h[0], h[1] * 1.25 + 0.1, h[2] * 0.85), KLINGE = [0.8, 1.0, 1.0], HAENGT = new THREE.Quaternion().setFromEuler(new THREE.Euler(-1.15, 0.5, 0.2, 'YXZ')), _hl = [];
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 /** Schlüsselposen des Aufstehens nach einem Sturz (der Sturz selbst ist Physik, siehe _fall); up = Zeitpunkt, ab dem aufgestanden wird */
 const DOWN_KEYS = (up) => {
@@ -140,7 +143,7 @@ export class Soldier {
     this.magAt = ud.magWell ? ud.magWell.clone().add(_v.set(0, -0.07, 0.01)) : ud.grip.clone().lerp(ud.fore, 0.4).add(_v.set(0, -0.05, 0));
     // Hände: dieselben Griffstellen wie in der Ego-Ansicht (hands.js) – die Handfläche liegt am Griff an, die Finger umschließen ihn; der Unterarm führt zum Handgelenk
     if (this.kit.handL) {
-      const [L, R] = this.arms, a = this._setHand(R, def.melee ? 'faust' : pistol ? 'kurz' : 'griff'), b = this._setHand(L, def.melee ? 'locker' : pistol ? 'um' : ud.foreKind === 'griff' || ud.foreKind === 'trag' ? 'senkrecht' : 'unter'); if ((a || b) && this.bb) this.bb.build();
+      const F = this._form = [def.melee ? 'locker' : pistol ? 'um' : ud.foreKind === 'griff' || ud.foreKind === 'trag' ? 'senkrecht' : 'unter', def.melee ? 'faust' : pistol ? 'kurz' : 'griff'], [L, R] = this.arms, a = this._setHand(R, F[1]), b = this._setHand(L, F[0]); this._wh = false; if (this.wurfT) this._wurfEnde(); if ((a || b) && this.bb) this.bb.build();
       const set = (A, F) => { if (!F) { A.hq = null; return; } A.hq = frameQuat(F.x, F.y).clone(); A.hw = A.w.clone().applyQuaternion(A.hq).add(F.o); };
       set(R, rightFrame(ud, def.model)); set(L, def.melee || !ud.fore ? null : leftFrame(ud, def.model));
     }
@@ -148,6 +151,42 @@ export class Soldier {
   }
 
   /** Waffe je nach Lage halten (Anschlag, gesenkt, Sprint, Nachladen) und beide Arme per Zwei-Gelenk-IK an Griff und Vorderschaft führen */
+  /** Ellbogen (nach _el) zum Handgelenk ziel; zu weite Ziele werden auf Armlänge herangezogen */
+  _ellbogen(i, ziel) {
+    const A = this.arms[i], a = 0.29, b = -HAND_Y, sh = (i ? this.mRSh : this.mLSh).position; _d.subVectors(ziel, sh); const l = _d.length() || 1, L = clamp(l, 0.12, (a + b) * 0.998); _d.divideScalar(l); ziel.copy(sh).addScaledVector(_d, L);
+    const cA = clamp((a * a + L * L - b * b) / (2 * a * L), -1, 1); if (A.pol) _p.copy(A.pol); else _p.set(A.s * (i ? 0.95 : 0.6), -1, 0.25); _p.addScaledVector(_d, -_p.dot(_d)).normalize(); return _el.copy(sh).addScaledVector(_d, a * cA).addScaledVector(_p, a * Math.sqrt(1 - cA * cA));
+  }
+  /** Hand ohne Waffe nach einer Handlage der Ego-Bahnen führen (nahkampf.js): Handgelenk nach A.ziel, Drehung nach A.frei; das Handgelenk knickt höchstens so weit wie ein echtes */
+  _freieHand(i, h) {
+    const A = this.arms[i], q = (A.frei || (A.frei = new THREE.Quaternion())).set(h[3], h[4], h[5], h[6]).normalize(), z = A.ziel || (A.ziel = new THREE.Vector3());
+    for (let n = 0; n < 3; n++) {
+      z.copy(A.w).applyQuaternion(q).add(augenraum(h, _w)); this._ellbogen(i, z); if (n === 2) break;
+      _d.subVectors(_el, z).normalize(); _hq.setFromUnitVectors(_w.set(0, 0, A.s).applyQuaternion(q), _d); const w = 2 * Math.acos(Math.min(1, Math.abs(_hq.w))); if (w > 0.45) q.premultiply(_qb1.identity().slerp(_hq, (w - 0.45) / w));
+    }
+  }
+  /** Messer wie in der Ego-Ansicht (nahkampf.js): die Bahn gibt Ort und Drehung vor, die Klinge folgt dem Unterarm */
+  _messer(g, spr) {
+    const K = this._kn || (this._kn = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), f: new THREE.Vector3(), p: 0 }), A = this.arms[1], art = this.stabKind || 0, t = this.stabT ? G.time - this.stabT : -1, an = t >= 0 && t < angriff(art).dauer, kl = lerp(1.0, KLINGE[art], an ? smooth(0, 0.12, t) * (1 - smooth(0.3, 0.55, t)) : 0), cw = Math.cos(kl), sw = Math.sin(kl);
+    messer({ art, t: an ? t : -1, lauf: spr, ph: this.gait * Math.PI * 2, gehen: this.gw, zeit: G.time + this.id * 1.7 }, K); augenraum(K.pos.toArray(_hl), K.pos); g.position.copy(K.pos);
+    const z = A.ziel || (A.ziel = new THREE.Vector3()), f = K.f, u = _ay, b = _az;
+    for (let n = 0; n < 3; n++) {
+      u.set(-Math.sin(K.p), Math.cos(K.p), 0); u.addScaledVector(f, -u.dot(f)).normalize(); b.copy(f).multiplyScalar(cw).addScaledVector(u, sw); u.multiplyScalar(cw).addScaledVector(f, -sw); _ax.crossVectors(b, u);
+      g.quaternion.setFromRotationMatrix(_m.makeBasis(_ax, u, b.negate())); z.copy(A.hw).applyQuaternion(g.quaternion).add(K.pos); this._ellbogen(1, z); f.subVectors(z, _el).normalize();
+    }
+    g.position.copy(z).sub(_w.copy(A.hw).applyQuaternion(g.quaternion)); this._freieHand(0, K.links);
+  }
+  /** Granatwurf: beide Hände auf den Bahnen der Ego-Ansicht, die Waffe hängt solange am Riemen vor dem Bauch */
+  _wurf(g, t) {
+    const F = wurf(t, G.time, this._wf || (this._wf = {}), true), [L, R] = this.arms, hang = smooth(0.04, 0.3, t) * (1 - smooth(WURF.zurueck, WURF.ende, t)), los = t > 0.12 && t < 1.22;
+    if (los !== !!this._wh) { this._wh = los; const a = this._setHand(L, los ? 'locker' : this._form[0]), b = this._setHand(R, los ? 'locker' : this._form[1]); if ((a || b) && this.bb) this.bb.build(); }
+    if (hang > 0) { g.position.lerp(_w.set(0.05, -0.27, -0.2), hang); g.quaternion.slerp(HAENGT, hang); }
+    (R.pol || (R.pol = new THREE.Vector3())).set(0.95, -1 + 0.8 * smooth(0.52, 0.72, t) * (1 - smooth(0.92, 1.1, t)), 0.25); this._freieHand(1, F.rechts); this._freieHand(0, F.links);
+    R.frk = smooth(0.03, 0.2, t) * (1 - smooth(1.1, 1.4, t)); L.frk = smooth(0.03, 0.2, t) * (1 - smooth(1.02, 1.34, t));
+    let n = this.nade; if (!n && G.grenades) { n = this.nade = bewegt(new THREE.Mesh(G.grenades.geo.scharf, G.grenades.mat.frag)); n.castShadow = true; this.aim.add(n); }
+    if (n) { n.visible = t > 0.2 && t < WURF.los; n.quaternion.copy(R.frei).multiply(NADE_Q); n.position.copy(NADE_O).sub(R.w).applyQuaternion(R.frei).add(R.ziel); }
+  }
+  /** Wurf beendet oder abgebrochen: Hände zurück an die Waffe */
+  _wurfEnde() { this.wurfT = 0; if (this.nade) this.nade.visible = false; for (const A of this.arms) { A.pol = null; A.frk = 0; } if (this._wh) { this._wh = false; for (const i of [0, 1]) this._setHand(this.arms[i], this._form[i]); if (this.bb) this.bb.build(); } }
   _holdGun(dt, ready, spr, bob) {
     const g = this.gun, W = this.weapon; if (!g || !W) return;
     if (g.userData.rohre) { const w = W.spin * dt * 35; for (const m of g.userData.rohre) m.rotation.z -= w; if (G.audio && !this.isPlayer && (W.spin > 0 || this._mot)) { this._mot = W.spin > 0; G.audio.motor(this.name || this, this.pos, W.spin); } }   // drehende Läufe
@@ -156,8 +195,10 @@ export class Soldier {
     this.kick = (this.kick || 0) * Math.exp(-dt * 16); const kk = Math.min(1.6, this.kick), H = this.gunHome;
     g.position.set(H.x + G6[0] + bob * 0.006, H.y + G6[1] - Math.abs(bob) * 0.012, H.z + G6[2] + kk * 0.018); g.rotation.set(G6[3] + kk * 0.03 + bob * 0.015, G6[4] + bob * 0.02, G6[5] + bob * 0.02);
     if (P === POSE.long && this.bl) { const b = this.bl; g.position.x += (0.09 * Math.sin(b) - 0.14 * (1 - Math.cos(b))) * (1 - this.adsT); g.position.z += 0.14 * Math.sin(b) + 0.09 * (1 - Math.cos(b)); }   // Schulterbeuge wandert mit der Brust
-    const melee = W.def.melee;
-    if (melee && this.stabT) {   // Stich: kurz ausholen, dann Klinge nach vorn-oben in den Gegner stoßen und zurückziehen
+    const melee = W.def.melee, hand = this.kit.handL, wt = this.wurfT ? G.time - this.wurfT : -1; for (const A of this.arms) A.frk = 0;
+    if (hand && melee) { this._messer(g, spr); this.arms[0].frk = 1; }
+    if (hand && this.wurfT) { if (wt >= 0 && wt < WURF.ende) this._wurf(g, wt); else this._wurfEnde(); }
+    if (melee && !hand && this.stabT) {   // Figuren ohne Einzelfinger: kurz ausholen, dann Klinge nach vorn-oben stoßen und zurückziehen
       const u = (G.time - this.stabT) / 0.42;
       if (u >= 0 && u < 1) { const back = u < 0.25 ? Math.sin(u / 0.25 * Math.PI / 2) : 0, th = u < 0.25 ? 0 : Math.sin((u - 0.25) / 0.75 * Math.PI) ** 0.7;
         g.position.z += back * 0.08 - th * 0.4; g.position.y += th * 0.23 - back * 0.03; g.position.x -= th * 0.07; g.rotation.x += th * 0.45 - back * 0.2; }
@@ -165,11 +206,11 @@ export class Soldier {
     g.updateMatrix();
     // Reichweite: kommt die Stützhand nicht bis zum Vorderschaft, schiebt sich zuerst die Schulter vor, dann zieht der Soldat die Waffe näher heran
     this.reach = 0; const La = this.arms[0];
-    if (La.hw && !melee && !rl) { _t.copy(La.hw).applyMatrix4(g.matrix); _d.subVectors(_t, this.mLSh.position); const L = _d.length(); let over = L - 0.525; if (this.slide) this.slide = 0; if (over > 0) { this.slide = La.form === 'unter' ? Math.min(0.07, over) : 0; over -= this.slide; this.reach = Math.min(0.035, Math.max(0, over)); if (over > this.reach) { g.position.addScaledVector(_d, -(over - this.reach) / L); g.updateMatrix(); } } }
+    if (La.hw && !melee && !rl && !La.frk) { _t.copy(La.hw).applyMatrix4(g.matrix); _d.subVectors(_t, this.mLSh.position); const L = _d.length(); let over = L - 0.525; if (this.slide) this.slide = 0; if (over > 0) { this.slide = La.form === 'unter' ? Math.min(0.07, over) : 0; over -= this.slide; this.reach = Math.min(0.035, Math.max(0, over)); if (over > this.reach) { g.position.addScaledVector(_d, -(over - this.reach) / L); g.updateMatrix(); } } }
     // linke Hand: beim Nachladen Magazin -> Magazintasche -> Magazin -> Vorderschaft
     for (let i = 0; i < 2; i++) {
       const A = this.arms[i];
-      if (i) _t.copy(A.hw || ud.grip).applyMatrix4(g.matrix);
+      if (i) { _t.copy(A.hw || ud.grip).applyMatrix4(g.matrix); if (A.frk) _t.lerp(A.ziel, A.frk); }
       else {
         if (melee) _t.set(-0.17 + G6[0] * 0.3, -0.24 + G6[1] * 0.5, -0.27 + G6[2] * 0.4);   // Messer: linke Hand frei als Deckung vor der Brust
         else { _t.copy(A.hw || ud.fore); if (this.slide) _t.z += this.slide; _t.applyMatrix4(g.matrix); }   // lange Handschütze fasst der Soldat etwas weiter hinten
@@ -178,16 +219,18 @@ export class Soldier {
           if (shell) _t.copy(pouch).lerp(m, smooth(0.2, 0.75, u));
           else if (u < 0.2) _t.lerp(m, smooth(0, 0.18, u)); else if (u < 0.5) _t.copy(m).lerp(pouch, smooth(0.22, 0.42, u)); else if (u < 0.78) _t.copy(pouch).lerp(m, smooth(0.5, 0.7, u)); else _t.lerp(m, 1 - smooth(0.8, 1, u));
         }
+        if (A.frk) _t.lerp(A.ziel, A.frk);
         if (!this._lh) this._lh = _t.clone(); else if (dt > 0) _t.copy(this._lh.lerp(_t, 1 - Math.exp(-dt * 24))); else this._lh.copy(_t);
       }
       const s = A.s, a = 0.29, b = A.hw ? -HAND_Y : 0.27, sh = _sh.copy((i ? this.mRSh : this.mLSh).position); _d.subVectors(_t, sh); let L = _d.length() || 1; _d.divideScalar(L); if (!i && this.reach) { sh.addScaledVector(_d, this.reach); L -= this.reach; } L = clamp(L, 0.12, (a + b) * 0.998);
-      const cA = clamp((a * a + L * L - b * b) / (2 * a * L), -1, 1); _p.set(s * (i ? 0.95 : 0.6), -1, 0.25); _p.addScaledVector(_d, -_p.dot(_d)).normalize();
+      const cA = clamp((a * a + L * L - b * b) / (2 * a * L), -1, 1); if (A.pol) _p.copy(A.pol); else _p.set(s * (i ? 0.95 : 0.6), -1, 0.25); _p.addScaledVector(_d, -_p.dot(_d)).normalize();
       _el.copy(sh).addScaledVector(_d, a * cA).addScaledVector(_p, a * Math.sqrt(1 - cA * cA)); _t.copy(sh).addScaledVector(_d, L);
       this._armLage(A, sh, _el, _t, _p);
       (i ? this.mREl : this.mLEl).position.copy(_el); (i ? this.mRHa : this.mLHa).position.copy(_t);
       // Hand am Griff ausrichten; löst sie sich (Nachladen, freie Hand), folgt sie locker dem Unterarm
       const free = i ? 0 : melee || !A.hq ? 1 : rl ? 0.65 : 0; A.free = dt === 0 ? free : (A.free ?? free) + (free - (A.free ?? free)) * (1 - Math.exp(-dt * 14));
       if (A.hq) { _hq.copy(A.fore.quaternion).invert().multiply(g.quaternion).multiply(A.hq); A.hand.quaternion.copy(_hq).slerp(REST_HAND[i], A.free); } else A.hand.quaternion.copy(REST_HAND[i]);
+      if (A.frk) A.hand.quaternion.slerp(_hq.copy(A.fore.quaternion).invert().multiply(A.frei), A.frk);
     }
   }
 
@@ -347,14 +390,15 @@ export class Soldier {
     else this.knieAb = damp(this.knieAb || 0, 0, 12);
     this.hips.position.y = hy = hy + low * 0.85 - this.knieAb;
     // --- Oberkörper
-    const lag = spine0 * (1 - prone), sY = -this.hips.rotation.y + Cg * (0.03 + 0.05 * run) * gw + h.y + lag, sX = -crouch * 0.18 * (1 - gw * 0.3) - lead * 0.8 * (1 - prone) - (h.hunch || 0) - breath * 0.008 - (1 - this.ready) * 0.03 * (1 - prone);
+    const wT = this.wurfT ? G.time - this.wurfT : -1, sT = this.stabT && this.weapon && this.weapon.def.melee ? G.time - this.stabT : -1, dreh = wT > 0 && wT < WURF.ende ? -0.5 * smooth(0.5, 0.74, wT) * (1 - smooth(0.78, 0.92, wT)) + 0.38 * smooth(0.8, 0.95, wT) * (1 - smooth(1.0, 1.4, wT)) : sT > 0 && sT < 0.62 ? [0.32, 0.4, -0.35][this.stabKind || 0] * smooth(0.06, 0.18, sT) * (1 - smooth(0.24, 0.55, sT)) : 0;   // Schultern gehen bei Wurf und Stich mit
+    const lag = spine0 * (1 - prone), sY = -this.hips.rotation.y + Cg * (0.03 + 0.05 * run) * gw + h.y + dreh + lag, sX = -crouch * 0.18 * (1 - gw * 0.3) - lead * 0.8 * (1 - prone) - (h.hunch || 0) - breath * 0.008 - (1 - this.ready) * 0.03 * (1 - prone);
     this.spine.rotation.set(sX + h.x, sY, -this.lean * 0.38 - this.hips.rotation.z * 0.8 + h.z);
     this.spine.position.x = this.lean * 0.05;
     const want = clamp(this.pitch, -1.2, 1.2) - spr * 0.12 - Math.abs(h.x) * 0.5 - (h.hunch || 0) * 0.5;
     this.aim.rotation.set(want - this.hips.rotation.x - sX, -lag * this.ready - Cg * 0.03 * gw * this.ready + (spr * Cg * 0.14 + Math.sin(TAU * 2 * g) * 0.012 * run) * gw, this.lean * 0.38 + spr * Math.sin(TAU * g) * 0.07);
     this.aim.position.y = 0.44 - Math.cos(TAU * 2 * mid + 0.6) * 0.012 * run * gw + breath * 0.004;
     const cheek = this.adsT * this.ready * (this.pose === POSE.long ? 1 : this.pose === POSE.rohr ? 0.35 : 0.5);   // im Anschlag geht der Kopf zur Waffe: Wange an den Schaft, Auge hinter das Visier
-    this.neck.rotation.set(-cheek * 0.24 + clamp(this.pitch * 0.6, -0.8, 0.8) - this.hips.rotation.x * 0.9 - sX * 0.9 + h.n + this._look(dt, alert, gw).y * 1, -h.y * 0.6 - lag - Cg * 0.03 * gw + this.lk.x, -this.spine.rotation.z * 0.5 - cheek * 0.24);
+    this.neck.rotation.set(-cheek * 0.24 + clamp(this.pitch * 0.6, -0.8, 0.8) - this.hips.rotation.x * 0.9 - sX * 0.9 + h.n + this._look(dt, alert, gw).y * 1, -h.y * 0.6 - dreh * 0.8 - lag - Cg * 0.03 * gw + this.lk.x, -this.spine.rotation.z * 0.5 - cheek * 0.24);
     // Brust eindrehen; Waffe und Kopf bleiben auf das Ziel gerichtet, die Schultern gehen mit der Brust
     _qb1.copy(this.spine.quaternion); this.spine.rotation.y -= bl; _qb2.copy(this.spine.quaternion).invert().multiply(_qb1); this.aim.quaternion.premultiply(_qb2); this.neck.quaternion.premultiply(_qb2);
     { const cb = Math.cos(bl), sb = Math.sin(bl); this.mLSh.position.set(-0.205 * cb - 0.02 * sb, 0, 0.02 * cb - 0.205 * sb); this.mRSh.position.set(0.205 * cb - 0.02 * sb, 0, 0.02 * cb + 0.205 * sb); }
@@ -670,6 +714,8 @@ export class Soldier {
 
   die(attacker, info) {
     this.alive = false; this.health = 0; this.deaths++;
+    if (this.wurfT) { const t = G.time - this.wurfT; if (this.brain && this.brain.wurf && t > WURF.ring && t < WURF.los && G.grenades) G.grenades.throw(this, this.eyePos().add(_w.set(0, -0.25, 0)), new THREE.Vector3(rand(-0.6, 0.6), 0.3, rand(-0.6, 0.6)).add(this.vel), 'frag'); this._wurfEnde(); }   // Ring schon gezogen: die scharfe Granate fällt ihm aus der Hand
+    if (this.brain) this.brain.wurf = null;
     this.updateHitboxes();
     const pts = this.hb.pts.map((v) => v.clone());
     // Waffe fällt als aufhebbares Objekt zu Boden

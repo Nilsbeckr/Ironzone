@@ -109,8 +109,8 @@ export function layFore(g, W, f, pole) {
 export function gloveMaterials() { return { glove: handschuh(), trim: gummi() }; }
 
 // --- Griffstellen an den Waffen (im Koordinatensystem der Waffe), Maße in griffe.js ---
-/** Messer im Hammergriff: Griffachse y (zur Klinge), Handfläche x; das Handgelenk liegt unter dem Griff, der Unterarm läuft nach unten aus dem Bild */
-export const KNIFE_FRAME = { y: [0, 0.22, -0.975], x: [-1, 0, 0], o: -0.006, thumb: 0, thumbUp: 0.02, dq: 0.015 };
+/** Messer in der Faust (Soldaten von außen; Ego-Ansicht: nahkampf.js): Griffachse y zeigt zur Klinge, die Handfläche liegt rechts am Griff, die Schneide zeigt vom Unterarm weg */
+export const KNIFE_FRAME = { y: [0, 0, -1], x: [1, 0, 0], o: -0.004, thumb: 0, thumbUp: 0.02, dq: 0.015 };
 const rahmen = (F) => ({ ...F, o: new THREE.Vector3(...F.o), x: new THREE.Vector3(...F.x), y: new THREE.Vector3(...F.y), free: F.free && new THREE.Vector3(...F.free) });
 /** Schießhand am Pistolengriff: Griffachse und Dicke nach Maß, Zeigefinger am Abzug */
 export function rightFrame(ud, model) {

@@ -4,6 +4,7 @@ import { Input } from '../core/input.js';
 import { Soldier } from './soldier.js';
 import { ViewModel, cloneGun } from './viewmodel.js';
 import { Killcam } from './killcam.js';
+import { WURF } from './nahkampf.js';
 import { SECONDARIES, HEAVIES } from '../combat/weapons.js';
 import { AMMO } from '../combat/ballistics.js';
 const SECONDARY = new Set(SECONDARIES), HEAVY = new Set(HEAVIES);
@@ -79,7 +80,10 @@ export class Player {
 
   update(dt) {
     const s = this.s;
-    if (!s.alive) { this.sturz = null; this.deadCam(dt); return; }
+    if (!s.alive) {
+      if (this.vm && this.vm.throwT > 0) { if (this.vm.throwT > WURF.ring && this.vm.throwT < WURF.los) G.grenades.throw(s, this.camPos.clone(), new THREE.Vector3(gauss() * 0.6, 0.4, gauss() * 0.6).add(s.vel), this.vm.throwType); this.vm.throwT = 0; }   // scharfe Granate fällt dem Getroffenen aus der Hand
+      this.sturz = null; this.deadCam(dt); return;
+    }
     if (s.fall) { s.fall.update(dt, this); return; }   // Absprung (game/absprung.js) führt Kamera und Körper
     const liegt = this._sturz(dt);
     const set = G.settings;
@@ -167,21 +171,11 @@ export class Player {
     if ((Input.actHit('frag') || Input.actHit('smoke')) && this.nadeCool <= 0 && !busy && !w.reloading) {
       const type = Input.actHit('frag') ? 'frag' : 'smoke';
       if (s.grenades[type] > 0) {
-        s.grenades[type]--; this.nadeCool = 1.1;
-        this.vm.throwGrenade(type);
-        this.pendingNade = { type, t: 0.32 };
+        s.grenades[type]--; this.nadeCool = WURF.ende + 0.1; this.nadeTaste = type;
+        this.vm.throwGrenade(type); s.wurfT = G.time;
       }
     }
-    if (this.pendingNade) {
-      this.pendingNade.t -= dt;
-      if (this.pendingNade.t <= 0) {
-        const d = this.viewDir(new THREE.Vector3());
-        const p = this.camPos.clone().addScaledVector(d, 0.4);
-        const v = d.multiplyScalar(s.stance === 'prone' ? 10 : 16).add(new THREE.Vector3(0, 2.2, 0)).add(s.vel);
-        G.grenades.throw(s, p, v, this.pendingNade.type);
-        this.pendingNade = null;
-      }
-    }
+    this.vm.halten = this.vm.throwT > 0 && Input.act(this.nadeTaste);   // Taste gedrückt halten: Granate bleibt scharf in der Hand, Loslassen wirft
     this.updateCamera(dt, firing);
   }
 
@@ -213,10 +207,15 @@ export class Player {
     return 1 - 0.45 * k;
   }
 
-  /** Messerstich auslösen (Treffer nach 0,13 s, siehe meleeHit) */
+  /** Granate verlässt die Hand (Ort und Lage aus der Wurfbewegung, viewmodel.js) */
+  nadeLos(type, p, q) {
+    const s = this.s, d = this.viewDir(new THREE.Vector3()), e = this.camPos; if (!G.world.lineClear(e.x, e.y, e.z, p.x, p.y, p.z)) p.copy(e).addScaledVector(d, 0.12);
+    G.grenades.throw(s, p, d.multiplyScalar(s.stance === 'prone' ? 10 : 16).add(new THREE.Vector3(0, 2.2, 0)).add(s.vel), type, undefined, q);
+  }
+  /** Messerstich auslösen (Trefferzeitpunkt aus der Bewegung, siehe meleeHit) */
   melee(w) {
     if (w.cool > 0) return;
-    w.cool = 60 / w.def.rpm; w.lastShot = G.time; this.meleeT = 0.13; this.vm.stab();
+    const A = this.vm.stab(); this.s.stabT = G.time; this.s.stabKind = this.vm.stabKind; w.cool = A.dauer; w.lastShot = G.time; this.meleeT = A.hit;
     G.audio && G.audio.knife && G.audio.knife('swing');
   }
   /** Stich: Ziel im Kegel vor dem Auge bis 1,8 m, Körperzone aus der Trefferhöhe; von hinten oder in den Hals tödlich, sonst zwei Stiche */

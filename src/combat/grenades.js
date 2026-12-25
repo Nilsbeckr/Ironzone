@@ -19,19 +19,21 @@ export class Grenades {
     this.list = [];
     this.scene = scene;
     const bau = (parts) => mergeGeometries(parts.map(([n, dy, lod]) => formGeo('granate', n, lod).translate(0, dy, 0)));
-    this.geo = { frag: bau([['ball', 0, true], ['fuze', 0, true], ['lever', 0, true]]), smoke: bau([['can', 0, true], ['fuze', 0.021, true], ['lever', 0.021, true]]) };
+    this.geo = { frag: bau([['ball', 0, true], ['fuze', 0, true]]), smoke: bau([['can', 0, true], ['fuze', 0.021, true]]), buegel: bau([['lever', 0, true]]), scharf: bau([['ball', 0, true], ['fuze', 0, true], ['lever', 0, true]]) };
     this.mat = { frag: new THREE.MeshStandardMaterial({ color: 0x3f4632, roughness: 0.65 }), smoke: new THREE.MeshStandardMaterial({ color: 0x7c8186, roughness: 0.55 }) };
   }
   clear() { for (const g of this.list) this.scene.remove(g.mesh); this.list.length = 0; }
 
-  throw(owner, pos, vel, type = 'frag', fuse) {
+  /** quat: Lage in der Hand beim Loslassen (Ego-Ansicht); der Sicherungsbügel springt ab */
+  throw(owner, pos, vel, type = 'frag', fuse, quat = null) {
     const mesh = new THREE.Mesh(this.geo[type], this.mat[type]);
-    mesh.castShadow = true; mesh.position.copy(pos);
+    mesh.castShadow = true; mesh.position.copy(pos); if (quat) mesh.quaternion.copy(quat);
+    if (G.effects && G.effects.dropProp && G.camera && G.camera.position.distanceToSquared(pos) < 900) { const b = new THREE.Mesh(this.geo.buegel, this.mat[type]); b.position.copy(pos); b.quaternion.copy(mesh.quaternion); G.effects.dropProp(b, new THREE.Vector3(rand(-1.2, 1.2), rand(1, 2), rand(-1.2, 1.2)).addScaledVector(vel, 0.35)); }
     this.scene.add(mesh);
     const g = { owner, team: owner ? owner.team : -1, type, pos: pos.clone(), vel: vel.clone(), spin: new THREE.Vector3(rand(-15, 15), rand(-15, 15), rand(-15, 15)),
       fuse: fuse ?? (type === 'frag' ? 3.6 : 1.8), mesh, rest: false, bounces: 0 };
     this.list.push(g);
-    G.audio && G.audio.pin(pos.x, pos.y, pos.z);
+    if (!quat && !(owner && owner.wurfT)) G.audio && G.audio.pin(pos.x, pos.y, pos.z);   // bei Spieler und Soldaten klingt der Ring schon vorher (viewmodel.js, bot.js)
     return g;
   }
 
