@@ -4,6 +4,7 @@ import { weld } from '../core/weld.js';
 import { GELENKE, PUNKT, BIND } from './bindung.js';
 import { KNOCHEN, NR, EIGEN, gebunden, bindung } from './haut.js';
 import { woundify } from './wounds.js';
+import { bewegtStoff } from '../core/geteilt.js';
 
 /** Darstellung einer Figur als ganzer Körper: alle Baugruppen (~25 Teile an 14 Gelenkgruppen) werden je Stoff zu EINEM weich gehäuteten Netz zusammengefasst.
  *  Knochen sind die Gelenkgruppen selbst, dazu in jedem Gelenk ein Zwischenknochen mit halber Drehung (haut.js). Aus ~25 Zeichenaufrufen werden ~5.
@@ -107,7 +108,7 @@ export class BodyBatch {
     if (this.U) this.wunden(this.U); this.setLod(this.lod);
   }
   _mesh(mat, geo, root) {
-    const sm = new THREE.SkinnedMesh(geo[0], mat); sm.bind(this.skel, ID); sm.boundingSphere = SPHERE.clone(); sm.userData.geo = geo; sm.userData.batch = true; sm.userData.base = mat; sm.castShadow = true; root.add(sm); this.meshes.push(sm); return sm;
+    bewegtStoff(mat); const sm = new THREE.SkinnedMesh(geo[0], mat); sm.bind(this.skel, ID); sm.boundingSphere = SPHERE.clone(); sm.userData.geo = geo; sm.userData.batch = true; sm.userData.base = mat; sm.castShadow = true; root.add(sm); this.meshes.push(sm); return sm;
   }
   /** Wunddaten der Figur an ihre Stoffe hängen (U) bzw. wieder lösen (null) */
   wunden(U) {

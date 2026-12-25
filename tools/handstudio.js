@@ -1,11 +1,12 @@
 // Entwickler-Werkzeug: Hand mit Fingern um einen Zylinder rendern (Ansichten zum Prüfen der Griffhaltung)
 // const H = await import('/tools/handstudio.js'); H.render(r, side, view) -> Canvas
 import * as THREE from 'three';
+import { platzhalter } from '../src/core/schatten.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Hand, gloveMaterials } from '../src/actors/hands.js';
 let R = null;
 export function render(r = 0.018, side = 1, view = [0.25, 0.12, 0.22], opt = {}, W = 900, H = 700) {
-  if (!R) { R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R.toneMapping = THREE.NeutralToneMapping; }
+  if (!R) { R = platzhalter(new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })); R.toneMapping = THREE.NeutralToneMapping; }
   R.setSize(W, H, false);
   const sc = new THREE.Scene(); sc.background = new THREE.Color(0xb4bac4);
   const pm = new THREE.PMREMGenerator(R); sc.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;

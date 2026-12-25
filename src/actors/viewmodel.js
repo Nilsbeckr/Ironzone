@@ -117,6 +117,8 @@ export function starTexture() {
   return STAR;
 }
 
+/** Teile der Ego-Ansicht werfen und empfangen Schatten: Visier auf dem Gehäuse, Waffe auf dem Ärmel */
+const schattenAn = (root) => { root.traverse((o) => { if (o.isMesh && !Array.isArray(o.material) && !o.material.transparent && !o.material.isMeshBasicMaterial && !o.material.isShaderMaterial) o.castShadow = o.receiveShadow = true; }); return root; };
 /** Ego-Waffe: Modell, Arme mit 2-Gelenk-IK, Federn für Rückstoß/Trägheit, Nachlade- und Repetierabläufe */
 export class ViewModel {
   constructor(player) {
@@ -146,7 +148,7 @@ export class ViewModel {
     this.flashT = 0; this.boltT = 0; this.trig = 0; this.holster = 0; this.switchTo = -1; this.throwT = 0; this.throwType = 'frag';
     this.wallT = 0; this.bipod = 0; this.strafe = 0; this.drumRot = 0; this.drumTarget = 0; this.modeT = 0; this.magDropped = false; this.ejected = false;
     this.nades = { frag: buildGrenadeModel('frag'), smoke: buildGrenadeModel('smoke') };
-    for (const n of Object.values(this.nades)) { n.visible = false; this.root.add(n); }
+    for (const n of Object.values(this.nades)) { n.visible = false; this.root.add(schattenAn(n)); }
   }
 
   makeArm(side) {
@@ -158,7 +160,7 @@ export class ViewModel {
       const band = new THREE.Mesh(new THREE.TorusGeometry(0.0462, 0.0016, 8, 48).scale(1, 1, 5.5).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.78 })); band.scale.set(1, 1, 0.96);   // Armband liegt außen um den Ärmel band.position.y = -0.214; fore.add(band);
       w.rotation.z = Math.PI / 2; w.position.set(-0.0455, -0.214, 0); fore.add(w);
     }
-    this.root.add(upper, fore, hand.root);
+    this.root.add(upper, fore, hand.root); schattenAn(upper); schattenAn(fore); schattenAn(hand.root);
     return { upper, fore, hand, side, S: side > 0 ? new THREE.Vector3(0.3, -0.52, 0.06) : new THREE.Vector3(-0.16, -0.48, -0.1) };
   }
 
@@ -226,7 +228,7 @@ export class ViewModel {
     if (this.gun) this.pivot.remove(this.gun);
     const mk = w.id + ':' + (w.def.attKey || '');
     let g = this.models.get(mk);
-    if (!g) { g = buildGunModel(w.def.mesh || w.def.model, true, true, w.att); this.models.set(mk, g); }
+    if (!g) { g = schattenAn(buildGunModel(w.def.mesh || w.def.model, true, true, w.att)); this.models.set(mk, g); }
     this.gun = g; this.pivot.add(g); this.def = w.def; this.w = w; this.zb = 0; if (g.userData.parts.bipodL) stelleZweibein(g.userData.parts, 0, 0.25);
     if (G.night) mountLight(g, w.def.mesh || w.def.model); if (g.userData.lightMesh) g.userData.lightMesh.visible = !!G.night; this.lightLens = G.night ? g.userData.lightLens || null : null;   // Monster-Modus: Lampe am Vorderschaft
     if (g.userData.sightZ === undefined) g.userData.sightZ = sightFront(g);
@@ -360,7 +362,8 @@ export class ViewModel {
       _q.copy(G.camera.quaternion).invert();
       this.sun.position.copy(A.sunDir).applyQuaternion(_q).multiplyScalar(5);
       // im Schatten (Haus, Baum, Hang) fällt kein direktes Sonnenlicht auf Waffe und Arme
-      if ((this.shadeT = (this.shadeT || 0) - dt) <= 0) { this.shadeT = 0.12; const c = G.camera.position, sd = A.sunDir; this.shadeTarget = G.world.raycast(c.x, c.y, c.z, sd.x, sd.y, sd.z, 150, 'sight') ? 0.05 : 1; }
+      const echt = G.schatten && G.schatten.an;   // Schatten der Umgebung liest das Material selbst (schatten.js); nur auf der niedrigsten Stufe entscheidet eine einzelne Sichtlinie
+      if (echt) this.shadeTarget = this.shade = 1; else if ((this.shadeT = (this.shadeT || 0) - dt) <= 0) { this.shadeT = 0.12; const c = G.camera.position, sd = A.sunDir; this.shadeTarget = G.world.raycast(c.x, c.y, c.z, sd.x, sd.y, sd.z, 150, 'sight') ? 0.05 : 1; }
       this.shade = (this.shade ?? 1) + ((this.shadeTarget ?? 1) - (this.shade ?? 1)) * Math.min(1, dt * 7);
       this.sun.color.copy(A.sunCol); this.sun.intensity = this.shade;
       // Umgebungslicht und Spiegelungen aus dem Himmel der Karte, in die Blickrichtung gedreht

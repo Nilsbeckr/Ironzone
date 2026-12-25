@@ -2,6 +2,7 @@ import { gitterBauen } from './combat/halt.js';
 import * as THREE from 'three';
 import { G, FARBE, istEigen, teamFarbe } from './core/context.js';
 import './core/shaderopt.js';
+import './core/geteilt.js';
 import { lichtLaden, lichtAn, raumSpiegel } from './world/lichtraum.js';   // globale Shader-Abkürzungen (vor dem ersten Kompilieren)
 import { Input, ACTIONS } from './core/input.js';
 import { Audio } from './core/audio.js';
@@ -31,7 +32,8 @@ import { HUD } from './ui/hud.js';
 import { MAPS } from './world/maps/index.js';
 import { renderIcons, iconFor } from './ui/icons.js';
 import { Showcase } from './ui/showcase.js';
-import { Post, QUALITY_NAMES } from './core/post.js';
+import { Bild, QUALITY_NAMES } from './core/bild.js';
+import { Schatten } from './core/schatten.js';
 import { Grass } from './world/grass.js';
 import { Streu } from './world/streu.js';
 import { umland } from './world/umland.js';
@@ -62,7 +64,7 @@ const saveSettings = () => { try { localStorage.setItem('stahlregen-settings', J
 Input.setBinds(G.settings.binds);
 
 // ---------------------------------------------------------------- Renderer
-// Kantenglättung der Leinwand selbst nur ohne Nachbearbeitung („Niedrig“); sonst glättet die Nachbearbeitung (post.js)
+// Kantenglättung der Leinwand selbst nur ohne Nachbearbeitung („Niedrig“); sonst glättet die Bildkette (core/bild.js)
 const renderer = new THREE.WebGLRenderer({ antialias: G.settings.quality === 0, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -70,20 +72,18 @@ renderer.autoClear = false;
 renderer.toneMapping = THREE.NeutralToneMapping;   // Menü/Waffenbilder; im Spiel filmische Abbildung (siehe render)
 renderer.toneMappingExposure = 1.0;
 $('app').prepend(renderer.domElement);
-const post = G.post = new Post(renderer);
+const post = G.post = new Bild(renderer), schatten = G.schatten = post.schatten = new Schatten(renderer);
 G.renderer = renderer;
 const camera = G.camera = new THREE.PerspectiveCamera(G.settings.fov, innerWidth / innerHeight, 0.05, 1500);
-// Interne Auflösung je Qualitätsstufe begrenzen (Retina-Displays: 4x Pixel kosten sonst sehr viel)
-const DPR_CAP = [1, 1.25, 1.5, 2];
+// Interne Auflösung je Qualitätsstufe. Ausgegeben wird immer in voller Bildschirmauflösung: die zeitliche Hochskalierung (bild.js) sammelt die fehlenden Punkte über mehrere Bilder ein
+const DPR_CAP = [1, 1, 1.25, 1.5];
 G.slowK = 1;
 // Obergrenze: bei genug Reserve bis zur vollen Bildschirmauflösung (Retina), auch über die Grenze der Qualitätsstufe hinaus
 const kMax = () => Math.max(1, Math.min(1.4, devicePixelRatio / (DPR_CAP[G.settings.quality] ?? 1.5)));
 const dyn = G.dyn = { k: Math.max(0.8, Math.min(kMax(), +G.settings.dynK || 1)),   // gespeicherter Wert nie unter 0,8: ein einmal gedrosselter Lauf (Hintergrund, Stromsparen) soll nicht dauerhaft unscharf machen
   t: [], sum: 0, cool: 0, calm: 0, block: 0, from: 0, fails: 0, tries: 0, ups: 0, stuck: false };   // automatische Auflösung (siehe dynRes)
 function resize() {
-  // Szene intern in der (automatisch geregelten) Auflösung, Ausgabe immer in voller Bildschirmschärfe: der letzte Nachbearbeitungsschritt skaliert hoch (post.js)
-  // (eigene Hochskalierung nur bei deutlichem Abstand: bis 80 % ist die Skalierung des Browsers gleich gut und kostet nichts extra)
-  const ipr = Math.min(devicePixelRatio, DPR_CAP[G.settings.quality] ?? 1.5) * G.settings.rscale * (G.settings.dynres !== false ? dyn.k : 1), nat = Math.min(devicePixelRatio, 2), out = G.settings.quality > 0 && ipr < nat * 0.8 ? nat : ipr;
+  const ipr = Math.min(devicePixelRatio, DPR_CAP[G.settings.quality] ?? 1.5) * G.settings.rscale * (G.settings.dynres !== false ? dyn.k : 1), out = G.settings.quality > 0 ? Math.min(devicePixelRatio, 2) : ipr;
   post.ipr = Math.min(ipr, out); renderer.setPixelRatio(out);
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -218,28 +218,24 @@ function setupEnv(env, map) {
   applyShadows();
 }
 function applyShadows() {
-  if (!sun) return;
-  const q = G.settings.quality;
-  renderer.shadowMap.enabled = q > 0;
-  sun.castShadow = q > 0 && !G.night;   // nachts wirft nur die Waffenlampe Schatten
-  const size = q >= 3 ? 4096 : q === 2 ? 3072 : 2048, ext = q >= 3 ? 72 : q === 2 ? 64 : 58;
-  if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-  sun.shadow.mapSize.set(size, size);
-  const sc = sun.shadow.camera; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix();
-  G.scene && G.scene.traverse((o) => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) m.needsUpdate = true; } });
+  if (!sun) return; const q = G.settings.quality, env = G.map.env, innen = !!G.map.innen;
+  renderer.shadowMap.enabled = q > 0; sun.castShadow = false;   // die Sonne hat ihr eigenes Schattensystem (schatten.js); three.js zeichnet nur noch den Schatten der Lampe
+  sun.position.copy(sun.userData.dir).multiplyScalar(300); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();   // beim Richtungslicht zählt nur die Richtung
+  schatten.einrichten(G.scene, G.night ? null : sun.userData.dir, q, innen || G.night ? 0 : env.wolkenSchatten ?? 0.7, env.wolkenAnteil ?? 0.57);
 }
+const L_FIG = [], WAFFENMITTE = new THREE.Vector3(0.02, -0.16, -0.42);   // Figuren für die Bewegungstabelle; Mitte des Raums, in dem Waffe und Arme liegen
 function updateEnv(dt) {
   const p = camera.position;
   if (atmo) atmo.update(p, G.time, G.wind);
-  if (sun) {
-    // Schattenkamera folgt dem Spieler, auf Texel-Raster eingerastet (kein Flimmern)
-    const ext = sun.shadow.camera.right, texel = ext * 2 / sun.shadow.mapSize.x;
-    const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
-    const cx = Math.round((p.x + fwd.x * ext * 0.4) / texel) * texel, cz = Math.round((p.z + fwd.z * ext * 0.4) / texel) * texel;
-    sun.target.position.set(cx, 0, cz);
-    sun.position.copy(sun.target.position).addScaledVector(sun.userData.dir, 300);
-    blickfeld(camera, G.night ? null : sun.userData.dir);
-  }
+  if (sun) { schatten.folge(camera, G.time, G.wind, zielWeite()); blickfeld(camera, G.night ? null : sun.userData.dir); }
+  const P = G.player, KC = G.killcam && G.killcam.active, da = P && P.s.alive && G.running && !KC; schatten.leib = da ? P.s.root : null; L_FIG.length = 0; for (const s of G.soldiers) if (s.alive && s.root.visible) L_FIG.push(s); post.figuren = L_FIG;
+  if (da && P.vmRoot.visible && !G.night) schatten.waffe(P.vmScene, P.vm.sun.position, WAFFENMITTE); else schatten.egoAn = false;
+}
+/** Blick durchs Zielfernrohr: Entfernung des Ziels, dorthin wandern die scharfen Schattenstufen */
+const _zd = new THREE.Vector3(); let zielM = 0;
+function zielWeite() {
+  if (camera.fov > 34 || !G.world) return (zielM = 0); if (G.frame % 6 && zielM) return zielM;
+  camera.getWorldDirection(_zd); const p = camera.position, h = G.world.raycast(p.x, p.y, p.z, _zd.x, _zd.y, _zd.z, 400, 'sight'); return (zielM = h ? h.t : 250);
 }
 
 // ---------------------------------------------------------------- Spielstart
@@ -637,23 +633,19 @@ function step(dt) {
 }
 function setupPost() {
   if (!G.scene) return;
-  post.setup(G.settings.quality, G.scene, camera, () => (G.killcam && G.killcam.active && G.running ? { scene: G.killcam.scene, cam: G.killcam.cam } : G.player && G.player.s.alive && G.player.vmRoot.visible && G.running ? { scene: G.player.vmScene, cam: G.player.vmCam } : null));
+  post.setup(G.settings.quality, G.scene, camera, () => (G.killcam && G.killcam.active && G.running ? { scene: G.killcam.scene, cam: G.killcam.cam } : G.player && G.player.s.alive && G.player.vmRoot.visible && G.running ? { scene: G.player.vmScene, cam: G.player.vmCam, ego: true } : null));
   nightGrade();
 }
 /** Nachtbild: kühler, weniger gesättigt, stärkere Vignette */
-function nightGrade() { if (post.gtao) post.gtao.enabled = !G.night;   // nachts keine Umgebungsverdeckung: sie dunkelte auch das Lampenlicht ab und kostet einen ganzen Szenendurchgang
-  const g = post.grade; if (!g) return; const u = g.material.uniforms; if (G.night) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34; u.uKurve.value.set(1.2, 1.16); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24; u.uKurve.value.set(1.65, 1.28); } }
+function nightGrade() { const g = post.grade; if (!g) return; const u = g.material.uniforms; if (G.night) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34; u.uKurve.value.set(1.2, 1.16); u.uBlende.value.set(-0.7, 0.45); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24; u.uKurve.value.set(1.7, 1.3); u.uBlende.value.set(-1.6, 2.4); } }
 function render(dt) {
   // Startbildschirm: 3D-Waffenschau hinter dem Menü
   if (!G.running && !$('menu').classList.contains('hidden')) { if (!showcase || menu.page !== 'arms') return;   // sonst zeigt das Menü Bilder, die Grafikkarte hat Pause
     renderer.shadowMap.autoUpdate = true; renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1; showcase.render(dt); return; }
-  renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = (G.exposure ?? 0.62) * 2.37; post.sharp = Math.min(0.75, Math.max(0.3, 0.35 + (1 - post.pr / renderer.getPixelRatio()) * 0.9));   // je stärker hochskaliert wird, desto mehr nachschärfen
-  if (post.smaa) post.smaa.enabled = post.pr < 1.7;   // bei Retina-Pixeldichte ist Kantenglättung kaum sichtbar: die Zeit fließt lieber in Auflösung
-  // Performance: Schattenkarte nur jedes zweite Bild neu berechnen
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = G.night || G.frame % 2 === 0 || !G.running || G.paused;   // nachts jedes Bild: die Lampe bewegt sich mit dem Blick
-  if (G.scene && post.composer) {
-    updateEnv(dt);
+  renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = (G.exposure ?? 0.62) * 2.37; post.sharp = Math.min(0.9, 0.55 + (1 - post.pr / renderer.getPixelRatio()) * 0.7);   // je stärker hochskaliert wird, desto mehr nachschärfen
+  renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;   // nachts jedes Bild: die Lampe bewegt sich mit dem Blick (die Sonne regelt schatten.js)
+  if (G.scene && post.an) {
+    updateEnv(dt); post.sonne = sun && !G.night && !G.map.innen ? sun.userData.dir : null;
     if (grass) grass.update(); if (G.streu) G.streu.update(G.camera.position);
     if (G.flora) G.flora.update(camera.position, G.time);
     if (G.req) G.req.update(camera.position, camera.fov);

@@ -33,6 +33,8 @@ export function blickfeld(camera, dir) {
   for (let i = 0; i < 5; i++) { const p = _F.planes[i]; E[i * 4] = p.normal.x; E[i * 4 + 1] = p.normal.y; E[i * 4 + 2] = p.normal.z; E[i * 4 + 3] = p.constant; }
   _k.copy(dir).normalize(); D[0] = _k.x; D[1] = Math.max(0.12, _k.y); D[2] = _k.z; _k.setFromMatrixPosition(camera.matrixWorld); C[0] = _k.x; C[1] = _k.y; C[2] = _k.z;
 }
+/** für die fernste Schattenstufe: sie bleibt lange stehen, deshalb zählt die Blickrichtung nicht */
+let merk = false; export function alleZeigen(b) { if (b) { merk = an; an = false; } else an = merk; }
 /** Kann der Schatten einer Kugel ins Bild fallen? unten = tiefste Stelle, auf die er fallen kann. Der Schatten ist die Kugel, entlang der Sonnenrichtung nach unten gezogen */
 export function wirft(x, y, z, r, unten) {
   if (!an) return true; const L = Math.min(120, Math.max(0, y + r - unten) / D[1]);
@@ -52,7 +54,7 @@ export function schnell(b, o = {}) {
   const lauf = (renderer, camera, geometry, schatten) => {
     _M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _F.setFromProjectionMatrix(_M, renderer.coordinateSystem);
     for (let i = 0; i < 6; i++) { const p = _F.planes[i]; ebenen[i * 4] = p.normal.x; ebenen[i * 4 + 1] = p.normal.y; ebenen[i * 4 + 2] = p.normal.z; ebenen[i * 4 + 3] = p.constant; }
-    const st = b._multiDrawStarts, ct = b._multiDrawCounts, ind = b._indirectTexture, ia = ind.image.data, by = geometry.index.array.BYTES_PER_ELEMENT, sonne = schatten && camera.isOrthographicCamera; let n = 0;
+    const st = b._multiDrawStarts, ct = b._multiDrawCounts, ind = b._indirectTexture, ia = ind.image.data, by = geometry.index.array.BYTES_PER_ELEMENT, sonne = schatten && camera.isOrthographicCamera, fein = sonne ? (camera.right - camera.left) / 2048 * 0.8 : 0; let n = 0;   // fein: was kleiner ist als ein Schattenpunkt, wirft keinen
     const kx = schatten ? C[0] : camera.matrixWorld.elements[12], ky = schatten ? C[1] : camera.matrixWorld.elements[13], kz = schatten ? C[2] : camera.matrixWorld.elements[14];
     if (!schatten) for (const e of EIMER) e.L.length = 0;
     aussen: for (let i = 0, l = info.length; i < l; i++) {
@@ -60,7 +62,7 @@ export function schnell(b, o = {}) {
       for (let e = 0; e < 24; e += 4) if (ebenen[e] * x + ebenen[e + 1] * y + ebenen[e + 2] * z + ebenen[e + 3] < -r) continue aussen;
       const dx = x - kx, dy = y - ky, dz = z - kz, d2 = dx * dx + dy * dy + dz * dz;
       if (schatten) {
-        if (o.klein) { const w = o.klein(i); if (d2 > w * w) continue; } if (sonne && !wirft(x, y, z, r, S[q + 4])) continue;
+        if (r < fein) continue; if (o.klein) { const w = o.klein(i); if (d2 > w * w) continue; } if (sonne && !wirft(x, y, z, r, S[q + 4])) continue;
         const g = geo[o.fern && d2 > fernAb ? o.fern(I.geometryIndex) : I.geometryIndex]; st[n] = g.start * by; ct[n] = g.count; ia[n++] = i;
       } else { for (const e of EIMER) if (d2 < e.d2) { e.L.push(i); break; } }
     }

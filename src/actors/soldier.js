@@ -13,6 +13,7 @@ import { BodyBatch } from './batchbody.js';
 import { WoundBody, woundProfile } from './wounds.js';
 import { ejectState } from '../combat/casings.js';
 import { Input } from '../core/input.js';
+import { bewegt } from '../core/geteilt.js';
 
 export const RADIUS = 0.33, STEP = 0.45;
 const HEIGHTS = { stand: 1.8, crouch: 1.25, prone: 0.55 };
@@ -128,7 +129,7 @@ export class Soldier {
   /** Waffe in die Hände legen; die Arme folgen ihr pro Bild (_holdGun) */
   attachGun() {
     if (this.gun) this.aim.remove(this.gun);
-    const def = this.weapon.def, gun = this.gun = buildGun(this.weapon), ud = gun.userData, pistol = def.model === 'pistol' || def.model === 'revolver';
+    const def = this.weapon.def, gun = this.gun = bewegt(buildGun(this.weapon)), ud = gun.userData, pistol = def.model === 'pistol' || def.model === 'revolver';
     this.gunHome = new THREE.Vector3(pistol ? 0.06 : 0.15, pistol ? -0.02 : -0.06, pistol ? -0.55 : -0.345); this.pose = pistol ? POSE.pist : POSE.long;
     if (!pistol && !def.launcher && !def.melee) this.gunHome.z = Math.min(-0.3, -0.115 - buttZ(def.mesh || def.model, gun));   // Kolben an der Schulter: so bleibt der Schießarm offen und das Handgelenk gerade
     if (def.launcher) { this.gunHome.set(0.19, 0.035, -0.34); this.pose = POSE.rohr; }   // Werfer liegt auf der rechten Schulter, Visier vor dem Auge
@@ -342,7 +343,7 @@ export class Soldier {
       T[i].set(x, y, z); pit[i] = p;
     }
     // Hocken: das hintere Knie liegt auf dem Boden auf, auch am Hang (Regelung über die Lage aus dem letzten Bild)
-    if (near && crouch > 0.9 && gw < 0.3 && this.onGround) { const kn = this.hb.pts[12]; if (Math.hypot(kn.x - this.pos.x, kn.z - this.pos.z) < 0.6) this.knieAb = clamp((this.knieAb || 0) + (kn.y - G.world.groundHeight(kn.x, kn.z, this.pos.y + 0.42) - 0.095) * Math.min(1, dt * 9), 0, 0.27); }
+    if (near && crouch > 0.9 && gw < 0.3 && this.onGround) { const kn = this.hb.pts[12]; if (kn && Math.hypot(kn.x - this.pos.x, kn.z - this.pos.z) < 0.6) this.knieAb = clamp((this.knieAb || 0) + (kn.y - G.world.groundHeight(kn.x, kn.z, this.pos.y + 0.42) - 0.095) * Math.min(1, dt * 9), 0, 0.27); }
     else this.knieAb = damp(this.knieAb || 0, 0, 12);
     this.hips.position.y = hy = hy + low * 0.85 - this.knieAb;
     // --- Oberkörper

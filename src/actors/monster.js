@@ -8,6 +8,7 @@ import { angleDiff, clamp, lerp, rand, makeRng } from '../core/utils.js';
 import { raySphere, rayCapsule } from '../combat/ballistics.js';
 import { woundProfile } from './wounds.js';
 import { exposure } from '../ai/vision.js';
+import { bewegt } from '../core/geteilt.js';
 const _see = new THREE.Vector3();
 
 // Großes Monster: ausgezehrter, gut 3 m langer Leib auf sechs langen Beinen mit Knochenspitzen, zwei Fangarme mit Pranken und langen Krallen,
@@ -123,7 +124,7 @@ export class Monster {
       mesh(Gm.oberarm, HA, up); mesh(Gm.unterarm, HA, fo); const cl = mesh(Gm.pranke, HA, fo); mesh(Gm.krallen, NA, cl); cl.position.y = -0.8; cl.rotation.y = s * 0.3;
       this.arms.push({ s, sh, up, fo, cl, el: new THREE.Vector3(), hand: new THREE.Vector3(), shW: new THREE.Vector3() });
     }
-    root.visible = false; G.scene.add(root);
+    bewegt(root); root.visible = false; G.scene.add(root);
   }
 
   spawn(x, z, yaw, hp = 1300) {

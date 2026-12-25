@@ -394,7 +394,7 @@ vec3 surfMean(float t){ ${MEAN.map((c, i) => `if (t < ${i}.5) return vec3(${c.ma
 void surfTri(float t, vec3 w, vec3 n, out vec4 A, out vec3 nrm, out float rough) {
   vec3 b = pow(abs(n), vec3(6.0)); b /= (b.x + b.y + b.z + 1e-5);
   float s = surfScale(t), ws = 0.0;
-  vec3 dx = dFdx(w) * s, dy = dFdy(w) * s;
+  vec3 dx = dFdx(w) * s * uMip.y, dy = dFdy(w) * s * uMip.y;
   A = vec4(0.0); rough = 0.0; nrm = vec3(0.0);
   if (b.x > 0.06) { vec3 uv = vec3(w.zy * s, t); vec4 a = textureGrad(surfA, uv, dx.zy, dy.zy), q = textureGrad(surfB, uv, dx.zy, dy.zy); vec2 tn = q.rg * 2.0 - 1.0;
     A += a * b.x; rough += q.b * b.x; nrm += vec3(n.x, n.y + tn.y, n.z + tn.x) * b.x; ws += b.x; }
@@ -406,11 +406,11 @@ void surfTri(float t, vec3 w, vec3 n, out vec4 A, out vec3 nrm, out float rough)
 }
 /** Abtastung von oben (Gelände): nah das feine Bild mit groben Helligkeitsflecken, fern ein größerer Maßstab gegen sichtbare Wiederholung */
 void surfTop(float t, vec2 p, float far, out vec4 A, out vec2 tn, out float rough) {
-  float s = surfScale(t); vec2 dx = dFdx(p) * s, dy = dFdy(p) * s, p2 = mat2(0.94, 0.34, -0.34, 0.94) * p;
-  vec4 a2 = texture(surfA, vec3(p2 * s * 0.19 + 0.37, t)), a = a2; vec3 q = vec3(0.5, 0.5, 0.9);
+  float s = surfScale(t); vec2 dx = dFdx(p) * s * uMip.y, dy = dFdy(p) * s * uMip.y, p2 = mat2(0.94, 0.34, -0.34, 0.94) * p;
+  vec4 a2 = texture(surfA, vec3(p2 * s * 0.19 + 0.37, t), uMip.x), a = a2; vec3 q = vec3(0.5, 0.5, 0.9);
   if (far < 0.98) { vec3 V = normalize(vWPos - cameraPosition); float nk = smoothstep(11.0, 3.0, distance(vWPos, cameraPosition)); if (nk > 0.0) { float hh = dot(textureGrad(surfA, vec3(p * s, t), dx + vec2(0.012, 0.0), dy + vec2(0.0, 0.012)).rgb, vec3(0.3333)) - 0.5; p += V.xz / max(-V.y, 0.35) * clamp(-hh, -0.3, 0.3) * 0.03 * nk; }   // ein Schritt Parallaxe nach der GEGLÄTTETEN Helligkeit (sonst zerrührt sie kleine Steine)
     a = textureGrad(surfA, vec3(p * s, t), dx, dy); q = textureGrad(surfB, vec3(p * s, t), dx, dy).rgb; }
-  if (far > 0.25) { vec3 q2 = texture(surfB, vec3(p2 * s * 0.19 + 0.37, t)).rgb; q = mix(q, q2, (far - 0.25) * 1.3333); }
+  if (far > 0.25) { vec3 q2 = texture(surfB, vec3(p2 * s * 0.19 + 0.37, t), uMip.x).rgb; q = mix(q, q2, (far - 0.25) * 1.3333); }
   A = mix(a, a2, far); A.rgb *= mix(1.0, dot(a2.rgb, vec3(0.6667)), 0.5 * (1.0 - far));
   tn = q.rg * 2.0 - 1.0; rough = q.b;
 }
@@ -543,7 +543,7 @@ ${mode === 'terrain' ? `
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = sMetal;')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(sNw, 0.0)).xyz);');
   };
-  material.customProgramCacheKey = () => 'surf12-' + mode;
+  material.customProgramCacheKey = () => 'surf13-' + mode;
   material.needsUpdate = true;
   return material;
 }

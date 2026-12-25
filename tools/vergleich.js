@@ -1,6 +1,7 @@
 // Entwickler-Werkzeug: legt das Originalfoto (Wikimedia) und das eigene 3D-Modell im gleichen Maßstab übereinander.
 // Aufruf im Browser: index.html?vergleich  (oder per Konsole: (await import('/tools/vergleich.js')).gallery())
 import * as THREE from 'three';
+import { platzhalter } from '../src/core/schatten.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildGunModel } from '../src/combat/guns/index.js';
 import { WEAPONS } from '../src/combat/weapons.js';
@@ -41,7 +42,7 @@ function renderModel(id) {
   const W = 1600, H = 600;
   if (!R) {
     const c = document.createElement('canvas'); c.width = W; c.height = H;
-    R = new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    R = platzhalter(new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true, preserveDrawingBuffer: true }));
     R.setPixelRatio(1); R.setSize(W, H, false); R.toneMapping = THREE.NeutralToneMapping; R.setClearColor(0, 0);
   }
   const scene = new THREE.Scene();
@@ -216,7 +217,7 @@ export function check(tr, d0 = 0, d1 = tr.len, W = 1260, hTop = 0.1, hBot = -0.2
 /** Studioansicht eines Modells: view = 'side' | 'fp' (schräg von hinten oben rechts) | 'top' | 'rear' | 'front34' */
 let R2 = null;
 export function studio(id, view = 'fp', W = 1260, H = 700, zoom = 1, att = null) {
-  if (!R2) { const c = document.createElement('canvas'); R2 = new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true }); R2.setPixelRatio(1); R2.toneMapping = THREE.NeutralToneMapping; }
+  if (!R2) { const c = document.createElement('canvas'); R2 = platzhalter(new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true })); R2.setPixelRatio(1); R2.toneMapping = THREE.NeutralToneMapping; }
   R2.setSize(W, H, false); R2.setClearColor(0xb8bec6, 1);
   const scene = new THREE.Scene();
   const pm = new THREE.PMREMGenerator(R2); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -238,7 +239,7 @@ export function studio(id, view = 'fp', W = 1260, H = 700, zoom = 1, att = null)
 /** Modell-Seitenansicht (orthografisch, Mündung links, Laufachse waagerecht) mit der gemessenen Fotokontur (rot) darüber.
  *  Ausrichtung über Mündung und Laufachse des Modells (userData.muzzle). */
 export function outline(tr, W = 1270, hTop = 0.14, hBot = -0.25) {
-  if (!R2) { const c = document.createElement('canvas'); R2 = new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true }); R2.setPixelRatio(1); R2.toneMapping = THREE.NeutralToneMapping; }
+  if (!R2) { const c = document.createElement('canvas'); R2 = platzhalter(new THREE.WebGLRenderer({ canvas: c, antialias: true, preserveDrawingBuffer: true })); R2.setPixelRatio(1); R2.toneMapping = THREE.NeutralToneMapping; }
   const len = tr.len, sc = W / (len + 0.04), H = Math.round((hTop - hBot) * sc);
   R2.setSize(W, H, false); R2.setClearColor(0xffffff, 1);
   const scene = new THREE.Scene();

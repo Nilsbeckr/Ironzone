@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { platzhalter } from '../core/schatten.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildAttachment, buildGunModel, buildGrenadeModel } from '../combat/guns/index.js';
 import { WEAPONS } from '../combat/weapons.js';
@@ -13,7 +14,7 @@ function studio() {
   if (S) return S;
   const W = 560, H = 220;
   const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
-  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  const r = platzhalter(new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true }));
   r.setPixelRatio(1); r.setSize(W, H, false);
   r.toneMapping = THREE.NeutralToneMapping; r.toneMappingExposure = 1.05;
   r.setClearColor(0x000000, 0);

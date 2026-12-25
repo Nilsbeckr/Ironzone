@@ -89,7 +89,7 @@ def main():
             e = json.loads(daten)
             k = 'mission:' + e['mission'] if e.get('mission') else e['karte']
             erg[k] = e
-            print(('ok    ' if e['ok'] else 'FEHLER'), k, f"{e.get('ladezeit', '?')} s, {e.get('lebend', 0)}/{e.get('soldaten', 0)} Soldaten,", ', '.join(f"{b['name']} {b['hell']}/{b['streuung']}" for b in e.get('bilder', [])), json.dumps(e['messung']) if 'messung' in e else '', *e.get('fehler', [])[:3], e.get('absturz', ''), e.get('meldung', ''), flush=True)
+            print(('ok    ' if e['ok'] else 'FEHLER'), k, f"{e.get('ladezeit', '?')} s, {e.get('lebend', 0)}/{e.get('soldaten', 0)} Soldaten,", ', '.join(f"{b['name']} {b['hell']}/{b['streuung']}/{b.get('licht')}" for b in e.get('bilder', [])), json.dumps(e['messung']) if 'messung' in e else '', *e.get('fehler', [])[:3], e.get('absturz', ''), e.get('meldung', ''), flush=True)
             rest = [x for x in liste if x not in erg]
             self.antwort(json.dumps({'weiter': adresse(rest[0], a) if rest else None}).encode())
             if not rest:

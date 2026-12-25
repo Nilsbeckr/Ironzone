@@ -3,6 +3,7 @@ import { G } from '../core/context.js';
 import { makeRng } from '../core/utils.js';
 import { applySurface, SURF } from './surface.js';
 import { schnell } from './sicht.js';
+import { DURCHLICHT } from '../core/geteilt.js';
 import { MAT, meshShape } from './physics.js';
 
 // Vegetation: Bäume und Büsche mit Stamm, Ästen und Blattwerk aus vielen texturierten Blatt-/Zweigflächen (Alpha-Test),
@@ -11,7 +12,6 @@ import { MAT, meshShape } from './physics.js';
 const CHUNK = 40, HI_DIST = [0, 24, 38, 70];   // Kachelgröße; Abstand, bis zu dem die volle Detailstufe gezeichnet wird (je Qualitätsstufe)
 export const floraTime = { value: 0 };
 const windU = { value: new THREE.Vector2(0.6, 0.3) };
-const sunU = { value: new THREE.Vector3(0.5, 0.8, 0.3) }, sunColU = { value: new THREE.Color(1, 1, 1) };
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
 
@@ -295,9 +295,9 @@ function materials(kind) {
   bark.customProgramCacheKey = () => 'flora-bark' + K.surf;
   const leaf = new THREE.MeshStandardMaterial({ map: T[K.tex], alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: K.rough, metalness: 0 });
   leaf.onBeforeCompile = (sh) => {
-    sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU; sh.uniforms.uFloraSun = sunU; sh.uniforms.uFloraSunCol = sunColU; sh.uniforms.uFloraN = { value: T[K.tex].userData.normale };
+    sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU; sh.uniforms.uFloraN = { value: T[K.tex].userData.normale };
     sh.vertexShader = WIND_PARS + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WIND_VERT(true));
-    sh.fragmentShader = 'uniform vec3 uFloraSun; uniform vec3 uFloraSunCol; uniform sampler2D uFloraN;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform sampler2D uFloraN;\n' + sh.fragmentShader
       // Kronen-Normalen nicht je nach Flächenseite umdrehen (weiche, volumenhafte Schattierung)
       // Flächen, die man fast von der Kante sieht, verschwinden (sonst schmale, verzerrte Streifen)
       .replace('#include <alphatest_fragment>', 'diffuseColor.a *= smoothstep(0.16, 0.5, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))) + 0.02);\n#include <alphatest_fragment>')
@@ -305,18 +305,17 @@ function materials(kind) {
 #ifdef FLORA_N
       { // jedes Blatt hat seine eigene Neigung (Normalen aus dem Zweigbild)
         vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 s0 = dFdx(vMapUv), s1 = dFdy(vMapUv); vec3 a0 = cross(q1, normal), a1 = cross(normal, q0), Tg = a0 * s0.x + a1 * s1.x, Bt = a0 * s0.y + a1 * s1.y;
-        float dt = max(dot(Tg, Tg), dot(Bt, Bt)), sc = dt == 0.0 ? 0.0 : inversesqrt(dt); vec3 mN = texture2D(uFloraN, vMapUv).xyz * 2.0 - 1.0; normal = normalize(Tg * sc * mN.x + Bt * sc * mN.y + normal * max(mN.z, 0.35)); }
+        float dt = max(dot(Tg, Tg), dot(Bt, Bt)), sc = dt == 0.0 ? 0.0 : inversesqrt(dt); vec3 mN = texture2D(uFloraN, vMapUv, uMip.x).xyz * 2.0 - 1.0; normal = normalize(Tg * sc * mN.x + Bt * sc * mN.y + normal * max(mN.z, 0.35)); }
 #endif`)
       // Durchlicht: gegen die Sonne gesehen leuchten Blätter gelbgrün auf
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.55; material.specularF90 = 0.12;')   // Wachsschicht: matter Schimmer, aber kein weißer Glanz im Streiflicht
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-      { vec3 Ls = normalize((viewMatrix * vec4(uFloraSun, 0.0)).xyz); float back = pow(max(dot(-normalize(vViewPosition), Ls), 0.0), 3.0);
-        reflectedLight.indirectDiffuse *= vec3(1.5, 1.42, 1.3);   // Streulicht zwischen den Blättern: Laub im Schatten ist nie schwarz
-        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.2, 0.55) * uFloraSunCol * back * 0.05; }`);
+      reflectedLight.indirectDiffuse *= vec3(1.3, 1.26, 1.15);   // Streulicht zwischen den Blättern: Laub im Schatten ist nie schwarz
+${DURCHLICHT('vec3(1.25, 1.2, 0.42)', '0.8', '0.55', '0.8')}`);
   };
-  leaf.customProgramCacheKey = () => 'flora-leaf-nah';
-  leaf.defines = { ...leaf.defines, FLORA_N: 1 };
-  const leafLo = leaf.clone(); leafLo.defines = { ...leafLo.defines }; delete leafLo.defines.FLORA_N; leafLo.alphaTest = 0.4; leafLo.onBeforeCompile = leaf.onBeforeCompile; leafLo.customProgramCacheKey = () => 'flora-leaf-fern';   // fern: mehr Deckung
+  leaf.customProgramCacheKey = () => 'flora-leaf-nah2';
+  leaf.defines = { ...leaf.defines, FLORA_N: 1, LAUB: 1 };
+  const leafLo = leaf.clone(); leafLo.defines = { ...leafLo.defines }; delete leafLo.defines.FLORA_N; leafLo.alphaTest = 0.4; leafLo.onBeforeCompile = leaf.onBeforeCompile; leafLo.customProgramCacheKey = () => 'flora-leaf-fern2';   // fern: mehr Deckung
   return (MATS[kind] = { bark, leaf, leafLo });
 }
 
@@ -369,7 +368,6 @@ export class Flora {
     floraTime.value = time;
     const w = G.wind || { x: 0, z: 0 }; windU.value.set(w.x * 0.35 + 0.3, w.z * 0.35 + 0.15);
     windL.value.copy(windU.value).multiplyScalar(0.2); if (this.fall) { const dt = Math.max(0, Math.min(0.05, time - (this.t0 ?? time))); this.t0 = time; if (dt > 0) this.fall.update(dt, cam); }
-    if (G.atmo) { sunU.value.copy(G.atmo.sunDir); sunColU.value.copy(G.atmo.sunCol); }
     if ((this.lodN++ % 6) !== 0) return;   // Detailstufen nur alle sechs Bilder prüfen
     const hiD = HI_DIST[G.settings.quality] || 0, far = this.far;
     for (const b of this.batches) for (const it of b.list) {

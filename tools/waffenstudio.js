@@ -6,6 +6,7 @@
 //   await W.ego('ego.jpg', ['sturmgewehr', 'ak'], false)            – so sieht der Spieler die Waffe (true = im Visier)
 // Die Bilder gehen an einen Empfänger auf 127.0.0.1:8799 (POST /name), ohne Empfänger liefert to() das Canvas zurück.
 import * as THREE from 'three';
+import { platzhalter } from '../src/core/schatten.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildGunModel } from '../src/combat/guns/index.js';
 import { WEAPONS } from '../src/combat/weapons.js';
@@ -16,7 +17,7 @@ const models = new Map();
 
 function setup(W, H) {
   if (!R) {
-    R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R.setPixelRatio(1); R.toneMapping = THREE.NeutralToneMapping;
+    R = platzhalter(new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })); R.setPixelRatio(1); R.toneMapping = THREE.NeutralToneMapping;
     ENV = new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(), 0.04).texture;
   }
   R.setSize(W, H, false); R.setClearColor(0x74777b, 1);

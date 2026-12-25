@@ -2,6 +2,7 @@ import { wasserHoehe } from './wasser.js';
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { boden, aufStrasse } from './bodenkarte.js';
+import { DURCHLICHT } from '../core/geteilt.js';
 
 // Gras: Büschel aus drei gekreuzten, leicht nach außen gebogenen Flächen mit gezeichneten Halmen (Alpha-Test),
 // als Instanzen je Bereich. Farbe aus der Geländefarbe an der Stelle, unten dunkler, zur Spitze heller;
@@ -9,7 +10,7 @@ import { boden, aufStrasse } from './bodenkarte.js';
 
 const CHUNK = 20;
 export const grassTime = { value: 0 };
-const sonneU = { value: new THREE.Vector3(0, 1, 0) }, sonneC = { value: new THREE.Color(0, 0, 0) }, fadeU = { value: 70 }, windU = { value: new THREE.Vector2(0.5, 0.3) };
+const fadeU = { value: 70 }, windU = { value: new THREE.Vector2(0.5, 0.3) };
 
 /** Pflanzenbilder, acht Felder nebeneinander: 0–2 feines Gras, 3 hohe Halme mit Rispen, 4 trockene Halme, 5 Kräuter, 6 Farn, 7 lichtes Gras mit kleinen Blüten.
  *  Hell gezeichnet – der Farbton kommt je Büschel aus dem Boden darunter. Verkleinerte Stufen behalten ihre Deckung. */
@@ -61,8 +62,9 @@ export class Grass {
     this.density = density * (wueste ? 0.12 * 0.5 : 1); const oase = (cx, cz) => [[0, 0], [-0.3, -0.3], [0.3, -0.3], [0.3, 0.3], [-0.3, 0.3]].some(([u, v]) => { const x = cx + u * CHUNK, z = cz + v * CHUNK; cG.set(terrain.colorFn(x, z, terrain.heightAt(x, z), 0)); return cG.g > cG.r * 1.08 && cG.g > cG.b * 1.2; });
     const geo = tuftGeometry();
     const mat = new THREE.MeshStandardMaterial({ map: grassTexture(), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.78, metalness: 0 });
+    mat.defines = { ...mat.defines, LAUB: 1 };
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uTime = grassTime; sh.uniforms.uFade = fadeU; sh.uniforms.uWind = windU; sh.uniforms.uGSun = sonneU; sh.uniforms.uGCol = sonneC; const au = G.atmo?.uniforms; if (au) { sonneU.value.copy(au.uSun.value); sonneC.value.copy(au.uSunCol.value); }
+      sh.uniforms.uTime = grassTime; sh.uniforms.uFade = fadeU; sh.uniforms.uWind = windU;
       sh.vertexShader = 'uniform float uTime; uniform float uFade; uniform vec2 uWind; attribute vec4 aFeld;\n' + sh.vertexShader
         .replace('#include <uv_vertex>', '#include <uv_vertex>\n{ float kt = floor(uv.x * 0.5 + 0.001); vMapUv = vec2((aFeld.x + mod(kt + aFeld.w, aFeld.y) + uv.x - kt * 2.0) / 8.0, uv.y); }')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -74,18 +76,17 @@ export class Grass {
         transformed.xz += wl * sw * 0.55 * hh;
         transformed.y *= 1.0 - smoothstep(uFade * 0.6, uFade, distance(cameraPosition, ip.xyz));`);
       // Normale nicht je Flächenseite umdrehen: Gras wird wie der Boden darunter beleuchtet
-      sh.fragmentShader = 'uniform vec3 uGSun, uGCol;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
       // ganz nah wird das Bild vergrößert: dünne Halme zerfielen dort zu Perlenschnüren; ein weicher (kubischer) Zugriff hält sie glatt
-      { vec2 gr = vec2(textureSize(map, 0)), gt = vMapUv * gr; float mg = max(length(dFdx(gt)), length(dFdy(gt))); vec4 gc = texture2D(map, vMapUv);
+      { vec2 gr = vec2(textureSize(map, 0)), gt = vMapUv * gr; float mg = max(length(dFdx(gt)), length(dFdy(gt))); vec4 gc = texture2D(map, vMapUv, uMip.x);
         if (mg < 0.75) { vec2 f = fract(gt - 0.5), b = floor(gt - 0.5) + 0.5, f2 = f * f, f3 = f2 * f, w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0, w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3, g0 = w0 + w1, g1 = w2 + w3, h0 = (b - 1.0 + w1 / g0) / gr, h1 = (b + 1.0 + w3 / g1) / gr;
           vec4 k = (textureLod(map, h0, 0.0) * g0.x + textureLod(map, vec2(h1.x, h0.y), 0.0) * g1.x) * g0.y + (textureLod(map, vec2(h0.x, h1.y), 0.0) * g0.x + textureLod(map, h1, 0.0) * g1.x) * g1.y;
           k.a = min(1.0, k.a * 1.45); gc = mix(k, gc, smoothstep(0.5, 0.75, mg)); }
         diffuseColor *= gc; }`).replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-      { vec3 Ls = normalize((viewMatrix * vec4(uGSun, 0.0)).xyz); float back = pow(max(dot(-normalize(vViewPosition), Ls), 0.0), 2.0);   // Gegenlicht scheint durch die Halme
-        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.1, 1.15, 0.5) * uGCol * back * 0.07; }`);
+${DURCHLICHT('vec3(1.2, 1.15, 0.45)', '0.5', '0.6', '0.5')}   // Gegenlicht scheint durch die Halme`);
     };
-    mat.customProgramCacheKey = () => 'grass4';
+    mat.customProgramCacheKey = () => 'grass5';
     this.scene = scene; this.geo = geo; this.mat = mat;
     const T = terrain, rand = T.aussen && T.size <= 300 ? CHUNK : 0, half = T.size / 2 + rand, n = Math.ceil(half * 2 / CHUNK);   // rand: eine Kachelreihe Gras auch im Umland
     this.lazy = T.size > 300;   // große Karten: nur Kacheln in Kameranähe halten

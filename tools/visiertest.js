@@ -2,6 +2,7 @@
 //   const T = await import('/tools/visiertest.js'); T.measure()  → höchster Punkt der Hand unter (−) oder über (+) der Ziellinie in Grad
 //   T.sheet()  → Kontaktbogen aller Waffen (legt ihn über die Seite), T.sheet('seite') = von links, T.sheet('vorn') = von vorn
 import * as THREE from 'three';
+import { platzhalter } from '../src/core/schatten.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildGunModel } from '../src/combat/guns/index.js';
 import { WEAPONS } from '../src/combat/weapons.js';
@@ -31,7 +32,7 @@ export function measure(w = 2.5) {
   return out;
 }
 export function sheet(view = 'ziel', only = null, W = 300, H = 230) {
-  if (!R) { R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R.toneMapping = THREE.NeutralToneMapping; }
+  if (!R) { R = platzhalter(new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })); R.toneMapping = THREE.NeutralToneMapping; }
   R.setSize(W, H, false); const L = only || ids(), n = Math.ceil(Math.sqrt(L.length * 0.9)), c = document.createElement('canvas'); c.width = W * n; c.height = H * Math.ceil(L.length / n); const x = c.getContext('2d');
   const pm = new THREE.PMREMGenerator(R), env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
   L.forEach((id, i) => {
