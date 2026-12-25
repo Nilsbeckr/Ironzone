@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { raySphere } from '../combat/ballistics.js';
 import { rand } from '../core/utils.js';
-import { addKit, setLod, lodFor } from './body.js';
-import { WoundBody, woundProfile, woundify, headLevel, STUMP, GORE } from './wounds.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { addKit, setLod, lodFor, HAND_Y, REST_HAND, schnittflaeche } from './body.js';
+import { WoundBody, woundProfile, headLevel, STUMP, GORE } from './wounds.js';
+import { BodyBatch } from './batchbody.js';
 
 // Verlet-Ragdoll: 21 Massepunkte, starre Baugruppen (Becken, Rumpf mit Rucksack, Kopf mit Blickrichtung), Gelenke mit echten Grenzen
 // (Knie und Ellbogen knicken nur in eine Richtung, Hals, Hüfte, Wirbelsäule und Knöchel mit begrenztem Winkel), Selbstkollision, Reibung.
-// Dargestellt wird der Körper mit denselben Baugruppen wie der lebende Soldat (body.js) – Wunden wandern mit (wounds.js).
+// Dargestellt wird der Körper mit demselben durchgehenden Netz wie der lebende Soldat (batchbody.js) – Wunden wandern mit (wounds.js).
 const HEAD = 0, NECK = 1, PELV = 2, LSH = 3, RSH = 4, LEL = 5, REL = 6, LHA = 7, RHA = 8, LHI = 9, RHI = 10, LKN = 11, RKN = 12, LFT = 13, RFT = 14,
   WST = 15, FACE = 16, LTO = 17, RTO = 18, PACK = 19, FRNT = 20, N = 21;
 const H = 1 / 90;
@@ -79,21 +79,21 @@ function buildHull(parts) {
 class Ragdoll {
   /** points = 21 Gelenkpunkte (Welt), vel = Geschwindigkeit, kit = Baugruppen, wounds = Wunden des lebenden Soldaten */
   constructor(points, vel, kit, wounds, live = null) {
-    this.live = live;   // lebender Soldat: nur Physik, gezeichnet wird er selbst
+    this.anzug = kit.anzug; this.live = live;   // lebender Soldat: nur Physik, gezeichnet wird er selbst
     this.p = points.map((v) => v.clone()); this.o = points.map((v) => v.clone().addScaledVector(vel, -H));
     this.links = LINKS.map(([i, j]) => [i, j, this.p[i].distanceTo(this.p[j])]); this.mins = MINS.slice(); this.cut = new Set(); this.broken = new Set();
-    this.age = 0; this.sleep = false; this.still = 0; this.headDep = 0; this.limbDep = {}; this.headGone = false; this.helmetOff = false;
+    this.age = 0; this.sleep = false; this.still = 0; this.headDep = 0; this.limbDep = {}; this.helmetOff = false;
     this.fric = new Float32Array(N); this.nrm = this.p.map(() => V()); this.tmp = this.p.map(() => V());
     this.group = new THREE.Group(); this.parts = {}; this.body = new WoundBody(); this.lodM = []; this.lod = 0;
     for (const n of ['hips', 'chest', 'head', 'helmet', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'armL', 'armR', 'foreL', 'foreR']) {
-      const g = new THREE.Group(); if (!live) this.lodM.push(...addKit(g, kit[n] || kit[n.slice(0, -1)])); this.group.add(g); this.parts[n] = g; this.body.frame(n, g);
+      const g = new THREE.Group(); g.userData.teil = n; if (!live) { this.lodM.push(...addKit(g, kit[n] || kit[n.slice(0, -1)])); if (n.startsWith('fore') && kit['hand' + n[4]]) { const h = new THREE.Group(); h.userData.teil = 'hand' + n[4]; h.position.y = HAND_Y; h.quaternion.copy(REST_HAND[n[4] === 'L' ? 0 : 1]); this.lodM.push(...addKit(h, kit['hand' + n[4]])); g.add(h); } } this.group.add(g); this.parts[n] = g; this.body.frame(n, g);
     }
-    G.scene.add(this.group);
+    G.scene.add(this.group); if (!live) { this.bb = new BodyBatch({ root: this.group, lodM: this.lodM }, this.body.extras); this.body.zeigen(this.bb); }
     this.holdT = new Float32Array(N); this.holdS = new Float32Array(N); this.events = []; this.reach = null; this.bleeds = false; this.pooled = 0;
     this.sync(); this.group.updateMatrixWorld(true);
     if (wounds && wounds.active) wounds.copyTo(this.body);
     this.pose = this.p.map((v) => v.clone().sub(this.p[PELV]));
-    this.blastT = -9;
+    this.blastT = -9; this.yT = -9; this.yR = [0, 0]; this.yG = [0, 0]; this.legL = [0, 0];
     this.hull = live ? null : buildHull(this.parts);
   }
 
@@ -102,7 +102,7 @@ class Ragdoll {
    *  Energie – Pistole leicht, Gewehr deutlich, 12,7 mm wirft um. (Für die Lesbarkeit stärker als der reine Impulsübertrag, der kaum zu sehen wäre.) */
   shove(dir, W, zone) {
     if (!dir || !W) return 0; const d = _sd.set(dir.x, 0, dir.z); if (d.lengthSq() < 1e-6) return 0; d.normalize();
-    const s = Math.min(3.2, 0.55 + 0.05 * W.p + 0.45 * Math.sqrt(W.dep / 1000)) * (zone === 'leg' || zone === 'arm' ? 0.45 : 1), F = zone === 'head' ? SH_HEAD : SH_BODY;
+    const s = Math.min(3.4, (0.55 + 0.05 * W.p + 0.45 * Math.sqrt(W.dep / 1000)) * (W.stoss || 1)) * (zone === 'leg' || zone === 'arm' ? 0.45 : 1), F = zone === 'head' ? SH_HEAD : SH_BODY;
     for (let i = 0; i < N; i++) if (F[i] && !this.cut.has(i)) this.vel(i, d.x * s * F[i], 0, d.z * s * F[i]);
     this.sleep = false; this.still = 0; return s;
   }
@@ -111,6 +111,10 @@ class Ragdoll {
    *  sonst drückt die Haltung die Füße beim Einknicken in den Boden und der Körper wird hochgeschleudert. */
   hold(idx, until, str = 1) { for (const i of idx) { if (!this.live && LEGS.includes(i)) continue; this.holdT[i] = this.age + until; this.holdS[i] = str; } }
   at(t, fn) { this.events.push({ t: this.age + t, fn }); }
+
+  /** Beine geben nach wie erschlaffende Muskeln: Sie werden je Sekunde höchstens um r (m/s) kürzer, g = Zunahme je Sekunde. Links und rechts
+   *  verschieden – dadurch kippt und dreht sich der Körper über das festere Bein, statt senkrecht in die Hocke zu sacken. Reine Bremse, erzeugt keinen Schwung. */
+  give(rl, rr, g, dauer) { this.yR[0] = rl; this.yR[1] = rr; this.yG[0] = this.yG[1] = g; this.y0 = this.age; this.yT = this.age + dauer; for (const s of [0, 1]) this.legL[s] = this.p[s ? RHI : LHI].distanceTo(this.p[s ? RFT : LFT]); }
 
   /** Todesreaktion – was im Körper ausfällt, bestimmt das Bild:
    *  Kopf: alle Muskeln sofort schlaff, der Körper fällt mit seinem Schwung in sich zusammen (selten: kurze Streckstarre der Arme).
@@ -124,56 +128,64 @@ class Ragdoll {
     const sh = hit && hit.dir && W ? this.shove(hit.dir, W, zone) : 0, curl = 1 - Math.min(0.8, Math.max(0, sh - 1) / 2.5);   // Wucht nach hinten; danach krümmt er sich weniger nach vorn
     // Einknickende Beine bremsen den Fall (Muskeln, Sehnen, Stiefel am Boden): kein freier Fall
     const sink = (k, t) => { this.sink = k; this.sinkT = this.age + t; };
-    sink(zone === 'head' ? rand(0.42, 0.58) : rand(0.5, 0.68), zone === 'head' ? 0.75 : 1.5);
+    sink(zone === 'head' ? rand(0.1, 0.25) : rand(0.2, 0.35), zone === 'head' ? 0.5 : 0.9);
+    const uneben = rand(0.55, 1.5), gib = (k, g, d) => this.give(k * uneben, k / uneben, g, d);
     const buckle = (k = 1, side = 0) => { this.vel(LKN, fwd.x * 0.9 * k * (1 - side * 0.5), -0.25 * k, fwd.z * 0.9 * k * (1 - side * 0.5)); this.vel(RKN, fwd.x * 0.9 * k * (1 + side * 0.5), -0.25 * k, fwd.z * 0.9 * k * (1 + side * 0.5)); this.vel(PELV, 0, -0.5 * k, 0); };
     if (zone === 'head') {
-      buckle(rand(0.6, 1.1), rand(-1, 1));
+      buckle(rand(0.2, 0.5), rand(-1, 1)); gib(rand(0.35, 0.7), rand(1.8, 2.8), 0.9);
       if (W && W.level <= 2 && Math.random() < 0.28) this.hold([LEL, REL, LHA, RHA, LSH, RSH], rand(0.5, 1.3), 0.5);   // Streckstarre
       this.at(rand(0.05, 0.16), () => buckle(0.4, rand(-1, 1)));
-      if (Math.random() < 0.4) this.at(rand(1.2, 2.2), () => this._twitch([LFT, RFT, LHA, RHA], 0.9));
+      if (Math.random() < 0.2) this.at(rand(1.2, 2.2), () => this._twitch([LTO, RTO, LHA, RHA], 0.35));
     } else if (zone === 'torso') {
       const spine = W && W.rifle && hit.point && (() => { _b.subVectors(hit.point, P[WST]); _c.subVectors(P[RSH], P[LSH]).normalize(); return Math.abs(_b.dot(_c)) < 0.045; })();
-      if (spine && Math.random() < 0.8) { buckle(0.7, rand(-1, 1)); this.hold(upper, rand(0.25, 0.6), 0.5); }
+      if (spine && Math.random() < 0.8) { buckle(0.25, rand(-1, 1)); gib(rand(0.3, 0.6), rand(1.6, 2.4), 0.9); this.hold(upper, rand(0.25, 0.6), 0.5); }
       else {
-        const st = Math.max(0.12, rand(0.35, 0.95) * (1.25 - 0.75 * e)), sp = 0.25 + 0.5 * e;
-        this.hold(all, st, 1); this.hold([HEAD, FACE, NECK, LSH, RSH, WST, PACK, FRNT], st + rand(0.25, 0.6), 0.7); this.hold([LEL, REL], st * 0.55, 0.45); this.hold([LHA, RHA], st * 0.35, 0.3);   // ohne Waffe sinken die Arme
+        const st = Math.max(0.22, rand(0.4, 1) * (1.25 - 0.75 * e)), sp = 0.25 + 0.5 * e;
+        gib(rand(0.12, 0.26), rand(1.3, 2), st + 0.8); this.hold(all, st, 1); this.hold([HEAD, FACE, NECK, LSH, RSH, WST, PACK, FRNT], st + rand(0.25, 0.6), 0.7); this.hold([LEL, REL], st * 0.55, 0.45); this.hold([LHA, RHA], st * 0.35, 0.3);   // ohne Waffe sinken die Arme
         if (!sh) for (const i of all) this.vel(i, d.x * sp, 0, d.z * sp);
         if (hit.point && Math.random() < 0.75) { const h = P[LHA].distanceTo(hit.point) < P[RHA].distanceTo(hit.point) ? LHA : RHA; this.reach = { h, part: 'chest', local: this.parts.chest.worldToLocal(hit.point.clone()), from: 0.14, until: st + rand(0.5, 1.4) }; }
         this.at(st * 0.4, () => { for (const i of [HEAD, NECK, LSH, RSH, FACE]) this.vel(i, fwd.x * 0.55 * curl, -0.2, fwd.z * 0.55 * curl); });   // krümmt sich nach vorn
-        this.at(st, () => buckle(0.9, rand(-1, 1)));
+        this.at(st, () => buckle(0.45, rand(-1, 1)));
       }
-      if (Math.random() < 0.55) { let t = st0(); for (let k = 0; k < 3; k++) { t += rand(0.7, 1.7); this.at(t, () => this._twitch([LFT, RFT, LHA, RHA, HEAD, LKN, RKN], 1.1)); } }   // letzte Bewegungen
+      if (Math.random() < 0.25) this.at(rand(1.6, 3), () => this._twitch([LTO, RTO, LHA, RHA], 0.4));   // höchstens eine kleine letzte Bewegung – Hände oder Fußspitzen
     } else if (zone === 'leg') {
       const left = hit.point && P[LKN].distanceTo(hit.point) < P[RKN].distanceTo(hit.point), side = _b.subVectors(P[left ? LHI : RHI], P[left ? RHI : LHI]).normalize();
       this.hold([...upper, ...(left ? [RHI, RKN, RFT] : [LHI, LKN, LFT])], rand(0.35, 0.6), 0.8);
       this.vel(left ? LKN : RKN, fwd.x * 1.2, -0.8, fwd.z * 1.2); for (const i of [NECK, HEAD, LSH, RSH]) this.vel(i, side.x * 0.8, 0, side.z * 0.8);
-      this.at(0.4, () => buckle(0.6));
-    } else if (zone === 'arm') { this.hold(all, rand(0.3, 0.6), 0.9); this.at(0.35, () => buckle(0.85, rand(-1, 1))); }
-    function st0() { return 1.2; }
+      this.give(left ? 3 : 0.35, left ? 0.35 : 3, 2, 1.1);
+    } else if (zone === 'arm') { this.hold(all, rand(0.3, 0.6), 0.9); gib(rand(0.3, 0.5), 2.2, 1.1); this.at(0.35, () => buckle(0.4, rand(-1, 1))); }
   }
-  _twitch(idx, k) { const i = idx[Math.floor(Math.random() * idx.length)]; if (this.cut.has(i) || this.headGone) return; this.vel(i, rand(-k, k) * 0.7, rand(0.2, 0.8) * k, rand(-k, k) * 0.7); this.sleep = false; this.still = 0; }
+  _twitch(idx, k) { const i = idx[Math.floor(Math.random() * idx.length)]; if (this.cut.has(i)) return; this.vel(i, rand(-k, k), rand(0, 0.4) * k, rand(-k, k)); this.sleep = false; this.still = 0; }
 
   /** Geschosstreffer (Todesschuss oder Beschuss des Liegenden): Wunden, Impuls, Knochenbruch, Abriss, Kopfschaden – alles nach Energieabgabe */
   hitBullet(i, point, dir, W, kill = false) {
-    const zone = W.zone; let names = NEAR[i] || ['chest']; if (zone === 'head') names = this.headGone ? ['chest'] : ['head'];
+    const zone = W.zone; let names = NEAR[i] || ['chest']; if (zone === 'head') names = ['head'];
     const near = G.camera && G.camera.position.distanceTo(point) < 200, tr = near ? this.body.trace(names.map((n) => this.parts[n]).filter(Boolean), point, dir) : null;
     // Helm: eigene Löcher (Ein- und Ausschuss in der Schale); die Wunde selbst sitzt am Kopf darunter
-    const ht = zone === 'head' && near && !this.helmetOff && !this.headGone ? this.body.trace([this.parts.helmet], point, dir, true) : null;
+    const ht = zone === 'head' && near && !this.helmetOff ? this.body.trace([this.parts.helmet], point, dir, true) : null;
     if (ht) { const hf = this.body.frames.get('helmet'); this.body.add(hf, ht.entry, { r: W.dia * 0.6, soak: 0.012, ring: 1.5 }); if (W.through && ht.exit) this.body.add(hf, ht.exit, { r: Math.max(W.dia * 0.85, Math.min(0.009, W.rOut * 0.4)), soak: 0.02 + W.rOut * 0.6, run: 0.05, ring: 1.35 }); }
     const entry = tr ? tr.entry : point.clone(), exit = W.through ? (tr && tr.exit ? tr.exit : point.clone().addScaledVector(dir, zone === 'head' ? 0.18 : zone === 'torso' ? 0.25 : 0.11)) : null;
     // Impuls: Anteil des Geschossimpulses, der im Körper bleibt, am nächsten Punkt (dreht Kopf und Glieder); für die Lesbarkeit leicht verstärkt
-    const share = W.through ? 1 - Math.sqrt(Math.max(0, W.rest / W.E)) : 1, imp = W.p * Math.max(0.35, share) * (zone === 'head' ? 1.3 : 2.2);
+    const share = W.through ? 1 - Math.sqrt(Math.max(0, W.rest / W.E)) : 1, imp = zone === 'head' ? Math.min(9, W.p * Math.max(0.35, share) * (W.wucht ? 1.75 : 1.3)) : W.p * Math.max(0.35, share) * 2.2;   // Kopf gedeckelt: sonst reißt Großkaliber ihn sichtbar vom Hals
     let best = i, bd = Infinity; for (let k = 0; k < N; k++) { if (this.cut.has(k)) continue; const dd = this.p[k].distanceToSquared(entry); if (dd < bd) { bd = dd; best = k; } }
     this.impulse(best, dir.x * imp, dir.y * imp, dir.z * imp);
     if (G.effects) G.effects.gore.hit(entry, exit, dir, W);
     this.bleeds = true;
     // Kopf
-    if (zone === 'head' && !this.headGone) {
-      this.headDep += W.dep; const lv = Math.max(W.level, headLevel(this.headDep));
-      if (lv >= 4) { this.destroyHead(entry, dir, W); return; }
-      const rOut = lv >= 3 ? 0.024 + 0.024 * Math.min(1, Math.max(0, (this.headDep - 620) / 1100)) : lv === 2 ? Math.max(W.rOut, 0.0125) : Math.max(W.rOut, 0.0055);
+    if (zone === 'head') {
+      this.headDep += W.dep; const gross = W.level >= 4, lv = gross ? 4 : Math.min(3, Math.max(W.level, headLevel(this.headDep)));   // Großkaliber (einzelner Treffer) reißt sehr große Wunden, der Kopf selbst bleibt immer da
+      const rOut = gross ? 0.074 : W.wucht ? 0.047 : lv >= 3 ? 0.022 + 0.014 * Math.min(1, Math.max(0, (this.headDep - 620) / 1100)) : lv === 2 ? Math.max(W.rOut, 0.0125) : Math.max(W.rOut, 0.0055);
       if (lv >= 2 || Math.random() < 0.3) this.dropHelmet(dir, lv);
-      this._mark(tr, 'head', entry, exit, dir, W, { rIn: Math.max(W.vIn, 0.004), rOut, open: lv >= 2, soak: 0.016 + 0.006 * lv, run: 0.16 });   // auf Haut breitet sich Blut kaum aus, es läuft
+      this._mark(tr, 'head', entry, exit, dir, W, { rIn: gross ? 0.024 : W.wucht ? 0.0105 : Math.max(W.vIn, 0.004), openIn: gross, rOut, open: lv >= 2, soak: 0.016 + 0.006 * lv, run: 0.16 });   // auf Haut breitet sich Blut kaum aus, es läuft
+      if (W.wucht && !gross && tr) {   // schwere Pistole: ein zusätzlicher Riss oben, Knochensplitter und dichter Nebel
+        const hf = this.body.frames.get('head'), m = entry.clone().lerp(exit || entry, 0.7), d = _a.crossVectors(dir, UP).normalize().multiplyScalar(Math.random() < 0.5 ? 0.5 : -0.5).add(UP).normalize().clone(), t = this.body.trace([this.parts.head], m.clone().addScaledVector(d, 0.2), d.clone().negate()); if (t && t.entry) this.body.add(hf, t.entry, { r: 0.022, soak: 0.04, run: 0.14, open: true, dir: d, depth: 0.026, ring: 1.5, seed: Math.random() * 40, rate: 5 });
+        if (G.effects) { const c = exit || this.p[HEAD], B = G.effects.gore; for (let i = 0; i < 9; i++) { const v = rand(1.5, 5.5); B.bit(c.x, c.y, c.z, (dir.x + rand(-0.6, 0.6)) * v, (dir.y + rand(0, 0.9)) * v, (dir.z + rand(-0.6, 0.6)) * v, rand(0.005, 0.013), i % 3 === 0); } B.mist(c.x, c.y, c.z, dir.x, dir.y + 0.1, dir.z, 7, 4, 0.1, 0.4); }
+      }
+      if (gross && tr) {   // der Druck sprengt seitlich und oben weitere Stücke heraus
+        const hd = this.parts.head, hf = this.body.frames.get('head'), s = _a.crossVectors(dir, UP).normalize().clone(), m = entry.clone().lerp(exit || entry, 0.72);
+        for (const [q, h, r] of [[Math.random() < 0.5 ? 1 : -1, 0.035, 0.04], [0, 0.09, 0.034]]) { const d = s.clone().multiplyScalar(q).add(_c.set(0, q ? 0.35 : 1, 0)).normalize(), t = this.body.trace([hd], m.clone().addScaledVector(d, 0.2), d.clone().negate()); if (t && t.entry) this.body.add(hf, t.entry, { r, soak: 0.05, run: 0.16, open: true, dir: d, depth: r * 1.1, ring: 1.5, seed: Math.random() * 40, rate: 5 }); }
+        if (G.effects) { const c = this.p[HEAD], B = G.effects.gore; for (let i = 0; i < 14; i++) { const v = rand(1.5, 6); B.bit(c.x, c.y, c.z, (dir.x + rand(-0.8, 0.8)) * v, (dir.y + rand(0, 1)) * v, (dir.z + rand(-0.8, 0.8)) * v, rand(0.007, 0.02), i % 3 === 0); } B.mist(c.x, c.y, c.z, dir.x, dir.y + 0.15, dir.z, 10, 4.5, 0.12, 0.4); }
+      }
       if (exit && tr && tr.exit && G.effects) { const hd = this.parts.head; G.effects.gore.bleed(hd, hd.worldToLocal(exit.clone()), dir.clone().transformDirection(hd.matrixWorld.clone().invert()), 0.25 + 0.2 * lv, 2.2 + lv, 1.6); }
       return;
     }
@@ -191,7 +203,7 @@ class Ragdoll {
   _name(obj) { for (const n in this.parts) if (this.parts[n] === obj) return n; return 'chest'; }
   _mark(tr, part, entry, exit, dir, W, o) {
     if (!tr) return; const B = this.body, seed = rand(0, 40);
-    B.add(B.frames.get(this._name(tr.inObj)), entry, { r: o.rIn, soak: o.soak * 0.7, run: o.run * 0.7, ring: 1.35, seed, rate: 6 });
+    B.add(B.frames.get(this._name(tr.inObj)), entry, { ...(o.openIn ? { open: true, dir: dir.clone().negate(), depth: o.rIn * 1.3 } : null), r: o.rIn, soak: o.soak * 0.9, run: o.run * 0.8, ring: 1.35, seed, rate: 5 });
     if (exit && tr.exit) B.add(B.frames.get(this._name(tr.outObj)), tr.exit, { r: o.rOut, soak: o.soak * 1.25 + o.rOut, run: o.run * 1.4, open: o.open, exit: true, gear: tr.outKind === 'gear' || tr.outKind === 'helm', dir, depth: o.rOut * (this._name(tr.outObj) === 'head' ? 1.25 : 1.6), ring: 1.5, seed: seed + 9, rate: 4 });
     else if (exit) void 0;
   }
@@ -201,21 +213,12 @@ class Ragdoll {
     if (this.helmetOff) return; this.helmetOff = true;
     // ein Helm springt ab und fällt, er fliegt nicht davon: nur ein Teil der Kopfbewegung, kleiner Stoß, mäßiger Drall
     const g = this.parts.helmet, v = _a.subVectors(this.p[HEAD], this.o[HEAD]).divideScalar(H).multiplyScalar(0.7).clone(); if (dir) v.addScaledVector(dir, rand(0.5, 1.0) * (0.3 + lv * 0.22)); v.y += rand(0.25, 0.55) * (0.3 + lv * 0.18);
-    G.ragdolls.addGib(new RigidPiece(g, this.body.frames.get('helmet'), v, 0.232, 0.1, 5));
+    G.ragdolls.addGib(new RigidPiece(g, this.body.loesen(['helmet']), nimm(this.lodM, [g]), v, 0.232, 0.1, 5));
   }
-  /** Kopf durch Großkaliber zerstört */
-  destroyHead(at, dir, W) {
-    this.headGone = true; this.dropHelmet(dir, 3); const hd = this.parts.head, c = this.p[HEAD], gore = G.effects && G.effects.gore;
-    hd.visible = false; for (const i of [HEAD, FACE]) this.cut.add(i); this.links = this.links.filter(([a, b]) => !this.cut.has(a) && !this.cut.has(b)); this.mins = this.mins.filter(([a, b]) => !this.cut.has(a) && !this.cut.has(b));
-    if (gore) { gore.hit(c.clone(), c.clone().addScaledVector(dir, 0.08), dir, { ...W, dep: 3200, level: 4, zone: 'head', rifle: true }); for (let i = 0; i < 14; i++) { const s = rand(1.5, 6); gore.bit(c.x, c.y, c.z, (dir.x + rand(-0.8, 0.8)) * s, (dir.y + rand(0, 1)) * s, (dir.z + rand(-0.8, 0.8)) * s, rand(0.007, 0.02), i % 3 === 0); } gore.mist(c.x, c.y, c.z, dir.x, dir.y + 0.15, dir.z, 12, 4.5, 0.13, 0.4); }
-    this._stump('chest', this.p[NECK], _b.subVectors(this.p[NECK], this.p[WST]).normalize().clone(), 0.054, 5);
-    this.sleep = false;
-  }
-  _stump(part, pos, out, r, dur) {
-    const g = this.parts[part]; if (!g) return; g.updateWorldMatrix(true, false); const inv = g.matrixWorld.clone().invert(), m = new THREE.Mesh(STUMP, GORE), o = out.clone().transformDirection(inv);
-    m.position.copy(pos).applyMatrix4(inv); m.quaternion.setFromUnitVectors(_c.set(0, -1, 0), o); m.scale.set(r, r * 0.55, r); g.add(m);
+  _stump(part, pos, out, r, dur, gelenk) {
+    const g = this.parts[part]; if (!g) return; g.updateWorldMatrix(true, false); const inv = g.matrixWorld.clone().invert(), o = out.clone().transformDirection(inv), m = stumpf(this.anzug && gelenk, part, r, inv && pos.clone().applyMatrix4(inv), o); g.add(m);
     this.body.add(this.body.frames.get(part), pos, { r: 0, soak: r * 2.3, run: 0.2, rate: 1.2 }); this.bleeds = true;
-    if (G.effects) G.effects.gore.bleed(g, m.position, o, 1, dur, 1.5);
+    if (G.effects) G.effects.gore.bleed(g, m.userData.mitte, o, 1, dur, 1.5);
   }
 
   /** Glied fehlte schon zu Lebzeiten (kriechender Zombie): Baugruppen ausblenden, Punkte lösen, alter Stumpf – kein neues Stück */
@@ -223,7 +226,7 @@ class Ragdoll {
     const L = LIMBS[name]; if (!L || L.pts.some((i) => this.cut.has(i))) return;
     for (const i of L.pts) this.cut.add(i);
     this.links = this.links.filter(([a, b]) => !this.cut.has(a) && !this.cut.has(b)); this.mins = this.mins.filter(([a, b]) => !this.cut.has(a) && !this.cut.has(b));
-    for (const n of L.parts) if (this.parts[n]) this.parts[n].visible = false;
+    for (const n of L.parts) if (this.parts[n]) { this.parts[n].visible = false; (this.weg ||= new Set()).add(n); }
   }
   /** Glied abtrennen: wird ein eigenes Stück mit denselben Baugruppen (und Wunden); beide Seiten bekommen einen Stumpf */
   sever(name, v) {
@@ -231,10 +234,10 @@ class Ragdoll {
     const P = this.p, j = P[L.joint].clone(), out = new THREE.Vector3().subVectors(P[L.pts[0]], j).normalize();
     for (const i of L.pts) this.cut.add(i);
     this.links = this.links.filter(([a, b]) => !this.cut.has(a) && !this.cut.has(b)); this.mins = this.mins.filter(([a, b]) => !this.cut.has(a) && !this.cut.has(b));
-    const gr = L.parts.map((n) => this.parts[n]), fr = L.parts.map((n) => this.body.frames.get(n)), r = name.startsWith('leg') ? 0.085 : name.startsWith('shin') ? 0.062 : name.startsWith('arm') ? 0.056 : 0.044;
-    for (const n of L.parts) { delete this.parts[n]; this.body.frames.delete(n); }
-    const g = new Limb([j.clone(), ...L.pts.map((i) => P[i].clone())], L.pts.map((i) => _a.subVectors(P[i], this.o[i]).divideScalar(H).clone()), v, gr, fr, r, out);
-    G.ragdolls.addGib(g); this._stump(L.host, j, out, r, 4.5); this.sleep = false; this.still = 0;
+    const gr = L.parts.map((n) => this.parts[n]), wb = this.body.loesen(L.parts), gelenk = { arm: 'schulter', fore: 'ellbogen', leg: 'huefte', shin: 'knie' }[name.slice(0, -1)] + name[name.length - 1], r = name.startsWith('leg') ? 0.085 : name.startsWith('shin') ? 0.062 : name.startsWith('arm') ? 0.056 : 0.044;
+    for (const n of L.parts) delete this.parts[n];
+    const g = new Limb([j.clone(), ...L.pts.map((i) => P[i].clone())], L.pts.map((i) => _a.subVectors(P[i], this.o[i]).divideScalar(H).clone()), v, gr, wb, nimm(this.lodM, gr), r, this.anzug && gelenk);
+    G.ragdolls.addGib(g); this._stump(L.host, j, out, r, 4.5, gelenk); this.sleep = false; this.still = 0;
     if (G.effects) { const B = G.effects.gore; B.mist(j.x, j.y, j.z, v.x / 4, v.y / 4, v.z / 4, 6, 3, 0.08, 0.36); for (let i = 0; i < 26; i++) B.drop(j.x, j.y, j.z, v.x * rand(0.2, 1) + rand(-2, 2), v.y * rand(0.2, 1) + rand(-0.5, 2.2), v.z * rand(0.2, 1) + rand(-2, 2), rand(0.002, 0.009)); for (let i = 0; i < 5; i++) B.bit(j.x, j.y, j.z, v.x * rand(0.3, 1) + rand(-1.5, 1.5), rand(0.5, 3), v.z * rand(0.3, 1) + rand(-1.5, 1.5), rand(0.006, 0.014), i === 0); }
     return true;
   }
@@ -244,7 +247,9 @@ class Ragdoll {
   _ground(i, W) {
     const p = this.p[i], r = RAD[i], T = G.terrain; let hit = false;
     if (T) { const g = T.heightAt(p.x, p.z); if (p.y < g + r * 3.5) { const n = T.normalAt(p.x, p.z), d = r - (p.y - g) * n.y; if (d > 0) { p.x += n.x * d; p.y += n.y * d; p.z += n.z * d; this.nrm[i].set(n.x, n.y, n.z); hit = true; } } }
-    if (W.pushPoint(p, r, _n)) { this.nrm[i].copy(_n); hit = true; }
+    _pp.copy(p);
+    if (W.pushPoint(p, r, _n)) { this.nrm[i].copy(_n); hit = true;   // steckt ein Punkt tief in einem Gegenstand, wird er hinausgeschoben, ohne Schwung zu bekommen (früher: Körper flogen weg)
+      _pp.subVectors(p, _pp); const l = _pp.length(); if (l > 0.012) { if (l > 0.05) { p.addScaledVector(_pp, 0.05 / l - 1); _pp.multiplyScalar(0.05 / l); } this.o[i].addScaledVector(_pp, 1 - 0.012 / Math.min(l, 0.05)); } }
     return hit;
   }
   /** Hülle der Baugruppen gegen den Boden: tiefster eindringender Hüllpunkt je Baugruppe hebt deren Gelenkpunkte an (der nächste am stärksten) */
@@ -253,15 +258,16 @@ class Ragdoll {
     this.sync(); const T = G.terrain, P = this.p, fr = this.fric;
     for (const h of H) {
       const g = this.parts[h.part]; if (!g || g.parent !== this.group) continue;
-      if ((h.part === 'helmet' && (this.helmetOff || this.headGone)) || (h.part === 'head' && this.headGone)) continue;
+      if (h.part === 'helmet' && this.helmetOff) continue;
       let cut = false; for (const i of h.pts) if (this.cut.has(i)) cut = true; if (cut) continue;
       const gp = g.position; if (gp.y - W.groundHeight(gp.x, gp.z, gp.y + 0.3, 0) > h.R + 0.05) continue;
       g.updateMatrix(); const e = g.matrix.elements; let worst = 0.004, wx = 0, wy = 0, wz = 0, nx = 0, ny = 1, nz = 0;
       for (const v of h.v) {
         const x = e[0] * v.x + e[4] * v.y + e[8] * v.z + e[12], y = e[1] * v.x + e[5] * v.y + e[9] * v.z + e[13], z = e[2] * v.x + e[6] * v.y + e[10] * v.z + e[14];
-        const tg = T ? T.heightAt(x, z) : 0, gy = W.groundHeight(x, z, y + 0.35, 0);
+        const tg = T ? T.heightAt(x, z) : 0, gy = W.groundHeight(x, z, y + 0.14, 0);
         let d, n;
-        if (gy > tg + 0.001) { d = gy - y; n = null; } else { n = T.normalAt(x, z); d = (tg - y) * n.y; }
+        if (gy > tg + 0.001) { d = Math.min(gy - y, 0.012); n = null; }   // auf Gegenstände gleitet der Körper, er springt nicht hinauf
+         else { n = T.normalAt(x, z); d = (tg - y) * n.y; }
         if (d > worst) { worst = d; wx = x; wy = y; wz = z; if (n) { nx = n.x; ny = n.y; nz = n.z; } else { nx = 0; ny = 1; nz = 0; } }
       }
       if (worst <= 0.004) continue;
@@ -325,7 +331,8 @@ class Ragdoll {
     nU.copy(U1).negate();
     for (const s of [0, 1]) {
       const hi = s ? RHI : LHI, kn = s ? RKN : LKN, ft = s ? RFT : LFT, to = s ? RTO : LTO, sh = s ? RSH : LSH, el = s ? REL : LEL, ha = s ? RHA : LHA, bl = this.broken.has((s ? 'R' : 'L') + 'l'), ba = this.broken.has((s ? 'R' : 'L') + 'a');
-      this._cone(hi, kn, nU, F1, R1, -0.3, 1.95, s ? -0.3 : -0.72, s ? 0.72 : 0.3, 0.8);   // Hüfte: 17° zurück, 112° vor, 41° abspreizen, 17° nach innen
+      const bg = Math.max(0, Math.min(1, _a.subVectors(P[kn], P[hi]).dot(F1) / 0.4)), au = 0.72 + 0.5 * bg;
+      this._cone(hi, kn, nU, F1, R1, -0.3, 1.95, s ? -0.3 : -au, s ? au : 0.3, 0.8);   // Hüfte: 17° zurück, 112° vor, 41° abspreizen, 17° nach innen
       if (!this.cut.has(ft) && !this.cut.has(kn)) {
         _a.subVectors(P[ft], P[hi]).normalize(); Fk.crossVectors(R1, _a); if (Fk.lengthSq() > 0.01) Fk.normalize(); else Fk.copy(F1);
         _b.subVectors(P[kn], P[hi]); const off = _b.dot(Fk) - 0; if (!bl && off < 0.006) { const c = Math.min(0.03, (0.006 - off) * 0.5); P[kn].addScaledVector(Fk, c); P[hi].addScaledVector(Fk, -c * 0.3); P[ft].addScaledVector(Fk, -c * 0.7); }
@@ -380,13 +387,17 @@ class Ragdoll {
   }
 
   step(h) {
-    const P = this.p, O = this.o, W = G.world, fr = this.fric; let motion = 0;
-    const calm = Math.max(0, Math.min(1, (this.age - 1) / 1.2)), slow = 0.6 * H;   // liegt der Körper, kommt er zur Ruhe (kein Zittern)
+    const P = this.p, O = this.o, W = G.world, fr = this.fric, y0 = this.y0s || (this.y0s = new Float32Array(N)); let motion = 0; for (let i = 0; i < N; i++) y0[i] = P[i].y;
+    const lag = this.layT0 === undefined ? 0 : this.age - this.layT0, calm = this.live ? Math.max(0, Math.min(1, (this.age - 1) / 1.2)) : Math.max(0, Math.min(1, (lag - 0.9) / 1.4)), slow = 0.6 * H;   // liegt der Körper, kommt er zur Ruhe (kein Zittern)
     // Sicherung gegen aufgeschaukelte Energie: nach dem ersten Moment fällt ein Körper nicht schneller als ein Sturz (außer bei Druckwellen)
     const cap = this.age > 0.25 && this.age - this.blastT > 0.6 ? 6.5 * H : Infinity;
     for (let i = 0; i < N; i++) { if (this.cut.has(i)) continue; const p = P[i], o = O[i]; let vx = (p.x - o.x) * 0.996, vy = (p.y - o.y) * 0.996, vz = (p.z - o.z) * 0.996; let l = Math.hypot(vx, vy, vz); if (l > cap) { const c = cap / l; vx *= c; vy *= c; vz *= c; l = cap; } if (calm && l < slow) { const k = 1 - calm * 0.45 * (1 - l / slow); vx *= k; vy *= k; vz *= k; } o.copy(p); p.x += vx; p.y += vy - 9.81 * h * h; p.z += vz; motion += vx * vx + vy * vy + vz * vz; fr[i] = 0; }
     this._holdFit();
     if (this.sinkT > this.age && (this.gnd || this.age < 0.1)) { const a = 9.81 * h * h * this.sink * Math.min(1, (this.sinkT - this.age) / 0.3) * Math.max(0, Math.min(1, (P[PELV].y - Math.min(P[LFT].y, P[RFT].y)) / 0.45)); for (const i of BODY) if (!this.cut.has(i)) P[i].y += a; }
+    if (this.yT > this.age) for (const s of [0, 1]) {   // Bein bremst den Fall: der ganze Oberkörper wird entlang des Beins abgestützt
+      const hi = s ? RHI : LHI, ft = s ? RFT : LFT, G2 = this.yF === 3 ? 0.62 : 1; if (this.cut.has(ft) || !(this.yF & (s + 1))) continue;
+      _a.subVectors(P[hi], P[ft]); const l = _a.length(), min = this.legL[s] - (this.yR[s] + this.yG[s] * (this.age - this.y0)) * h; if (l >= min || l < 0.3 || _a.y < l * 0.35) continue; _a.multiplyScalar(Math.min(0.02, min - l) / l * G2);
+      for (const i of BODY) if (!this.cut.has(i)) P[i].add(_a); }
     const R = this.reach; if (R && this.age > R.from) { if (this.age > R.until || this.cut.has(R.h)) this.reach = null; else { _a.copy(R.local); _a.z -= 0.06; _a.applyMatrix4(this.parts[R.part || 'chest'].matrixWorld).sub(P[R.h]); P[R.h].addScaledVector(_a, 0.06); O[R.h].addScaledVector(_a, 0.02); } }
     for (let it = 0; it < 7; it++) {
       for (const [i, j, r] of this.links) this._solve(i, j, r, 1);
@@ -398,13 +409,18 @@ class Ragdoll {
       for (let i = 0; i < N; i++) if (!this.cut.has(i) && this._ground(i, W)) fr[i] = 1;
       if (it === 4) this._hullGround(W);   // sichtbare Form (Weste, Rucksack, Helm, Glieder) liegt auf dem Boden, nicht nur die Gelenkpunkte
     }
+    // Tote springen nicht: Nach dem Aufprall kommt kein Punkt schneller als 1,3 m/s nach oben, egal welche Korrektur (Gegenstand, Gelenkgrenze) ihn schiebt
+    if (!this.live && this.layT0 !== undefined && this.age - (this.hitT ?? -9) > 0.35 && this.age - this.blastT > 0.8) { const cap = 1.3 * h; for (let i = 0; i < N; i++) { const d = P[i].y - y0[i] - cap; if (d > 0) { P[i].y -= d; O[i].y = Math.max(O[i].y - d, P[i].y - cap); } } }
+    this.yF = (fr[LFT] || fr[LTO] ? 1 : 0) | (fr[RFT] || fr[RTO] ? 2 : 0); for (const s of [0, 1]) this.legL[s] = P[s ? RHI : LHI].distanceTo(P[s ? RFT : LFT]);
     this.gnd = fr[LFT] || fr[RFT] || fr[LTO] || fr[RTO];
-    if (this.age > 0.3 && (fr[PELV] || fr[PACK] || fr[WST] || fr[FRNT] || fr[LSH] || fr[RSH] || fr[LHI] || fr[RHI])) this.layT = this.age;   // Rumpf liegt (auch auf der Seite)
+    if (this.age > 0.3 && (fr[PELV] || fr[PACK] || fr[WST] || fr[FRNT] || fr[LSH] || fr[RSH] || fr[LHI] || fr[RHI])) { this.layT = this.age; this.layT0 ??= this.age; }   // Rumpf liegt (auch auf der Seite)
     this.lay = this.age - (this.layT ?? -9) < 0.3;
     // Liegt der Rumpf, heben sich tote Beine nicht mehr: Aufwärtsschwung der Beine stark gedämpft (sonst schwingen sie über den Rucksack hoch)
     if (!this.live && (fr[PELV] || fr[PACK] || fr[WST] || fr[FRNT])) for (const i of LEGS) { if (this.cut.has(i)) continue; const vy = P[i].y - O[i].y; if (vy > 0) O[i].y += vy * 0.3; }
     // Reibung einmal je Schritt (Körper rutscht mit seinem Schwung noch ein Stück), kein Abprallen
-    for (let i = 0; i < N; i++) if (fr[i]) { const n = this.nrm[i]; _a.subVectors(P[i], O[i]); const vn = _a.dot(n); _a.addScaledVector(n, -vn); const l = _a.length(), cut = 0.0012 + l * 0.14; _a.multiplyScalar(l > cut ? (l - cut) / l : 0); O[i].copy(P[i]).sub(_a).addScaledVector(n, -Math.min(0, vn) * 0.04); }
+    for (let i = 0; i < N; i++) if (fr[i]) { const n = this.nrm[i]; _a.subVectors(P[i], O[i]); const vn = _a.dot(n); _a.addScaledVector(n, -vn); const l = _a.length(), mu = this.live || !this.lay || calm > 0.8 ? 1 : i >= LEL && i <= RHA || i >= LKN && i <= RTO ? 0.3 : 0.65, cut = (0.0012 + l * 0.14) * mu; _a.multiplyScalar(l > cut ? (l - cut) / l : 0); O[i].copy(P[i]).sub(_a).addScaledVector(n, -Math.min(0, vn) * 0.04); }
+    // Schlaffe Beine: Steht im Liegen noch ein Knie hoch, fällt es zur Seite, zu der es schon neigt, und der Fuß rutscht weg
+    if (!this.live && this.lay && calm < 0.8 && lag > 0.15) { for (const s of [0, 1]) { const kn = s ? RKN : LKN, ft = s ? RFT : LFT, hi = s ? RHI : LHI; if (this.cut.has(kn) || this.cut.has(ft)) continue; const up = P[kn].y - Math.max(P[ft].y, P[hi].y); if (up < 0.1 || fr[kn]) continue; _a.subVectors(P[hi], P[s ? LHI : RHI]).setY(0).normalize(); _b.subVectors(P[ft], P[hi]).setY(0).normalize(); const k = 2.6 * h * h; O[kn].addScaledVector(_a, -k); O[ft].addScaledVector(_b, -k * 1.2); } }
     // innere Dämpfung: benachbarte Punkte gleichen ihre Geschwindigkeit an (Gewebe, Kleidung) – kein Schlackern
     for (const [i, j] of this.links) { _a.subVectors(P[j], O[j]).sub(_b.subVectors(P[i], O[i])); const k = 0.035 / (IW[i] + IW[j]); O[i].addScaledVector(_a, -k * IW[i]); O[j].addScaledVector(_a, k * IW[j]); }
     // Ein liegender Toter hat keine eigene Kraft: schnellt ein Glied nach oben, ist das ein Rechenfehler (Knie zwischen Boden und
@@ -419,7 +435,7 @@ class Ragdoll {
     const P = this.p, q = this.parts, U1 = _su, F1 = _sf, R1 = _sr;
     this._basis(LHI, RHI, WST, U1, F1, R1); place(q.hips, P[PELV], U1, F1);
     const Uc = _uc.subVectors(P[NECK], P[WST]).normalize(), Fc = _fc.subVectors(P[FRNT], P[PACK]); place(q.chest, P[WST], Uc, Fc);
-    if (!this.headGone) { const Uh = _uh.subVectors(P[HEAD], P[NECK]).normalize(), Fh = _fh.subVectors(P[FACE], P[HEAD]); _o.copy(P[HEAD]).addScaledVector(Uh, -0.15); place(q.head, _o, Uh, Fh); if (!this.helmetOff) { q.helmet.position.copy(q.head.position); q.helmet.quaternion.copy(q.head.quaternion); } }
+    { const Uh = _uh.subVectors(P[HEAD], P[NECK]).normalize(), Fh = _fh.subVectors(P[FACE], P[HEAD]); _o.copy(P[HEAD]).addScaledVector(Uh, -0.15); place(q.head, _o, Uh, Fh); if (!this.helmetOff) { q.helmet.position.copy(q.head.position); q.helmet.quaternion.copy(q.head.quaternion); } }
     for (const s of [0, 1]) {
       const S = s ? 'R' : 'L', hi = s ? RHI : LHI, kn = s ? RKN : LKN, ft = s ? RFT : LFT, to = s ? RTO : LTO, sh = s ? RSH : LSH, el = s ? REL : LEL, ha = s ? RHA : LHA;
       if (q['thigh' + S]) { const u = _uh.subVectors(P[hi], P[kn]).normalize(); if (q['shin' + S]) { _fh.subVectors(P[ft], P[hi]).normalize(); _o.crossVectors(R1, _fh); } else _o.crossVectors(u, R1).negate().negate(); if (_o.lengthSq() < 0.02) _o.copy(F1); this['fk' + S] = _o.clone(); place(q['thigh' + S], P[hi], u, _o); }
@@ -429,34 +445,30 @@ class Ragdoll {
       if (q['fore' + S]) { const u = _uh.subVectors(P[el], P[ha]).normalize(); _o.copy(this['fa' + S] || Fc); place(q['fore' + S], P[el], u, _o); }
     }
   }
-  /** Ruhender Körper: alle Baugruppen zu wenigen Objekten zusammenfassen (eines je Material) – spart rund 80 % der Zeichenaufrufe */
-  bake() {
-    if (this.baked) return; this.group.updateMatrixWorld(true);
-    const B = new Map(), skip = []; if (this.helmetOff) skip.push('helmet'); if (this.headGone) skip.push('head');
-    for (const n in this.parts) { const g = this.parts[n]; if (skip.includes(n) || g.parent !== this.group) continue; for (const m of g.children) { if (!m.isMesh) continue; const k = m.userData.base || m.material; if (!B.has(k)) B.set(k, []); B.get(k).push(m); } g.visible = false; }
-    const U = this.body.worldU(skip); this.baked = new THREE.Group();
-    for (const [mat, list] of B) {
-      const gs = list.map((m) => { const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone(); if (!mat._w) g.deleteAttribute('uv'); return g.applyMatrix4(m.matrixWorld); }), geo = mergeGeometries(gs); gs.forEach((g) => g.dispose()); if (!geo) continue;
-      const m = new THREE.Mesh(geo, mat._w ? woundify(mat.clone(), U) : mat); m.castShadow = this.lod < 2 && !!mat._w; m.userData.own = !!mat._w; m.userData.noAO = this.lod > 0; m.matrixAutoUpdate = false; this.baked.add(m);
-    }
-    G.scene.add(this.baked);
-  }
-  unbake() { if (!this.baked) return; G.scene.remove(this.baked); for (const m of this.baked.children) { m.geometry.dispose(); if (m.userData.own) m.material.dispose(); } this.baked = null; this.body.bk = null; for (const n in this.parts) this.parts[n].visible = !(n === 'head' && this.headGone); }
-  dispose() { this.unbake(); G.scene.remove(this.group); this.body.clear(); }
+  dispose() { G.scene.remove(this.group); this.body.clear(); if (this.bb) this.bb.dispose(); }
 }
-const _su = V(), _sf = V(), _sr = V(), _uc = V(), _fc = V(), _uh = V(), _fh = V(), _o = V(), _hq = V();
+const _pp = V(), _su = V(), _sf = V(), _sr = V(), _uc = V(), _fc = V(), _uh = V(), _fh = V(), _o = V(), _hq = V();
 const _HA = new Float64Array(9), _HR = new Float64Array(9), _HD = new Float64Array(3 * 32);
+
+/** Stumpf als Mesh: bei Soldaten genau in der Trennlinie des Stoffs, sonst (Zombies) eine allgemeine Wundfläche am Punkt pos mit Richtung o */
+function stumpf(gelenk, teil, r, pos, o) {
+  if (gelenk) { const q = schnittflaeche(gelenk, teil), m = new THREE.Mesh(q.geo, GORE); m.userData.mitte = q.mitte; m.castShadow = true; return m; }
+  const m = new THREE.Mesh(STUMP, GORE); m.position.copy(pos).addScaledVector(o, r * 0.35); m.quaternion.setFromUnitVectors(_c.set(0, -1, 0), o); m.scale.set(r * 1.12, r * 0.8, r * 1.12);   // etwas vor dem Gelenk: die Hautformen der Zombies enden dort rund
+  m.userData.mitte = m.position; return m;
+}
+/** Teile aus der Liste lodM nehmen, die zu den Gruppen gr gehören */
+const nimm = (lodM, gr) => { const L = []; for (let i = lodM.length - 1; i >= 0; i--) { let o = lodM[i]; while (o && !gr.includes(o)) o = o.parent; if (o) L.unshift(...lodM.splice(i, 1)); } return L; };
 
 /** Kette aus abgetrennten Baugruppen (Arm, Bein, Unterschenkel …) */
 class Limb {
-  constructor(pts, vels, v, groups, frames, r, out) {
+  constructor(pts, vels, v, groups, body, lodM, r, gelenk) {
     this.p = pts; this.o = pts.map((q, i) => q.clone().addScaledVector(v, -H).addScaledVector(i ? vels[i - 1] : v, -H * 0.5)); this.r = r;
     const spin = new THREE.Vector3(rand(-1, 1), rand(-0.6, 1), rand(-1, 1)).multiplyScalar(1.9); this.o.forEach((o, i) => o.addScaledVector(spin, -H * (i - (pts.length - 1) / 2)));
     this.rest = []; for (let i = 0; i < pts.length - 1; i++) this.rest.push(pts[i].distanceTo(pts[i + 1])); this.foot = pts.length > 2 && this.rest[this.rest.length - 1] < 0.2;
-    this.age = 0; this.sleep = false; this.still = 0; this.body = new WoundBody(); this.body.active = true; this.group = new THREE.Group(); this.groups = groups; this.f = groups.map((g) => new THREE.Vector3(0, 0, -1).applyQuaternion(g.quaternion));
-    groups.forEach((g, i) => { this.group.add(g); if (frames[i]) this.body.frames.set(frames[i].name, frames[i]); });
-    const m = new THREE.Mesh(STUMP, GORE); m.scale.set(r, r * 0.55, r); m.rotation.x = Math.PI; groups[0].add(m);
-    G.scene.add(this.group); this.sync(); if (frames[0]) this.body.add(frames[0], pts[0], { r: 0, soak: r * 2.2, run: 0, rate: 1 }); if (G.effects) G.effects.gore.bleed(groups[0], new THREE.Vector3(), new THREE.Vector3(0, 1, 0), 0.5, 2.6, 0);
+    this.age = 0; this.sleep = false; this.still = 0; this.body = body; this.lodM = lodM; this.lod = 0; this.group = new THREE.Group(); this.groups = groups; this.f = groups.map((g) => new THREE.Vector3(0, 0, -1).applyQuaternion(g.quaternion));
+    for (const g of groups) this.group.add(g); const erste = body.frames.get(groups[0].userData.teil); this.bb = new BodyBatch(this.fig = { root: this.group, lodM }, body.extras); body.zeigen(this.bb);
+    const m = stumpf(gelenk, groups[0].userData.teil, r, _a.set(0, 0, 0), UP); groups[0].add(m);
+    G.scene.add(this.group); this.sync(); if (erste) this.body.add(erste, pts[0], { r: 0, soak: r * 2.2, run: 0, rate: 1 }); if (G.effects) G.effects.gore.bleed(groups[0], m.userData.mitte, new THREE.Vector3(0, 1, 0), 0.5, 2.6, 0);
   }
   step(h) {
     const P = this.p, O = this.o, W = G.world; let motion = 0;
@@ -476,17 +488,17 @@ class Limb {
       const u = _uh.subVectors(a, b).normalize(), f = this.f[k]; f.addScaledVector(u, -f.dot(u)); if (f.lengthSq() < 1e-4) f.set(u.z, u.x, u.y); f.normalize(); place(g, a, u, f);
     });
   }
-  dispose() { G.scene.remove(this.group); this.body.clear(); }
+  dispose() { G.scene.remove(this.group); this.body.clear(); this.bb.dispose(); }
 }
 
 /** Starres Einzelstück (Helm): vier Punkte, dreht und kullert frei */
 class RigidPiece {
-  constructor(g, frame, v, cy, r, spin = 9) {
+  constructor(g, body, lodM, v, cy, r, spin = 9) {
     this.g = g; this.r = r * 0.5; this.age = 0; this.sleep = false; this.still = 0; this.group = new THREE.Group(); this.cy = cy; g.updateWorldMatrix(true, false);
     const L = [[0, r, 0], [r * 0.94, -r * 0.33, 0], [-r * 0.47, -r * 0.33, r * 0.82], [-r * 0.47, -r * 0.33, -r * 0.82]].map((a) => new THREE.Vector3(...a)); this.L = L;
     this.p = L.map((l) => l.clone().setY(l.y + cy).applyMatrix4(g.matrixWorld)); const sp = new THREE.Vector3(rand(-spin, spin), rand(-spin, spin) * 0.55, rand(-spin, spin)), c = new THREE.Vector3(0, cy, 0).applyMatrix4(g.matrixWorld);
     this.o = this.p.map((p) => p.clone().addScaledVector(v, -H).addScaledVector(_a.subVectors(p, c).cross(sp).negate(), -H)); this.rest = []; for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) this.rest.push([i, j, this.p[i].distanceTo(this.p[j])]);
-    this.body = new WoundBody(); this.body.active = !!(frame && frame.list.length); if (frame) this.body.frames.set('helmet', frame); this.group.add(g); G.scene.add(this.group);
+    this.body = body; this.lodM = lodM; this.lod = 0; this.group.add(g); G.scene.add(this.group); this.bb = new BodyBatch({ root: this.group, lodM }, body.extras); body.zeigen(this.bb);
   }
   step(h) {
     const P = this.p, O = this.o; let motion = 0; for (let i = 0; i < 4; i++) { const p = P[i], o = O[i], vx = (p.x - o.x) * 0.997, vy = (p.y - o.y) * 0.997, vz = (p.z - o.z) * 0.997; o.copy(p); p.x += vx; p.y += vy - 9.81 * h * h; p.z += vz; motion += vx * vx + vy * vy + vz * vz; }
@@ -497,7 +509,7 @@ class RigidPiece {
     const [a, b, c, d] = this.p; _b.copy(b).add(c).add(d).divideScalar(3); const u = _uh.subVectors(a, _b).normalize(), x = _fh.subVectors(b, _b); x.addScaledVector(u, -x.dot(u)).normalize(); _d.crossVectors(x, u); _m.makeBasis(x, u, _d);
     this.g.quaternion.setFromRotationMatrix(_m); _c.copy(a).add(b).add(c).add(d).multiplyScalar(0.25); this.g.position.copy(_c).addScaledVector(u, -this.cy);
   }
-  dispose() { G.scene.remove(this.group); this.body.clear(); }
+  dispose() { G.scene.remove(this.group); this.body.clear(); this.bb.dispose(); }
 }
 
 export class Ragdolls {
@@ -533,6 +545,15 @@ export class Ragdolls {
     const part = (P[kn].distanceTo(point) < 0.2 || P[ft].distanceTo(point) < 0.25 ? 'shin' : 'thigh') + (s < 0 ? 'L' : 'R'); r.group.updateMatrixWorld(true);
     r.reach = { h: s < 0 ? LHA : RHA, part: part.startsWith('thigh') ? part : 'thigh' + part[4], local: new THREE.Vector3(0, -0.28, -0.06), from: 0.75, until: 9 };
     let t = 0.8; for (let k = 0; k < 6; k++) { t += rand(0.25, 0.6); r.at(t, () => { const u = _c.subVectors(P[NECK], P[PELV]).normalize(); r.vel(Math.random() < 0.7 ? kn : good[1], u.x * 0.6 + rand(-0.25, 0.25), 0.1, u.z * 0.6 + rand(-0.25, 0.25)); r.vel(HEAD, rand(-0.35, 0.35), 0.3, rand(-0.35, 0.35)); r.vel(WST, rand(-0.3, 0.3), 0, rand(-0.3, 0.3)); }); }
+    return r;
+  }
+  /** Druckwelle trifft einen Lebenden: der Oberkörper wird stärker mitgerissen als die Beine, er fliegt ein Stück, schlägt auf und rappelt sich auf */
+  druck(points, vel, kit, soldier, ux, uz, v, hoch) {
+    const r = new Ragdoll(points, vel.clone(), kit, null, soldier), P = r.p, y0 = Math.min(P[LFT].y, P[RFT].y), H0 = Math.max(0.5, P[HEAD].y - y0); this.list.push(r); r.group.visible = false; r.sink = 0.3; r.sinkT = 0.5;
+    r.hold([HEAD, FACE, NECK, LSH, RSH, WST, PACK, FRNT], 0.3, 0.5); const dreh = rand(-1, 1); 
+    for (let i = 0; i < P.length; i++) { const h = Math.max(0, Math.min(1, (P[i].y - y0) / H0)), q = v * (0.45 + 0.7 * h); r.vel(i, ux * q - uz * dreh * h, hoch * (0.85 + rand(0, 0.25)), uz * q + ux * dreh * h); }
+    r.at(0.12, () => { for (const i of [LHA, RHA]) r.vel(i, ux * -1.4, 1.2, uz * -1.4); });   // Arme rudern
+    let t = 1; for (let k = 0; k < 4; k++) { t += rand(0.3, 0.6); r.at(t, () => { r.vel(HEAD, rand(-0.3, 0.3), 0.35, rand(-0.3, 0.3)); r.vel(Math.random() < 0.5 ? LKN : RKN, rand(-0.3, 0.3), 0.3, rand(-0.3, 0.3)); r.vel(Math.random() < 0.5 ? LHA : RHA, rand(-0.5, 0.5), 0.3, rand(-0.5, 0.5)); }); }
     return r;
   }
   release(r) { const i = this.list.indexOf(r); if (i >= 0) { this.list.splice(i, 1); r.dispose(); } }
@@ -571,21 +592,25 @@ export class Ragdolls {
 
   /** Darstellung zwischen zwei Physikschritten interpolieren (ruckelfrei, auch in Zeitlupe) */
   _draw(o) { const k = Math.min(1, this.acc / H), p = o.p; o.rp = o.rp && o.rp.length === p.length ? o.rp : p.map(() => new THREE.Vector3()); for (let i = 0; i < p.length; i++) o.rp[i].lerpVectors(o.o[i], p[i], k); o.p = o.rp; o.sync(); o.p = p; }
+  /** Detailstufe, Sichtkugel und Ruhe (die Knochen eines liegenden Körpers werden nicht mehr gerechnet) */
+  _zeig(o, p, r) {
+    if (!o.bb) return; if (G.camera) { const l = lodFor(G.camera.position.distanceTo(p), G.camera.fov); if (l !== o.lod) { o.lod = l; setLod(o.lodM, l); o.bb.setLod(l); } }
+    o.bb.mitte(p, r); const k = o.bb.skel, still = o.sleep && o.age > 0.4; k.ruht = still ? k.ruht || 1 : 0;
+  }
   update(dt) {
     this.acc = Math.min(this.acc + dt, 0.05);
     while (this.acc >= H) { this.acc -= H; for (const r of this.list) if (!r.sleep) r.step(H); for (const g of this.gibs) if (!g.sleep) g.step(H); }
-    for (let i = this.gibs.length - 1; i >= 0; i--) { const g = this.gibs[i]; g.age += dt; if (!g.sleep || g.age < 0.2) this._draw(g); g.body.update(dt, !g.sleep); if (g.age > 45) { g.dispose(); this.gibs.splice(i, 1); } }
+    for (let i = this.gibs.length - 1; i >= 0; i--) { const g = this.gibs[i]; g.age += dt; if (!g.sleep || g.age < 0.2) this._draw(g); this._zeig(g, g.p[0], 1.3); g.body.update(dt, !g.sleep); if (g.age > 45) { g.dispose(); this.gibs.splice(i, 1); } }
     for (let i = this.list.length - 1; i >= 0; i--) {
       const r = this.list[i]; r.age += dt;
       if (r.events.length) for (let k = r.events.length - 1; k >= 0; k--) if (r.events[k].t <= r.age) { const e = r.events[k]; r.events.splice(k, 1); e.fn(); r.sleep = false; r.still = 0; }
       if (!r.sleep || r.age < 0.2) this._draw(r);
       if (r.live) { if (!r.live.alive) { r.dispose(); this.list.splice(i, 1); } continue; }
       r.body.update(dt, !r.sleep);
-      if (G.camera) { const l = lodFor(G.camera.position.distanceTo(r.p[PELV]), G.camera.fov); if (l !== r.lod) { r.lod = l; r.unbake(); setLod(r.lodM, l); } }
-      if (!r.sleep) r.unbake(); else if (!r.baked && r.age > 1 && !r.events.length) r.bake();
+      this._zeig(r, r.p[PELV], 1.7);
       // Lache: unter der stärksten Blutung; am Kopf größer und schneller
       if (!r.pooled && r.bleeds && G.effects && G.world && (r.sleep || r.age > 2.2)) {
-        r.pooled = 1; const head = r.headDep > 0, c = head ? r.headGone ? r.p[NECK] : r.p[HEAD] : _c.addVectors(r.p[PELV], r.p[NECK]).multiplyScalar(0.5);
+        r.pooled = 1; const head = r.headDep > 0, c = head ? r.p[HEAD] : _c.addVectors(r.p[PELV], r.p[NECK]).multiplyScalar(0.5);
         G.effects.gore.pool(c.x, G.world.groundHeight(c.x, c.z, c.y + 0.3, 0), c.z, (head ? 0.75 : 0.55) + Math.random() * 0.4, head ? 1.3 : 0.9);
         if (r.cut.size > 1) { const k = r.cut.has(LKN) ? LHI : r.cut.has(RKN) ? RHI : r.cut.has(LEL) ? LSH : r.cut.has(REL) ? RSH : PELV, q = r.p[k]; G.effects.gore.pool(q.x, G.world.groundHeight(q.x, q.z, q.y + 0.3, 0), q.z, 0.8 + Math.random() * 0.3, 1.6); }
       }

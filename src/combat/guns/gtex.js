@@ -97,16 +97,83 @@ export function gunNoiseTexture() {
   return GUN_NOISE;
 }
 
+/** Feinstruktur der Oberflächen in echter Größe (eine Kachel = DETAIL_TILE Meter): RG = Steigung (für die Normale), B = Höhe, A = Vertiefung.
+ *  blast = gestrahltes/eloxiertes Metall, poly = genarbter Kunststoff, brush = längs geschliffener Stahl, check = Fischhaut (Rauten),
+ *  stip = grobe Punktnarbung, ribs = waagerechte Rillen (Schaftkappe) */
+export const DETAIL_TILE = 0.032;
+const DETAIL = new Map();
+export function gunDetailTexture(type) {
+  if (DETAIL.has(type)) return DETAIL.get(type);
+  const N = 256, r = rnd(type.length * 977 + type.charCodeAt(0)), h = new Float32Array(N * N);
+  const value = (cx, cy, amp) => {   // kachelbares Wertrauschen mit cx × cy Zellen
+    const g = new Float32Array(cx * cy); for (let i = 0; i < g.length; i++) g[i] = r();
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const fx = x / N * cx, fy = y / N * cy, ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy, sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      const a = g[iy * cx + ix], b = g[iy * cx + (ix + 1) % cx], c = g[((iy + 1) % cy) * cx + ix], d = g[((iy + 1) % cy) * cx + (ix + 1) % cx];
+      h[y * N + x] += (a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy) * amp;
+    }
+  };
+  const cells = (n, fn) => {   // Zellstruktur: Abstand zum nächsten und übernächsten Keim (je Rasterfeld ein Keim)
+    const px = new Float32Array(n * n), py = new Float32Array(n * n); for (let i = 0; i < n * n; i++) { px[i] = 0.12 + r() * 0.76; py[i] = 0.12 + r() * 0.76; }
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const fx = x / N * n, fy = y / N * n, ix = Math.floor(fx), iy = Math.floor(fy); let d1 = 9, d2 = 9;
+      for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) {
+        const k = ((iy + v + n) % n) * n + (ix + u + n) % n, dx = ix + u + px[k] - fx, dy = iy + v + py[k] - fy, q = Math.sqrt(dx * dx + dy * dy);
+        if (q < d1) { d2 = d1; d1 = q; } else if (q < d2) d2 = q;
+      }
+      h[y * N + x] += fn(d1, d2);
+    }
+  };
+  const tri = (v) => 1 - Math.abs((v - Math.floor(v)) * 2 - 1);
+  if (type === 'blast') { value(44, 44, 0.45); value(88, 88, 0.35); value(128, 128, 0.2); }
+  else if (type === 'poly') { cells(30, (a, b) => Math.min(1, (b - a) * 1.9) * 0.8); value(90, 90, 0.2); }
+  else if (type === 'stip') { cells(20, (a) => Math.max(0, 1 - a * a * 2.4)); value(90, 90, 0.1); }
+  else if (type === 'brush') { value(5, 128, 0.5); value(11, 90, 0.35); value(40, 128, 0.15); }
+  else if (type === 'check') for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) h[y * N + x] = Math.min(1, 1.25 * Math.min(tri(x / N * 17 + y / N * 10), tri(x / N * 17 - y / N * 10)));
+  else if (type === 'ribs') for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) h[y * N + x] = Math.min(1, 1.6 * tri(y / N * 14));
+  const d = new Uint8Array(N * N * 4), b8 = (v) => Math.max(0, Math.min(255, Math.round(v)));
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x, gx = (h[y * N + (x + 1) % N] - h[y * N + (x + N - 1) % N]) * 2.4, gy = (h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x]) * 2.4;
+    d[i * 4] = b8(127.5 + gx * 127.5); d[i * 4 + 1] = b8(127.5 + gy * 127.5); d[i * 4 + 2] = b8(h[i] * 255); d[i * 4 + 3] = b8(Math.min(1, h[i] * 1.6) * 255);
+  }
+  const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true;
+  DETAIL.set(type, t); return t;
+}
+
+/** Schriftatlas für Gravuren und aufgemalte Zeichen: jede Beschriftung wird einmal gezeichnet und als Ausschnitt geliefert */
+let ATLAS = null;
+export function markAtlas() {
+  if (ATLAS) return ATLAS;
+  const W = 2048, H = 1024, [c, x] = canvas(W, H), t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  ATLAS = { texture: t, cx: 4, cy: 4, W, H, x, map: new Map() };
+  return ATLAS;
+}
+const PAINT = { engrave: ['rgba(8,8,9,0.82)', 'rgba(205,208,214,0.30)'], white: ['rgba(226,226,220,0.92)', null], red: ['rgba(190,38,28,0.95)', null], light: ['rgba(196,199,204,0.6)', null], yellow: ['rgba(206,176,62,0.92)', null] };
+export function markCell(txt, paint = 'engrave') {
+  const A = markAtlas(), key = paint + '|' + txt;
+  if (A.map.has(key)) return A.map.get(key);
+  const px = 44, font = `600 ${px}px "Helvetica Neue", Arial, sans-serif`, x = A.x; x.font = font;
+  const w = Math.ceil(x.measureText(txt).width) + 10, h = px + 12;
+  if (A.cx + w > A.W) { A.cx = 4; A.cy += h + 4; }
+  if (A.cy + h > A.H) return null;
+  const [dark, lite] = PAINT[paint] || PAINT.engrave; x.textBaseline = 'middle';
+  if (lite) { x.fillStyle = lite; x.fillText(txt, A.cx + 5, A.cy + h / 2 + 2.5); }
+  x.fillStyle = dark; x.fillText(txt, A.cx + 5, A.cy + h / 2);
+  const cell = { u0: A.cx / A.W, u1: (A.cx + w) / A.W, v0: 1 - (A.cy + h) / A.H, v1: 1 - A.cy / A.H, asp: w / h, cap: px * 0.72 / h };
+  A.cx += w + 4; A.texture.needsUpdate = true; A.map.set(key, cell); return cell;
+}
+
 const cache = new Map();
 export function gunTexture(key) {
   if (typeof document === 'undefined') return null;
   if (cache.has(key)) return cache.get(key);
   let t = null;
   if (key === 'wood' || key === 'wood2') t = photoWood({ map: wood(key === 'wood' ? 7 : 11, true) }, key === 'wood' ? 120 : 420);
+  else if (key === 'buche') t = photoWood({ map: wood(31, false) }, 420);
+  else if (key === 'nussbaum' || key === 'nusschk') t = photoWood({ map: wood(23, false) }, 210);
   else if (key === 'walnut') t = photoWood({ map: wood(23, false) }, 700);
   else if (key === 'bake') t = { map: tex(noise(5, 225, 40, 90), 14, 14, true), rough: tex(noise(6, 200, 70, 60), 10, 10) };
-  else if (['gun', 'blk', 'dark', 'grey', 'steel', 'stain', 'stain2', 'nitride', 'anod', 'park'].includes(key)) t = { rough: tex(noise(key.length * 13, 215, 60, 120), 9, 9), bump: tex(noise(3, 128, 50, 0, 128), 60, 60), bumpScale: 0.15 };
-  else if (['fde', 'od', 'olive', 'fde2', 'green', 'rubber', 'rubber2', 'smoke', 'tan', 'hkgreen'].includes(key)) t = { rough: tex(noise(key.length * 17, 225, 40, 40), 9, 9), bump: tex(noise(9, 128, 90, 0, 128), 90, 90), bumpScale: 0.35 };
   cache.set(key, t);
   return t;
 }

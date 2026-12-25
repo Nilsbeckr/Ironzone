@@ -1,10 +1,14 @@
+import { wasserHoehe } from '../world/wasser.js';
+import { takt, fuss, wippen } from './gang.js';
 import * as THREE from 'three';
 import { randomAtt } from '../combat/attachments.js';
-import { G } from '../core/context.js';
-import { Weapon, buildGun, WEAPONS } from '../combat/weapons.js';
+import { G, istEigen } from '../core/context.js';
+import { Weapon, buildGun } from '../combat/weapons.js';
 import { raySphere, rayCapsule } from '../combat/ballistics.js';
 import { angleDiff, clamp, lerp, rand } from '../core/utils.js';
-import { bodyKit, addKit, setLod, lodFor } from './body.js';
+import { figurKit } from './zivil.js';
+import { bodyKit, addKit, setLod, lodFor, handWrist, REST_HAND, HAND_Y } from './body.js';
+import { rightFrame, leftFrame, frameQuat } from './hands.js';
 import { BodyBatch } from './batchbody.js';
 import { WoundBody, woundProfile } from './wounds.js';
 import { ejectState } from '../combat/casings.js';
@@ -20,12 +24,18 @@ const DMG_K = 1.35; // Schaden = DMG_K * Wurzel(Auftreffenergie in J) * Zonenfak
 const UP = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
 let SID = 1;
-const DOWN = new THREE.Vector3(0, -1, 0), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3(), _el = new THREE.Vector3(), _m = new THREE.Matrix4();
+const DOWN = new THREE.Vector3(0, -1, 0), _t = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3(), _el = new THREE.Vector3(), _sh = new THREE.Vector3(), _m = new THREE.Matrix4(), _hq = new THREE.Quaternion(), _qb1 = new THREE.Quaternion(), _qb2 = new THREE.Quaternion();
+const _ax = new THREE.Vector3(), _ay = new THREE.Vector3(), _az = new THREE.Vector3();
 /** Waffenhaltungen relativ zum Anschlag: Versatz x/y/z, Drehung x (Lauf hoch +), y (nach links +), z */
+/** hinterstes Ende der Waffe (m, je Modell einmal gemessen): der Kolben liegt vor der Schulter an */
+const BUTT = new Map(), _box = new THREE.Box3();
+const buttZ = (key, gun) => { if (!BUTT.has(key)) { gun.updateMatrixWorld(true); BUTT.set(key, _box.setFromObject(gun).max.z); } return BUTT.get(key); };
 const POSE = {
-  long: { aim: [0, 0, 0, 0, 0, 0], ads: [-0.045, 0.025, 0.015, 0, 0, 0], low: [-0.02, -0.15, 0.04, -0.66, 0.42, 0.1], run: [-0.1, -0.19, 0.07, -0.42, 0.98, 0.3], load: [-0.03, -0.06, 0.07, 0.3, 0.2, 0.5] },
-  pist: { aim: [0, 0, 0, 0, 0, 0], ads: [-0.03, 0.03, 0, 0, 0, 0], low: [0.0, -0.2, 0.17, -0.75, 0.12, 0], run: [0.02, -0.17, 0.24, -0.5, 0.5, 0.1], load: [0.0, -0.07, 0.16, 0.35, 0.15, 0.4] },
+  long: { aim: [0, 0.05, 0, 0, 0, 0], ads: [-0.075, 0.155, 0.015, 0, 0, 0], low: [-0.02, -0.15, 0.04, -0.66, 0.42, 0.1], run: [-0.1, -0.19, 0.07, -0.42, 0.98, 0.3], load: [-0.03, -0.06, 0.07, 0.3, 0.2, 0.5] },
+  pist: { aim: [0, 0.03, 0, 0, 0, 0], ads: [-0.04, 0.14, 0, 0, 0, 0], low: [0.0, -0.2, 0.17, -0.75, 0.12, 0], run: [0.02, -0.17, 0.24, -0.5, 0.5, 0.1], load: [0.0, -0.07, 0.16, 0.35, 0.15, 0.4] },
 };
+POSE.huefte = { ...POSE.long, aim: [0, 0, 0, 0, 0, 0], ads: [-0.02, 0.03, 0, 0, 0, 0], low: [0, -0.02, 0.02, -0.22, 0.1, 0], run: [-0.02, -0.02, 0.04, -0.2, 0.35, 0.05], load: [-0.02, 0.05, 0.02, 0.12, 0.1, 0.12] };
+POSE.rohr = { ...POSE.long, aim: [0, 0, 0, 0, 0, 0], ads: [-0.015, 0.02, 0, 0, 0, 0], low: [0, -0.02, 0.03, 0.12, 0.08, 0], run: [0, -0.02, 0.04, 0.2, 0.2, 0], load: [0, -0.06, 0.05, 0.1, 0.1, 0.1] };
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 /** Schlüsselposen des Aufstehens nach einem Sturz (der Sturz selbst ist Physik, siehe _fall); up = Zeitpunkt, ab dem aufgestanden wird */
 const DOWN_KEYS = (up) => {
@@ -41,11 +51,13 @@ const DOWN_KEYS = (up) => {
 };
 
 /** Schrittgeometrie: Absenkung der Hüfte beim Gehen/Laufen (m) und Aufteilung der Standphase vor/hinter der Hüfte (Füße setzen unter dem Körper auf, nicht weit davor) */
-export const GAIT = { drop0: 0.004, dropR: 0.008, dropRun: 0.008, front: 0.74, back: 1.24, crouchLift: 0.09 };   // crouchLift: geduckt gehen = tief gebeugte Knie, nicht auf Knien rutschen
+const _gf = [0, 0, 0];
+export const GAIT = { crouchLift: 0.09 };   // crouchLift: geduckt gehen = tief gebeugte Knie, nicht auf Knien rutschen
 export class Soldier {
   constructor(team, name, isPlayer = false, look = null) {
     this.id = SID++;
     this.team = team; this.name = name; this.isPlayer = isPlayer;
+    this.figur = look && look.figur ? look : null; if (this.figur) look = 1;   // Kampagne: eigene Figur { figur, v } (zivil.js)
     this.look = look ?? (team > 1 ? team % 2 : team);   // Uniform (0 = Blau, 1 = Rot); im Battle Royale unabhängig vom Team
     this.medkits = 0; this.armor = 0; this.healT = 0;
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3();
@@ -62,8 +74,8 @@ export class Soldier {
     this.gait = Math.random(); this.gw = 0; this.accX = this.accZ = 0; this.down = null; this.stagger = 0;
     this.hr = { x: 0, y: 0, z: 0, n: 0, d: 0, vx: 0, vy: 0, vz: 0, vn: 0, vd: 0 };   // Federn der Trefferreaktion: Rumpf neigen/drehen/kippen, Kopf, Einsacken
     this.buildModel();
-    this.bb = new BodyBatch(this);   // Performance: Körper als wenige zusammengefasste Meshes zeichnen (siehe batchbody.js)
-    this.wounds.onBind = () => this.bb.block('wound'); this.wounds.onClear = () => this.bb.unblock('wound');
+    this.bb = new BodyBatch(this, this.wounds.extras);   // Performance: Körper als wenige zusammengefasste Meshes zeichnen (siehe batchbody.js)
+    this.wounds.zeigen(this.bb);
     this.hb = { head: new THREE.Vector3(), neck: new THREE.Vector3(), pelv: new THREE.Vector3(), pts: [] };
     this.muzzleWorld = new THREE.Vector3();
   }
@@ -76,28 +88,30 @@ export class Soldier {
 
   // ---------------------------------------------------------------- Modell
   buildModel() {
-    const tone = this.id % 7 === 0 ? 2 : this.id % 3 === 0 ? 1 : 0, kit = this.kit = this.makeKit ? this.makeKit() : bodyKit(this.look, this.look < 2 && this.team < 2 ? this.team : -1, tone, this.id % 3 === 1);   // makeKit: eigener Körper (Zombies)
-    this.lodM = []; this.lod = 0;
+    const tone = this.id % 7 === 0 ? 2 : this.id % 5 === 0 ? 4 : this.id % 3 === 0 ? 1 : this.id % 8 === 2 ? 3 : 0, kit = this.kit = this.makeKit ? this.makeKit() : this.figur ? figurKit(this.figur) : bodyKit(this.look, this.look < 2 && this.team < 2 ? (istEigen(this.team) ? 0 : 1) : -1, tone, this.id % 3 === 1, this.id % 4 === 2);   // makeKit: eigener Körper (Zombies)
+    this.lodM = []; this.lod = 0;   // jede Gruppe trägt ihren Namen (userData.teil), danach findet batchbody.js den Knochen
     const grp = (parent, x, y, z, list) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); if (list) this.lodM.push(...addKit(g, list)); return g; };
     const root = this.root = new THREE.Group();
-    const hips = this.hips = grp(root, 0, HIP_H.stand, 0, kit.hips), spine = this.spine = grp(hips, 0, 0.08, 0, kit.chest), neck = this.neck = grp(spine, 0, 0.54, 0, kit.headAll);
+    const hips = this.hips = grp(root, 0, HIP_H.stand, 0, kit.hips), spine = this.spine = grp(hips, 0, 0.08, 0, kit.chest), neck = this.neck = grp(spine, 0, 0.525, 0, kit.head), helmet = grp(neck, 0, 0, 0, kit.helmet);
     this.aim = grp(spine, 0, 0.44, 0); this.arms = []; this.legs = [];
     for (const s of [-1, 1]) {
-      const thigh = grp(hips, s * 0.1, -0.02, 0, s < 0 ? kit.thighL : kit.thighR), knee = grp(thigh, 0, -0.45, 0, kit.shin), foot = grp(knee, 0, -0.44, 0, kit.foot);
+      const thigh = grp(hips, s * 0.1, -0.02, 0, s < 0 ? kit.thighL : kit.thighR), knee = grp(thigh, 0, -0.45, 0, kit.shin || (s < 0 ? kit.shinL : kit.shinR)), foot = grp(knee, 0, -0.44, 0, kit.foot || (s < 0 ? kit.footL : kit.footR));
       thigh.rotation.order = 'ZYX'; this.legs.push({ thigh, knee, foot, s });
     }
-    for (const s of [-1, 1]) { const k = s < 0 ? 'L' : 'R'; this.arms.push({ s, up: grp(this.aim, s * 0.22, 0, 0.02, kit['arm' + k]), fore: grp(this.aim, s * 0.25, -0.2, -0.1, kit['fore' + k]) }); }
+    for (const s of [-1, 1]) { const k = s < 0 ? 'L' : 'R'; this.arms.push({ s, up: grp(this.aim, s * 0.205, 0, 0.02, kit['arm' + k]), fore: grp(this.aim, s * 0.25, -0.2, -0.1, kit['fore' + k]) }); }
+    for (const A of this.arms) { A.hand = grp(A.fore, 0, HAND_Y, 0); A.hand.quaternion.copy(REST_HAND[A.s < 0 ? 0 : 1]); A.hand.userData.teil = A.s < 0 ? 'handL' : 'handR'; }
+    if (kit.handL) for (const A of this.arms) this._setHand(A, 'locker');
     // Marker für Trefferzonen & Ragdoll (Reihenfolge = Ragdoll-Indizes)
     const mk = (parent, x, y, z) => { const o = new THREE.Object3D(); o.position.set(x, y, z); parent.add(o); return o; };
     this.mHead = mk(neck, 0, 0.15, 0); this.mNeck = mk(spine, 0, 0.52, 0); this.mPelv = mk(hips, 0, 0, 0);
-    this.mLSh = mk(this.aim, -0.22, 0, 0.02); this.mRSh = mk(this.aim, 0.22, 0, 0.02);
+    this.mLSh = mk(this.aim, -0.205, 0, 0.02); this.mRSh = mk(this.aim, 0.205, 0, 0.02);
     this.mLEl = mk(this.aim, -0.25, -0.2, -0.1); this.mREl = mk(this.aim, 0.25, -0.2, -0.1);
     this.mLHa = mk(this.aim, -0.05, -0.05, -0.4); this.mRHa = mk(this.aim, 0.12, -0.08, -0.25);
     const L = this.legs;
     this.markers = [this.mHead, this.mNeck, this.mPelv, this.mLSh, this.mRSh, this.mLEl, this.mREl, this.mLHa, this.mRHa, L[0].thigh, L[1].thigh, L[0].knee, L[1].knee, L[0].foot, L[1].foot,
       mk(spine, 0, 0, 0), mk(neck, 0, 0.15, -0.12), mk(L[0].foot, 0, -0.012, -0.17), mk(L[1].foot, 0, -0.012, -0.17), mk(spine, 0, 0.3, 0.25), mk(spine, 0, 0.24, -0.14)];
     // Baugruppen, die Wunden tragen können
-    for (const [n, g] of [['hips', hips], ['chest', spine], ['head', neck], ['armL', this.arms[0].up], ['foreL', this.arms[0].fore], ['armR', this.arms[1].up], ['foreR', this.arms[1].fore], ['thighL', L[0].thigh], ['thighR', L[1].thigh], ['shinL', L[0].knee], ['shinR', L[1].knee], ['footL', L[0].foot], ['footR', L[1].foot]]) this.wounds.frame(n, g);
+    for (const [n, g] of [['hips', hips], ['chest', spine], ['head', neck], ['armL', this.arms[0].up], ['foreL', this.arms[0].fore], ['armR', this.arms[1].up], ['foreR', this.arms[1].fore], ['thighL', L[0].thigh], ['thighR', L[1].thigh], ['shinL', L[0].knee], ['shinR', L[1].knee], ['footL', L[0].foot], ['footR', L[1].foot], ['helmet', helmet]]) { this.wounds.frame(n, g); g.userData.teil = n; }
     // Baugruppen des Ragdolls -> Gruppen des Soldaten (Eltern vor Kindern); Ruhelage merken
     const A = this.arms; this.bones = [['hips', hips], ['chest', spine], ['head', neck], ['thighL', L[0].thigh], ['shinL', L[0].knee], ['footL', L[0].foot], ['thighR', L[1].thigh], ['shinR', L[1].knee], ['footR', L[1].foot], ['armL', A[0].up], ['foreL', A[0].fore], ['armR', A[1].up], ['foreR', A[1].fore]]
       .map(([n, g]) => ({ n, g, rest: g.position.clone(), q: new THREE.Quaternion(), p: new THREE.Vector3() }));
@@ -105,26 +119,42 @@ export class Soldier {
     root.visible = false;
   }
 
+  /** Hand in einer anderen Griffhaltung einsetzen (Geometrie tauschen) */
+  _setHand(A, form) {
+    if (A.form === form) return false; A.form = form;
+    for (const m of [...A.hand.children]) { A.hand.remove(m); this.lodM.splice(this.lodM.indexOf(m), 1); }
+    this.lodM.push(...addKit(A.hand, this.kit['hand' + (A.s < 0 ? 'L' : 'R') + form])); A.w = handWrist(form, A.s, new THREE.Vector3()); return true;
+  }
   /** Waffe in die Hände legen; die Arme folgen ihr pro Bild (_holdGun) */
   attachGun() {
     if (this.gun) this.aim.remove(this.gun);
     const def = this.weapon.def, gun = this.gun = buildGun(this.weapon), ud = gun.userData, pistol = def.model === 'pistol' || def.model === 'revolver';
-    this.gunHome = new THREE.Vector3(pistol ? 0.06 : 0.15, pistol ? -0.02 : -0.06, pistol ? -0.48 : -0.31); this.pose = pistol ? POSE.pist : POSE.long;
-    if (def.launcher) this.gunHome.set(0.12, -0.15, -0.14);   // Werfer liegt auf der rechten Schulter, Visier vor dem Auge
+    this.gunHome = new THREE.Vector3(pistol ? 0.06 : 0.15, pistol ? -0.02 : -0.06, pistol ? -0.55 : -0.345); this.pose = pistol ? POSE.pist : POSE.long;
+    if (!pistol && !def.launcher && !def.melee) this.gunHome.z = Math.min(-0.3, -0.115 - buttZ(def.mesh || def.model, gun));   // Kolben an der Schulter: so bleibt der Schießarm offen und das Handgelenk gerade
+    if (def.launcher) { this.gunHome.set(0.19, 0.035, -0.34); this.pose = POSE.rohr; }   // Werfer liegt auf der rechten Schulter, Visier vor dem Auge
     if (def.melee) { this.gunHome.set(0.17, -0.3, -0.33); this.pose = POSE.pist; }
-    this.gp = this.gp || [0, 0, 0, 0, 0, 0]; this.magAt = ud.magWell ? ud.magWell.clone().add(_v.set(0, -0.07, 0.01)) : ud.grip.clone().lerp(ud.fore, 0.4).add(_v.set(0, -0.05, 0));
-    // Stützhand: unter dem Vorderschaft (Waffe liegt auf der Hand), nicht seitlich darüber; Kurzwaffe und Senkrechtgriff werden umfasst
-    this.foreAt = ud.fore ? ud.fore.clone() : null; if (this.foreAt && !pistol && !def.melee && ud.foreKind !== 'griff') { this.foreAt.y -= 0.042; this.foreAt.z += 0.035; }
+    this.blade = def.melee ? 0.3 : def.anlauf ? 0.3 : def.launcher ? 0.25 : pistol ? 0.12 : 0.5;   // Schützenstellung: linke Schulter vorn, so erreicht die Stützhand den Handschutz und der Schießarm bleibt offen
+    if (def.anlauf) { this.gunHome.set(0.2, -0.4, -0.16); this.pose = POSE.huefte; }   // Sechsläufiges MG: an der Hüfte geführt
+    this.gp = this.gp || [0, 0, 0, 0, 0, 0]; this.eyeUp = def.launcher || def.melee || def.anlauf || ud.sightY == null ? 0 : 0.1 - ud.sightY;   // hohe und tiefe Visiere: im Anschlag liegt immer die Visierlinie vor dem Auge
+    this.magAt = ud.magWell ? ud.magWell.clone().add(_v.set(0, -0.07, 0.01)) : ud.grip.clone().lerp(ud.fore, 0.4).add(_v.set(0, -0.05, 0));
+    // Hände: dieselben Griffstellen wie in der Ego-Ansicht (hands.js) – die Handfläche liegt am Griff an, die Finger umschließen ihn; der Unterarm führt zum Handgelenk
+    if (this.kit.handL) {
+      const [L, R] = this.arms, a = this._setHand(R, def.melee ? 'faust' : pistol ? 'kurz' : 'griff'), b = this._setHand(L, def.melee ? 'locker' : pistol ? 'um' : ud.foreKind === 'griff' || ud.foreKind === 'trag' ? 'senkrecht' : 'unter'); if ((a || b) && this.bb) this.bb.build();
+      const set = (A, F) => { if (!F) { A.hq = null; return; } A.hq = frameQuat(F.x, F.y).clone(); A.hw = A.w.clone().applyQuaternion(A.hq).add(F.o); };
+      set(R, rightFrame(ud, def.model)); set(L, def.melee || !ud.fore ? null : leftFrame(ud, def.model));
+    }
     this.aim.add(gun); this._holdGun(0, 1, 0, 0);
   }
 
   /** Waffe je nach Lage halten (Anschlag, gesenkt, Sprint, Nachladen) und beide Arme per Zwei-Gelenk-IK an Griff und Vorderschaft führen */
   _holdGun(dt, ready, spr, bob) {
     const g = this.gun, W = this.weapon; if (!g || !W) return;
+    if (g.userData.rohre) { const w = W.spin * dt * 35; for (const m of g.userData.rohre) m.rotation.z -= w; if (G.audio && !this.isPlayer && (W.spin > 0 || this._mot)) { this._mot = W.spin > 0; G.audio.motor(this.name || this, this.pos, W.spin); } }   // drehende Läufe
     const P = this.pose, G6 = this.gp, rl = W.reloading, k = 1 - Math.exp(-dt * (ready > 0.5 ? 13 : 7)), ud = g.userData;
-    for (let i = 0; i < 6; i++) { let v = lerp(P.low[i], lerp(P.aim[i], P.ads[i], this.adsT), ready); v = lerp(v, P.run[i], spr); if (rl) v = lerp(v, P.load[i], 1 - spr * 0.5); if (dt === 0) G6[i] = v; else G6[i] += (v - G6[i]) * k; }
+    for (let i = 0; i < 6; i++) { let v = lerp(P.low[i], lerp(P.aim[i], P.ads[i] + (i === 1 ? this.eyeUp : 0), this.adsT), ready); v = lerp(v, P.run[i], spr); if (rl) v = lerp(v, P.load[i], 1 - spr * 0.5); if (dt === 0) G6[i] = v; else G6[i] += (v - G6[i]) * k; }
     this.kick = (this.kick || 0) * Math.exp(-dt * 16); const kk = Math.min(1.6, this.kick), H = this.gunHome;
     g.position.set(H.x + G6[0] + bob * 0.006, H.y + G6[1] - Math.abs(bob) * 0.012, H.z + G6[2] + kk * 0.018); g.rotation.set(G6[3] + kk * 0.03 + bob * 0.015, G6[4] + bob * 0.02, G6[5] + bob * 0.02);
+    if (P === POSE.long && this.bl) { const b = this.bl; g.position.x += (0.09 * Math.sin(b) - 0.14 * (1 - Math.cos(b))) * (1 - this.adsT); g.position.z += 0.14 * Math.sin(b) + 0.09 * (1 - Math.cos(b)); }   // Schulterbeuge wandert mit der Brust
     const melee = W.def.melee;
     if (melee && this.stabT) {   // Stich: kurz ausholen, dann Klinge nach vorn-oben in den Gegner stoßen und zurückziehen
       const u = (G.time - this.stabT) / 0.42;
@@ -132,13 +162,16 @@ export class Soldier {
         g.position.z += back * 0.08 - th * 0.4; g.position.y += th * 0.23 - back * 0.03; g.position.x -= th * 0.07; g.rotation.x += th * 0.45 - back * 0.2; }
     }
     g.updateMatrix();
+    // Reichweite: kommt die Stützhand nicht bis zum Vorderschaft, schiebt sich zuerst die Schulter vor, dann zieht der Soldat die Waffe näher heran
+    this.reach = 0; const La = this.arms[0];
+    if (La.hw && !melee && !rl) { _t.copy(La.hw).applyMatrix4(g.matrix); _d.subVectors(_t, this.mLSh.position); const L = _d.length(); let over = L - 0.525; if (this.slide) this.slide = 0; if (over > 0) { this.slide = La.form === 'unter' ? Math.min(0.07, over) : 0; over -= this.slide; this.reach = Math.min(0.035, Math.max(0, over)); if (over > this.reach) { g.position.addScaledVector(_d, -(over - this.reach) / L); g.updateMatrix(); } } }
     // linke Hand: beim Nachladen Magazin -> Magazintasche -> Magazin -> Vorderschaft
     for (let i = 0; i < 2; i++) {
       const A = this.arms[i];
-      if (i) _t.copy(ud.grip).applyMatrix4(g.matrix);
+      if (i) _t.copy(A.hw || ud.grip).applyMatrix4(g.matrix);
       else {
         if (melee) _t.set(-0.17 + G6[0] * 0.3, -0.24 + G6[1] * 0.5, -0.27 + G6[2] * 0.4);   // Messer: linke Hand frei als Deckung vor der Brust
-        else _t.copy(this.foreAt || ud.fore).applyMatrix4(g.matrix);
+        else { _t.copy(A.hw || ud.fore); if (this.slide) _t.z += this.slide; _t.applyMatrix4(g.matrix); }   // lange Handschütze fasst der Soldat etwas weiter hinten
         if (rl && !melee) {
           const u = 1 - W.reloadT / (W.reloadTotal || 1), shell = W.shellMode, m = _d.copy(this.magAt).applyMatrix4(g.matrix), pouch = _p.set(-0.1, -0.36, -0.2);
           if (shell) _t.copy(pouch).lerp(m, smooth(0.2, 0.75, u));
@@ -146,13 +179,20 @@ export class Soldier {
         }
         if (!this._lh) this._lh = _t.clone(); else if (dt > 0) _t.copy(this._lh.lerp(_t, 1 - Math.exp(-dt * 24))); else this._lh.copy(_t);
       }
-      const s = A.s, a = 0.29, b = 0.27, sh = (i ? this.mRSh : this.mLSh).position; _d.subVectors(_t, sh); let L = _d.length() || 1; _d.divideScalar(L); L = clamp(L, 0.12, (a + b) * 0.998);
-      const cA = clamp((a * a + L * L - b * b) / (2 * a * L), -1, 1); _p.set(s * 0.55, -1, 0.25); _p.addScaledVector(_d, -_p.dot(_d)).normalize();
+      const s = A.s, a = 0.29, b = A.hw ? -HAND_Y : 0.27, sh = _sh.copy((i ? this.mRSh : this.mLSh).position); _d.subVectors(_t, sh); let L = _d.length() || 1; _d.divideScalar(L); if (!i && this.reach) { sh.addScaledVector(_d, this.reach); L -= this.reach; } L = clamp(L, 0.12, (a + b) * 0.998);
+      const cA = clamp((a * a + L * L - b * b) / (2 * a * L), -1, 1); _p.set(s * (i ? 0.95 : 0.6), -1, 0.25); _p.addScaledVector(_d, -_p.dot(_d)).normalize();
       _el.copy(sh).addScaledVector(_d, a * cA).addScaledVector(_p, a * Math.sqrt(1 - cA * cA)); _t.copy(sh).addScaledVector(_d, L);
-      A.up.position.copy(sh); A.up.quaternion.setFromUnitVectors(DOWN, _p.subVectors(_el, sh).normalize());
-      A.fore.position.copy(_el); A.fore.quaternion.setFromUnitVectors(DOWN, _p.subVectors(_t, _el).normalize());
+      this._armLage(A, sh, _el, _t, _p);
       (i ? this.mREl : this.mLEl).position.copy(_el); (i ? this.mRHa : this.mLHa).position.copy(_t);
+      // Hand am Griff ausrichten; löst sie sich (Nachladen, freie Hand), folgt sie locker dem Unterarm
+      const free = i ? 0 : melee || !A.hq ? 1 : rl ? 0.65 : 0; A.free = dt === 0 ? free : (A.free ?? free) + (free - (A.free ?? free)) * (1 - Math.exp(-dt * 14));
+      if (A.hq) { _hq.copy(A.fore.quaternion).invert().multiply(g.quaternion).multiply(A.hq); A.hand.quaternion.copy(_hq).slerp(REST_HAND[i], A.free); } else A.hand.quaternion.copy(REST_HAND[i]);
     }
+  }
+
+  /** Ober- und Unterarm als Scharnier ausrichten (alles im Schulterraum): sh/el/ha = Schulter, Ellbogen, Hand, pol = Richtung, in die der Ellbogen zeigt. Beide Teile drehen sich um dieselbe Achse, der Ärmel verdrillt sich nicht */
+  _armLage(A, sh, el, ha, pol) {
+    for (const [g, a, b] of [[A.up, sh, el], [A.fore, el, ha]]) { _ay.subVectors(a, b).normalize(); _az.copy(pol).addScaledVector(_ay, -pol.dot(_ay)).normalize(); _ax.crossVectors(_ay, _az); g.position.copy(a); g.quaternion.setFromRotationMatrix(_m.makeBasis(_ax, _ay, _az)); }
   }
 
   setWeapon(i) {
@@ -165,7 +205,7 @@ export class Soldier {
 
   // ---------------------------------------------------------------- Lebenszyklus
   spawn(x, z, yaw) {
-    const y = G.world.groundHeight(x, z, G.world.heightAt(x, z) + 1.0);
+    const y = G.world.groundHeight(x, z, Math.max(G.world.heightAt(x, z) + 1.0, G.nav ? G.nav.hoehe(x, z) + 0.4 : -99));   // auf Mauerkronen, Brücken und Decks: oben stehen, nicht darunter
     this.pos.set(x, y + 0.05, z); this.vel.set(0, 0, 0);
     this.yaw = yaw; this.pitch = 0;
     this.alive = true; this.health = 100; this.stance = 'stand'; this.hipH = HIP_H.stand; this.hipV = 0; this.lean = 0; this.leanT = 0; this.cy = yaw; this.feet = null; this.gw = 0; this.ready = 0; this.kick = 0; this.tired = 0;
@@ -174,7 +214,7 @@ export class Soldier {
     for (const k in this.hr) this.hr[k] = 0;
     // Aufsätze: Spieler aus der Waffenkammer, Bots zufällig und plausibel (nur Hauptwaffe)
     const att = (id) => (this.att ? this.att[id] : this.isPlayer ? null : id === this.loadout ? randomAtt(id) : null);
-    const sec = this.secondary === null && !this.isPlayer ? null : this.secondary || 'pistole';   // null: im Gefechtsmenü keine Seitenwaffe gewählt
+    const sec = this.secondary === 'keine' || (this.secondary === null && !this.isPlayer) ? null : this.secondary || 'pistole';   // null: im Gefechtsmenü keine Seitenwaffe gewählt; 'keine': Battle Royale, nur das Messer
     this.weapons = [this.loadout ? new Weapon(this.loadout, att(this.loadout)) : null, sec ? new Weapon(sec, att(sec)) : null];
     if (this.isPlayer) this.weapons.push(this.heavy ? new Weapon(this.heavy) : null, new Weapon('messer'));   // Platz 3: Werfer, Platz 4: Messer
     else if (!sec) this.weapons.push(null, new Weapon('messer'));   // Bot ohne Seitenwaffe: Messer auf Platz 4 (ohne Hauptwaffe seine einzige Waffe)
@@ -247,7 +287,7 @@ export class Soldier {
       const c = G.world.ceilingAt(this.pos.x, this.pos.z, this.pos.y + 0.2);
       if (this.pos.y + H > c) { this.pos.y = c - H; this.vel.y = 0; }
     }
-    if (this.pos.y < (G.map.waterLevel ?? -99) - 1.2) this.damage(200, null, { weapon: 'Ertrunken' });
+    if (this.pos.y < wasserHoehe(this.pos.x, this.pos.z) - 1.2) this.damage(200, null, { weapon: 'Ertrunken' });
   }
 
   // ---------------------------------------------------------------- Animation
@@ -256,7 +296,6 @@ export class Soldier {
   animate(dt) {
     const st = this.stance, sp = Math.hypot(this.vel.x, this.vel.z), TAU = Math.PI * 2, damp = (a, b, k) => a + (b - a) * (1 - Math.exp(-k * dt)), D = this.down ? this._downPose(dt) : null, near = G.camera && G.camera.position.distanceToSquared(this.pos) < 45 * 45;
     if (G.camera && !this.isPlayer) { const l = lodFor(G.camera.position.distanceTo(this.pos), G.camera.fov); if (l !== this.lod) { this.lod = l; setLod(this.lodM, l); this.bb.setLod(l); } }
-    this.bb.update();
     for (let i = 0, n = Math.max(1, Math.ceil(dt / 0.017)); i < n; i++) { this.hipV = (this.hipV || 0) + ((HIP_H[st] - this.hipH) * 95 - (this.hipV || 0) * 18) * dt / n; this.hipH += this.hipV * dt / n; }
     const B = this.brain, alert = this.isPlayer || this.ads || this.suppression > 0.15 || (B && (B.mode === 'combat' || B.target || B.alert)) || G.time - this.lastThreatTime < 4 || G.time - this.lastHurt < 4 || G.time - (this._shot ?? -9) < 3;
     this.ready = damp(this.ready || 0, alert ? 1 : 0, alert ? 13 : 3); this.tired = damp(this.tired || 0, this.sprinting ? 1 : 0, this.sprinting ? 0.35 : 0.12);
@@ -271,36 +310,41 @@ export class Soldier {
     if (this.onGround && this._air) h.vd += clamp(-(this._vy || 0) * 0.45, 0, 2.6);   // Landung federt
     this._air = !this.onGround; this._vy = this.vel.y;
     // --- Schrittzyklus
-    const c = Math.cos(this.yaw), sn = Math.sin(this.yaw), vf = -sn * this.vel.x - c * this.vel.z, vr = c * this.vel.x - sn * this.vel.z, run = clamp((sp - 1.6) / 2.6, 0, 1), spr = this.sprinting ? 1 : 0, limp = this.legWound > G.time ? 1 : 0;
-    const f = 0.74 + 0.165 * sp, duty = Math.max(0.24, Math.min(lerp(0.62, 0.36, clamp((sp - 1) / 3.5, 0, 1)), 0.88 * f / Math.max(sp, 0.3))), A = Math.min(0.46, sp / f * duty * 0.5), g0 = this.gait;
-    this.gait = (this.gait + dt * f * (sp > 0.15 ? 1 : 0)) % 1;
+    const c = Math.cos(this.yaw), sn = Math.sin(this.yaw), vf = -sn * this.vel.x - c * this.vel.z, vr = c * this.vel.x - sn * this.vel.z, run = clamp((sp - 1.6) / 2.6, 0, 1), spr = this.sprinting && st !== 'prone' ? 1 : 0, limp = this.legWound > G.time ? 1 : 0;
+    const Gt = takt(sp, crouch, this._takt || (this._takt = {})), duty = Gt.duty, g0 = this.gait;
+    const ang0 = sp > 0.2 ? Math.atan2(vr, vf) : (this._ang || 0); this.rev = Math.abs(ang0) > (this.rev ? 1.65 : 1.95);   // rückwärts: derselbe Schritt, zeitlich rückwärts
+    this.gait = (this.gait + dt * Gt.f * (sp > 0.15 ? 1 : 0) * (this.rev ? -1 : 1) + 1) % 1;
     const walk = this.onGround && sp > (this.feet ? 0.32 : 0.2), step = near && prone < 0.4 && !D && this.onGround && dt > 0;
     if (!walk && step && !this.feet && this._ft) { this._plant(c, sn); this.gw = 0; } if (!step || this.gw > 0.96) this.feet = null;
     this.gw = damp(this.gw, walk ? 1 : 0, 11); const gw = this.gw, g = this.gait, F = this.feet; if (F) this._stepFeet(dt, c, sn, crouch, gw);
     const spine0 = angleDiff(this.yaw, this.cy = this.yaw + clamp(angleDiff(this.yaw, (this.cy ?? this.yaw)) * Math.exp(-dt * (this.ready > 0.5 ? 15 : 6.5)), -0.65, 0.65));   // Brust folgt dem Blick verzögert
-    const ang = sp > 0.2 ? Math.atan2(vr, vf) : (this._ang || 0); this._ang = ang;
-    const twist = Math.abs(ang) > 1.75 ? ang - Math.sign(ang) * Math.PI : ang; this.hipYaw = damp(this.hipYaw || 0, -clamp(twist, -1.0, 1.0) * 0.6 * gw + (F ? clamp((angleDiff(this.yaw, F[0].a) + angleDiff(this.yaw, F[1].a)) / 2, -0.8, 0.8) * (1 - gw) : 0), F && gw < 0.5 ? 14 : 9);
+    const ang = this._ang = ang0;
+    const twist = this.rev ? ang - Math.sign(ang) * Math.PI : ang; this.hipYaw = damp(this.hipYaw || 0, -clamp(twist * 0.55, -0.82, 0.82) * gw + (F ? clamp((angleDiff(this.yaw, F[0].a) + angleDiff(this.yaw, F[1].a)) / 2, -0.8, 0.8) * (1 - gw) : 0), F && gw < 0.5 ? 14 : 9);
     this.accX = damp(this.accX, dt > 0 ? clamp((vf - (this._vf || 0)) / dt, -12, 12) : 0, 6); this._vf = vf;
-    const mid = g - duty / 2, bobA = lerp(-0.016, 0.04, clamp((sp - 1.5) / 2, 0, 1)) * gw, limpDip = limp * gw * 0.045 * Math.max(0, Math.cos(TAU * (mid + (this.limpSide > 0 ? 0.5 : 0))));
+    const mid = g - duty / 2, limpDip = limp * gw * 0.045 * Math.max(0, Math.cos(TAU * (mid + (this.limpSide > 0 ? 0.5 : 0))));
     const now = G.time + this.id * 7.3, idle = (1 - gw) * (1 - prone), sway = Math.sin(now * 0.47) * 0.6 + Math.sin(now * 0.21 + 2) * 0.4, breath = Math.sin(now * (1.5 + this.tired * 1.6)) * (0.35 + this.tired);
-    const rd = this.ready; let hy = this.hipH + crouch * gw * GAIT.crouchLift - (0.012 * rd - 0.02 * (1 - rd) * (1 - crouch) + (GAIT.drop0 + GAIT.dropR * rd) * gw + GAIT.dropRun * run * gw) * (1 - prone) - Math.cos(TAU * 2 * mid) * bobA * (1 - crouch * 0.5) - Math.max(0, h.d) * 0.32 * (1 - prone) - limpDip;
-    const lead = (0.03 + 0.07 * run + 0.15 * spr) * gw * Math.max(-0.5, Math.cos(ang)) + clamp(this.accX * 0.012, -0.12, 0.14), Cg = Math.cos(TAU * g);
-    this.hips.rotation.set(-prone * (Math.PI / 2 - 0.08) - lead * 0.35 * (1 - prone), this.hipYaw - Cg * (0.06 + 0.06 * run) * gw * (1 - prone), (-Math.cos(TAU * mid) * 0.045 * gw + h.z * 0.25 + sway * 0.028 * idle) * (1 - prone));
+    const rd = this.ready; let hy = this.hipH + crouch * gw * GAIT.crouchLift - (0.012 * rd - 0.02 * (1 - rd) * (1 - crouch)) * (1 - prone) * (1 - gw * 0.8) + wippen(g, Gt) * gw * (1 - prone) * (1 - crouch * 0.6) - Math.max(0, h.d) * 0.32 * (1 - prone) - limpDip;
+    const bl = this.bl = damp(this.bl ?? 0, (this.weapon ? this.blade || 0 : 0) * lerp(0.45, 1, rd) * (1 - spr * 0.8) * (1 - prone * 0.75) * (D ? 1 - D.w : 1), 9);
+    const lead = (0.03 + 0.1 * run + 0.12 * spr) * gw * Math.max(-0.5, Math.cos(ang)) + clamp(this.accX * 0.012, -0.12, 0.14), Cg = Math.cos(TAU * g);
+    this.hips.rotation.set(-prone * (Math.PI / 2 - 0.08) - lead * 0.35 * (1 - prone), this.hipYaw - bl * 0.35 * (1 - gw) * (1 - prone) - Cg * (0.06 + 0.06 * run) * gw * (1 - prone), (-Math.cos(TAU * mid) * 0.045 * gw + h.z * 0.25 + sway * 0.028 * idle) * (1 - prone));
     this.hips.position.set(Math.cos(TAU * mid) * -0.018 * gw * (1 - run * 0.5) + sway * 0.022 * idle, hy - Math.abs(sway) * 0.006 * idle, Math.sin(now * 0.33) * 0.008 * idle);
     // --- Füße: Zielpunkte im Wurzelsystem (x rechts, z hinten)
-    const T = this._ft || (this._ft = [new THREE.Vector3(), new THREE.Vector3()]), pit = this._fp || (this._fp = [0, 0]), base = 0.058, dX = Math.sin(ang), dZ = -Math.cos(ang), lift = lerp(0.07, 0.36, clamp((sp - 1.2) / 5, 0, 1)) * (1 - crouch * 0.45), toe = lerp(0.07, 0.14, run);
+    const T = this._ft || (this._ft = [new THREE.Vector3(), new THREE.Vector3()]), pit = this._fp || (this._fp = [0, 0]), base = 0.058, sg = this.rev ? -1 : 1, D2 = this._gd || (this._gd = { x: 0, z: -1 });
+    D2.x = damp(D2.x, Math.sin(ang) * sg, 14); D2.z = damp(D2.z, -Math.cos(ang) * sg, 14); const dX = D2.x, dZ = D2.z, quer = Math.abs(Math.sin(ang + this.hipYaw)), heben = 1 - 0.35 * quer - (this.rev ? 0.35 : 0);
     let low = 0;
     for (let i = 0; i < 2; i++) {
-      const s = i ? 1 : -1, ph = (g + i * 0.5) % 1, hurt = limp && (this.limpSide > 0) === (s > 0) ? 0.6 : 1, a1 = A * GAIT.front * hurt, a0 = -A * GAIT.back * hurt; let a, y, p;
-      if (ph < duty) { const t = ph / duty, r = smooth(0.52, 1, t); a = lerp(a1, a0, t); y = base + r * r * toe; p = lerp(0.28, 0.1, run) * Math.max(0, 1 - t * 6) - r * 0.75; }
-      else { const t = (ph - duty) / (1 - duty), e = t * t * (3 - 2 * t); a = lerp(a0, a1, e); y = base + toe * (1 - t) ** 2 + lift * hurt * Math.sin(Math.PI * t ** 0.78); p = lerp(-0.95, lerp(0.28, 0.1, run), e); }
+      const s = i ? 1 : -1, ph = (g + i * 0.5) % 1, hurt = limp && (this.limpSide > 0) === (s > 0) ? 0.6 : 1;
+      fuss(ph, Gt, crouch, heben, _gf); const a = _gf[0] * hurt; let y = _gf[1], p = _gf[2] * (1 - 0.45 * quer);
       const w = lerp(0.1, 0.065, run), ix = i ? 0.15 : -0.14, iz = crouch > 0.5 ? (i ? 0.3 : -0.24) : (i ? 0.13 : -0.12), iy = crouch > 0.5 && i ? base + 0.1 : base, ip = crouch > 0.5 && i ? -0.95 : 0;
       let x = lerp(F ? F[i].lx : ix, s * w + dX * a, gw), z = lerp(F ? F[i].lz : iz, dZ * a, gw); y = lerp(iy + (F ? F[i].y : 0), y, gw); p = lerp(ip + (F ? F[i].p : 0), p, gw);
       if (!this.onGround) { y = lerp(y, hy - 0.62 + i * 0.1, 0.7); p = -0.5; }
       else if (near && prone < 0.5) { const wx = this.pos.x + c * x + sn * z, wz = this.pos.z - sn * x + c * z, gy = clamp(G.world.groundHeight(wx, wz, this.pos.y + 0.42) - this.pos.y, -0.32, 0.36); this.fg = this.fg || [0, 0]; this.fg[i] = damp(this.fg[i], gy, 16); y += this.fg[i]; low = Math.min(low, this.fg[i]); }
       T[i].set(x, y, z); pit[i] = p;
     }
-    this.hips.position.y = hy = hy + low * 0.85;
+    // Hocken: das hintere Knie liegt auf dem Boden auf, auch am Hang (Regelung über die Lage aus dem letzten Bild)
+    if (near && crouch > 0.9 && gw < 0.3 && this.onGround) { const kn = this.hb.pts[12]; if (Math.hypot(kn.x - this.pos.x, kn.z - this.pos.z) < 0.6) this.knieAb = clamp((this.knieAb || 0) + (kn.y - G.world.groundHeight(kn.x, kn.z, this.pos.y + 0.42) - 0.095) * Math.min(1, dt * 9), 0, 0.27); }
+    else this.knieAb = damp(this.knieAb || 0, 0, 12);
+    this.hips.position.y = hy = hy + low * 0.85 - this.knieAb;
     // --- Oberkörper
     const lag = spine0 * (1 - prone), sY = -this.hips.rotation.y + Cg * (0.03 + 0.05 * run) * gw + h.y + lag, sX = -crouch * 0.18 * (1 - gw * 0.3) - lead * 0.8 * (1 - prone) - (h.hunch || 0) - breath * 0.008 - (1 - this.ready) * 0.03 * (1 - prone);
     this.spine.rotation.set(sX + h.x, sY, -this.lean * 0.38 - this.hips.rotation.z * 0.8 + h.z);
@@ -308,7 +352,11 @@ export class Soldier {
     const want = clamp(this.pitch, -1.2, 1.2) - spr * 0.12 - Math.abs(h.x) * 0.5 - (h.hunch || 0) * 0.5;
     this.aim.rotation.set(want - this.hips.rotation.x - sX, -lag * this.ready - Cg * 0.03 * gw * this.ready + (spr * Cg * 0.14 + Math.sin(TAU * 2 * g) * 0.012 * run) * gw, this.lean * 0.38 + spr * Math.sin(TAU * g) * 0.07);
     this.aim.position.y = 0.44 - Math.cos(TAU * 2 * mid + 0.6) * 0.012 * run * gw + breath * 0.004;
-    this.neck.rotation.set(clamp(this.pitch * 0.6, -0.8, 0.8) - this.hips.rotation.x * 0.9 - sX * 0.9 + h.n + this._look(dt, alert, gw).y * 1, -h.y * 0.6 - lag - Cg * 0.03 * gw + this.lk.x, -this.spine.rotation.z * 0.5 - this.adsT * this.ready * 0.16);
+    const cheek = this.adsT * this.ready * (this.pose === POSE.long ? 1 : this.pose === POSE.rohr ? 0.35 : 0.5);   // im Anschlag geht der Kopf zur Waffe: Wange an den Schaft, Auge hinter das Visier
+    this.neck.rotation.set(-cheek * 0.24 + clamp(this.pitch * 0.6, -0.8, 0.8) - this.hips.rotation.x * 0.9 - sX * 0.9 + h.n + this._look(dt, alert, gw).y * 1, -h.y * 0.6 - lag - Cg * 0.03 * gw + this.lk.x, -this.spine.rotation.z * 0.5 - cheek * 0.24);
+    // Brust eindrehen; Waffe und Kopf bleiben auf das Ziel gerichtet, die Schultern gehen mit der Brust
+    _qb1.copy(this.spine.quaternion); this.spine.rotation.y -= bl; _qb2.copy(this.spine.quaternion).invert().multiply(_qb1); this.aim.quaternion.premultiply(_qb2); this.neck.quaternion.premultiply(_qb2);
+    { const cb = Math.cos(bl), sb = Math.sin(bl); this.mLSh.position.set(-0.205 * cb - 0.02 * sb, 0, 0.02 * cb - 0.205 * sb); this.mRSh.position.set(0.205 * cb - 0.02 * sb, 0, 0.02 * cb + 0.205 * sb); }
     if (near || this.lod < 2 || (G.frame + this.id) % 3 === 0 || dt === 0) this._holdGun(dt, this.ready, spr, Math.sin(TAU * g) * gw * (0.4 + run * 0.6 + spr * 0.6));
     // --- Sturz und Aufstehen überlagern
     const w = D ? D.w : 0;
@@ -319,6 +367,7 @@ export class Soldier {
       this.neck.rotation.x = lerp(this.neck.rotation.x, clamp(-D.hx * 0.62 - D.sx, -0.7, 0.95) + h.n, w); this.neck.rotation.y = lerp(this.neck.rotation.y, 0, w);
       this.aim.rotation.x = lerp(this.aim.rotation.x, clamp(want - D.hx - D.sx, -0.6, 1.5) - D.drop, w); this.aim.rotation.y *= 1 - w;
     }
+    if (this.gun && this.gun.userData.zweibein) this.gun.userData.zweibein(prone > 0.7);   // liegt der Soldat, steht das Zweibein
     // --- Beine
     this.hips.updateMatrix(); _q.copy(this.hips.quaternion).invert();
     for (let i = 0; i < 2; i++) {
@@ -341,6 +390,25 @@ export class Soldier {
       H.position.y += Math.min(0.25, up) * w;
     }
     if (D) this._ragBlend(D);
+    if (this.flug) this._flugPose(this.flug);
+  }
+
+  /** Haltung am Fallschirm (F.fall = 1: freier Fall auf dem Bauch, 0: aufrecht im Gurt mit den Händen an den Steuergriffen; F.land: Beine zum Aufsetzen vor) */
+  _flugPose(F) {
+    const f = F.fall, H = this.hips, l = F.land, t = G.time + this.id * 3.1, f2 = f * Math.sin(t * 9) * 0.02;
+    this.root.rotation.set(0, this.yaw, 0); this.root.position.copy(this.pos); this.root.rotation.z = F.roll;
+    H.position.set(0, lerp(HIP_H.stand, 1.15, f), lerp(0.02, 0, f)); H.rotation.set(-1.32 * f + (1 - f) * (F.nick * 0.7 + 0.06), 0, f2);
+    this.spine.rotation.set(lerp(-0.06 - F.nick * 0.2, 0.3, f), 0, -f2); this.spine.position.x = 0; this.neck.rotation.set(lerp(-0.34 + l * 0.05, 0.62, f), 0, 0); this.aim.rotation.set(0, 0, 0); this.aim.position.y = 0.44; this.aim.quaternion.identity();
+    for (let i = 0; i < 2; i++) {
+      const s = i ? 1 : -1, w = Math.sin(t * 7 + i * 2) * 0.05 * f, L = this.legs[i], a = (i ? 0.10 : -0.04) * (1 - l);
+      L.thigh.rotation.set(lerp(lerp(0.34, 0.62, l) + a + F.bein * 0.9, -0.16 + w, f), 0, s * lerp(0.06, 0.24, f)); L.knee.rotation.x = -lerp(lerp(0.52, 0.72, l) + a * 0.8 + Math.max(0, F.bein) * 0.5, 0.95 + w, f); L.foot.rotation.set(lerp(lerp(-0.42, 0.1, l), -0.95, f), 0, 0);
+      const A = this.arms[i], sh = _sh.set(s * 0.205, 0.02, 0.02), br = l * 0.34;
+      _t.set(s * lerp(0.27, 0.56, f), lerp(0.40 - br, 0.24 + w, f), lerp(-0.16 - br * 0.3, -0.02, f)); if (i) this.mRSh.position.copy(sh); else this.mLSh.position.copy(sh);
+      _d.subVectors(_t, sh); let R = _d.length(); _d.divideScalar(R); const u = 0.29, b = 0.27; R = Math.min(R, (u + b) * 0.995); const cA = clamp((u * u + R * R - b * b) / (2 * u * R), -1, 1);
+      _p.set(s * lerp(0.9, 1, f), lerp(-0.7, -0.9, f), lerp(-0.45, 0.15, f)); _p.addScaledVector(_d, -_p.dot(_d)).normalize(); _el.copy(sh).addScaledVector(_d, u * cA).addScaledVector(_p, u * Math.sqrt(1 - cA * cA)); _t.copy(sh).addScaledVector(_d, R);
+      this._armLage(A, sh, _el, _t, _p); (i ? this.mREl : this.mLEl).position.copy(_el); (i ? this.mRHa : this.mLHa).position.copy(_t); A.hand.quaternion.copy(REST_HAND[i]);
+    }
+    this.gw = 0; this.feet = null;
   }
 
   /** Füße beim Anhalten dort lassen, wo sie gerade sind (Weltkoordinaten) */
@@ -378,9 +446,19 @@ export class Soldier {
   _fall(s, point, dir, W) {
     if (this.down && this.down.rag) G.ragdolls.release(this.down.rag);
     this.updateHitboxes(); const v = this.vel.clone(); v.y = Math.min(0, v.y);
-    const rag = G.ragdolls.live(this.hb.pts, v, this.kit, this, { point, dir, W, s }), g = this.gun, f = this.arms[1].fore;
-    f.updateMatrix(); if (g) { g.updateMatrix(); this.gunRel = f.matrix.clone().invert().multiply(g.matrix); }
-    this.down = { t: 0, s, up: rand(1.5, 2.9), rag, yaw: this.yaw, b: 0 }; this.feet = null; this.ready = 0;
+    this._hin(G.ragdolls.live(this.hb.pts, v, this.kit, this, { point, dir, W, s }), s, rand(1.5, 2.9));
+  }
+  _hin(rag, s, up) {
+    const g = this.gun, f = this.arms[1].fore; f.updateMatrix(); if (g) { g.updateMatrix(); this.gunRel = f.matrix.clone().invert().multiply(g.matrix); }
+    this.down = { t: 0, s, up, rag, yaw: this.yaw, b: 0 }; this.feet = null; this.ready = 0;
+  }
+  /** Druckwelle eines großen Behälters: reißt von den Beinen. (x, y, z) = Zentrum, k = Stärke 0 … 1 */
+  umwerfen(x, y, z, k) {
+    if (!this.alive) return; if (this.isPlayer) { if (this.player && this.player.sturzen) this.player.sturzen(x, z, k); return; }
+    const dx = this.pos.x - x, dz = this.pos.z - z, l = Math.hypot(dx, dz) || 1, v = 2.4 + 6.2 * k, up = 1.3 + 2.6 * k, d = this.down; this.suppression = 1;
+    if (d && d.rag) { for (let i = 0; i < d.rag.p.length; i++) d.rag.vel(i, dx / l * v * 0.7, up * 0.5, dz / l * v * 0.7); d.rag.sleep = false; d.up = d.t + 1.6; return; }
+    this.updateHitboxes(); const rag = G.ragdolls.druck(this.hb.pts, this.vel, this.kit, this, dx / l, dz / l, v * (this.stance === 'prone' ? 0.35 : 1), up * (this.stance === 'prone' ? 0.3 : 1));
+    this._hin(rag, Math.random() < 0.5 ? -1 : 1, rand(1.7, 2.6) + k * 1.4);
   }
   _ragMove() {
     const P = this.down.rag.p[2], o = this.down.rag.o[2]; this.vel.set((P.x - o.x) * 90, 0, (P.z - o.z) * 90);
@@ -478,7 +556,7 @@ export class Soldier {
     g.updateWorldMatrix(true, false); g.getWorldQuaternion(_q);
     const ep = g.userData.ejectPort, p = ep ? g.localToWorld(_w.copy(ep)) : _w.copy(this.muzzleWorld).addScaledVector(this.aimDir(_w2), -0.45);
     const vel = new THREE.Vector3(), quat = new THREE.Quaternion(), ang = new THREE.Vector3();
-    ejectState(def.model, _q, vel, quat, ang); vel.add(this.vel);
+    ejectState(def.auswurf || def.model, _q, vel, quat, ang); vel.add(this.vel);
     G.effects.casing(p.clone(), vel, def.ammo, quat, ang);
   }
 
@@ -487,7 +565,8 @@ export class Soldier {
     let dmg = b.dmg ?? DMG_K * Math.sqrt(E) * ZONE_MULT[zone];   // b.dmg: fester Schaden (Messer)
     if (zone === 'head' && E > 60 && !b.frag && b.dmg == null) dmg = 999; // Kopftreffer mit relevanter Energie: sofort tödlich (Splitter nicht)
     if ((zone === 'arm' || zone === 'leg') && E > 9000 && !b.frag) dmg = Math.max(dmg, 130); // 12,7 mm reißt Glieder ab: tödliche Verletzung
-    if (zone === 'torso' && b.ammo.torsoKill && E > 900 && !b.frag) dmg = 999; // .50 AE in den Oberkörper: ein Treffer genügt (nach Durchschuss durch Deckung mit wenig Restenergie nicht)
+    if (zone === 'torso' && b.ammo.torsoKill && E > 900 && !b.frag && !(b.ammo.slug && this.isPlayer)) dmg = 999;   // (Slugs der Gegner töten den Spieler nicht auf einen Schlag)
+    // .50 AE in den Oberkörper: ein Treffer genügt (nach Durchschuss durch Deckung mit wenig Restenergie nicht)
     const atk = b.owner && b.owner.ref ? b.owner.ref : b.owner, W = woundProfile(b.ammo, E, b.vel.length(), zone), p = W.p;
     const point = new THREE.Vector3(x, y, z), dir = new THREE.Vector3(dx, dy, dz);
     // Schutzphase oder eigenes Team: kein Schaden, also auch kein Blut
@@ -579,6 +658,7 @@ export class Soldier {
     if (G.match && G.match.safeUntil > G.time && info.weapon !== 'Ertrunken') return;   // Battle Royale: Schutzphase nach dem Aufwachen
     if (attacker && attacker !== this && attacker.team === this.team && !(G.match && G.match.friendlyFire)) return;
     if (this.armor > 0 && amount < 500 && (info.zone === 'torso' || info.weapon === 'Handgranate' || info.explosive)) { const a = Math.min(this.armor, amount * 0.55); this.armor -= a; amount -= a; }
+    if (this.freund) amount *= 0.45;   // Kampagne: der begleitete Trupp hält mehr aus, der Spieler soll ihn retten können
     this.health -= amount;
     this.lastHurt = G.time; this.healT = 0;
     if (attacker && attacker !== this) { this.lastThreat = attacker; this.lastThreatTime = G.time; }
@@ -610,7 +690,6 @@ export class Soldier {
     const k = (1 - dist / 2.5) * (0.35 + b.ammo.mass * 25);
     this.suppression = Math.min(1, this.suppression + k * 0.5);
     if (b.owner) { this.lastThreat = b.owner; this.lastThreatTime = G.time; }
-    if (this.isPlayer && !b.whizzed && G.audio) { b.whizzed = true; G.audio.whiz(b.vel.length() > 343, dist, b.pos); }
     if (this.brain) this.brain.onNearMiss(b);
   }
 

@@ -1,24 +1,23 @@
+import { faser } from './maserung.js';
+import { Baumfall } from './baumfall.js';
 import * as THREE from 'three';
 import { paint, mergeGeoms, boxGeom } from '../core/utils.js';
 import { MAT, meshShape } from './physics.js';
+import { Requisiten } from './requisiten.js';
+import { modell, trefferform, AUTOS } from './modelle.js';
 import { G } from '../core/context.js';
 import { SURF, surfFor, applySurface } from './surface.js';
 import { Flora } from './flora.js';
+import { GAS } from './gas.js';
+import { satteldach, giebelwand } from './haus.js';
 import { weld } from '../core/weld.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { AUFBAUTEN } from './aufbauten.js';
+import { GROSSBAUTEN } from './grossbauten.js';
+import { LEBEN } from './leben.js';
+import { hochstand } from './anlagen.js';
 
 const CHUNK = 48;
-
-/** Sandsack: Kissenform (Superellipsoid) mit wenigen Flächen und glatten Normalen – ein Drittel der Dreiecke eines abgerundeten Quaders */
-let BAG = null;
-function sandbagGeom() {
-  if (!BAG) {
-    BAG = new THREE.SphereGeometry(1, 14, 8); const p = BAG.attributes.position, f = (v, e) => Math.sign(v) * Math.abs(v) ** e;
-    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = Math.hypot(x, z) || 1e-6, rr = f(r, 0.42); p.setXYZ(i, f(x / r, 0.55) * rr * 0.315, f(y, 0.72) * 0.135, f(z / r, 0.55) * rr * 0.215); }
-    BAG.computeVertexNormals();
-  }
-  return BAG.clone();
-}
+const lageM = (x, y, z, yaw = 0, s = 1) => new THREE.Matrix4().makeRotationY(yaw).scale(new THREE.Vector3(s, s, s)).setPosition(x, y, z);
 
 /** vereinfachte Form eines Sandsacks für Treffer (geteilt) */
 let BAGS = null;
@@ -37,12 +36,16 @@ export class Builder {
     this.extra = [];
     this.doorways = [];           // Türen (Mitte, Normale nach außen, halbe Breite) – werden freigehalten
     this.houseRects = []; this.stairs = [];
-    this.cars = []; this._car = null;   // Autos: Karosserie je Wagen als eigenes Netz (Explosionen beulen sie ein)
+    this.req = G.req = new Requisiten();   // gemodelte Gegenstände (Autos, Barrikaden, Container …), world/requisiten.js
     this.flora = new Flora();      // Bäume und Büsche (eigene Instanzen mit Detailstufen)
-    G.doorways = this.doorways;
+    G.doorways = this.doorways; this.innentueren = G.innentueren = [];
   }
 
   /** Liegt ein Kreis (x,z,r) im Durchgangskorridor einer Tür (innen 1,3 m, außen 1,8 m, Türbreite + Spiel)? */
+  /** Plätze, auf denen schon ein Fahrzeug steht: [x, z, r] */
+  belegt = [];
+  /** alle Häuser mit Türen, Fenstern und Innenwand (für world/leben.js) */
+  haeuser = [];
   doorBlocked(x, z, r = 0.5) {
     for (const d of this.doorways) {
       const dx = x - d.x, dz = z - d.z, u = dx * d.nx + dz * d.nz, v = -dx * d.nz + dz * d.nx;
@@ -63,6 +66,8 @@ export class Builder {
   }
 
   ground(x, z) { return this.terrain.heightAt(x, z); }
+  /** liegt der Punkt in einem eingerichteten Haus (nicht in einer Halle)? */
+  imHaus(x, z, rand = 0.5) { return this.haeuser.some((h) => { if (h.doorW) return false; const c = Math.cos(h.yaw), q = Math.sin(h.yaw), dx = x - h.cx, dz = z - h.cz; return Math.abs(dx * c - dz * q) < h.w / 2 + rand && Math.abs(dx * q + dz * c) < h.d / 2 + rand; }); }
 
   /** Fertig positionierte Geometrie hinzufügen */
   add(geom, color, jitter = 0.035, shadow = true, surf = -1, yaw = 0, flat = false) {
@@ -72,7 +77,6 @@ export class Builder {
     g.computeBoundingBox();
     const bb = g.boundingBox;
     const key = Math.floor((bb.min.x + bb.max.x) / 2 / CHUNK) + ',' + Math.floor((bb.min.z + bb.max.z) / 2 / CHUNK);
-    if (this._car && shadow) { this._car.push(g); return g; }
     const map = shadow ? this.chunks : this.chunksNS;
     if (!map.has(key)) map.set(key, []);
     map.get(key).push(g);
@@ -88,8 +92,8 @@ export class Builder {
   // ---------------------------------------------------------------- Grundformen
   box(x, y, z, sx, sy, sz, yaw, color, mat = MAT.concrete, opts = {}) {
     const bg = boxGeom(sx, sy, sz); if (opts.off) bg.translate(opts.off[0], opts.off[1], opts.off[2] || 0); if (opts.roll) bg.rotateZ(opts.roll);   // off/roll: nur Darstellung (z. B. Mühlenflügel)
-    this.add(this._place(bg, x, y, z, yaw), color, opts.jitter ?? 0.035, opts.shadow !== false, opts.surf ?? surfFor(mat, color), yaw);
-    if (opts.collide !== false) { const col = this.world.addBox(x, y, z, sx, sy, sz, yaw, mat, opts); if (col) col.surf = opts.surf ?? surfFor(mat, color); return col; }   // surf: Putz oder Ziegel sichtbar (Staubfarbe beim Einschlag)
+    this.add(this._place(bg, x, y, z, yaw), color, opts.jitter ?? 0.035, opts.shadow !== false, faser(opts.surf ?? surfFor(mat, color), sx, sy, sz, 0.3), yaw);
+    if (opts.collide !== false) { const col = this.world.addBox(x, y, z, sx, sy, sz, yaw, mat, opts); if (col) { col.surf = opts.surf ?? surfFor(mat, color); col.genau = !opts.unsichtbar; } return col; }   // surf: Putz oder Ziegel sichtbar (Staubfarbe beim Einschlag)
     return null;
   }
 
@@ -100,9 +104,9 @@ export class Builder {
     this._place(g, x, y, z, opts.yaw || 0);
     // Geschosse prüfen die sichtbare Form, wenn ein senkrechter Zylinder sie nicht genau trifft (konisch, kantig, liegend) – auch bei Bauteilen ohne Laufkollision
     const exact = opts.lie || opts.collide === false || !round || (opts.rTop !== undefined && Math.abs(opts.rTop - r) > 0.03);
-    if (exact && mat !== MAT.foliage) this.world.addMesh(meshShape(g), mat, { tag: opts.tag, sight: !!opts.lie });
+    if (exact && mat !== MAT.foliage) this.world.addMesh(meshShape(g), mat, { tag: opts.tag, sight: !!opts.lie }).genau = true;
     this.add(g, color, 0.04, opts.shadow !== false, opts.surf ?? surfFor(mat, color), opts.yaw || 0, !round);
-    if (opts.collide !== false && !opts.lie) return this.world.addCyl(x, y, z, r, h, mat, exact ? { ...opts, bullet: false } : opts);
+    if (opts.collide !== false && !opts.lie) { const c = this.world.addCyl(x, y, z, r, h, mat, exact ? { ...opts, bullet: false } : opts); if (c) c.genau = true; return c; }
     return null;
   }
 
@@ -133,10 +137,10 @@ export class Builder {
     return g;
   }
 
-  tree(x, z, s = 1, kind = 'pine') {
+  tree(x, z, s = 1, kind = 'pine', ton = null) {   // ton: Farbstich des Laubs (Herbst)
     const y = this.ground(x, z) - 0.15, R = this.rng;
     // Darstellung: Vegetationssystem (world/flora.js); hier nur Kollision und Sichtschutz
-    this.flora.add(kind === 'palm' || kind === 'pine' || kind === 'dead' ? kind : 'oak', x, y, z, s, R() * 6.283, null);
+    this.flora.add(kind === 'palm' || kind === 'pine' || kind === 'dead' ? kind : 'oak', x, y, z, s, R() * 6.283, ton);
     R(); R();   // (Zufallsfolge der Karten stabil halten)
     if (kind === 'pine') {
       const trunkH = 2.2 * s;
@@ -153,35 +157,23 @@ export class Builder {
     }
   }
 
-  bush(x, z, s = 1, color = 0x4a7a32) {
+  bush(x, z, s = 1, color = 0x4a7a32, max = 1.5) {
     const y = this.ground(x, z);
     // Farbstich relativ zum Standardgrün (trockene Wüstenbüsche gelblicher)
     const c = new THREE.Color(color), ref = new THREE.Color(0x4a7a32);
-    const tint = new THREE.Color(Math.min(1.5, c.r / ref.r), Math.min(1.5, c.g / ref.g), Math.min(1.5, c.b / ref.b));
+    const tint = new THREE.Color(Math.min(max, c.r / ref.r), Math.min(max, c.g / ref.g), Math.min(max, c.b / ref.b));
     this.flora.add('bush', x, y - 0.05, z, s, this.rng() * 6.283, tint);
     this.world.addCyl(x, y, z, 0.95 * s, 1.15 * s, MAT.foliage, { solid: false, bullet: false, leaf: true });
   }
 
-  /** Felsbrocken: fein unterteilte, verformte Kugel mit glatten Normalen; die Struktur kommt aus der Felsoberfläche */
+  /** Felsbrocken (sechs Modelle fels0–5), halb im Boden, am Hang mitgeneigt */
   rock(x, z, s = 1, color = 0x8b8780) {
-    const y = this.ground(x, z) - 0.25 * s, R = this.rng;
-    const g = mergeVertices(new THREE.IcosahedronGeometry(s, 2).deleteAttribute('uv').deleteAttribute('normal'), 1e-3);
-    const p = g.attributes.position, o1 = R() * 10, o2 = R() * 10, o3 = R() * 10, fl = 0.55 + R() * 0.3;
-    const nz = (a, b, c) => Math.sin(a * 1.7 + o1) * Math.sin(b * 1.9 + o2) * Math.sin(c * 1.5 + o3);
-    for (let i = 0; i < p.count; i++) {
-      const vx = p.getX(i) / s, vy = p.getY(i) / s, vz = p.getZ(i) / s;
-      let k = 1 + nz(vx, vy, vz) * 0.3 + nz(vx * 2.3 + 2, vy * 2.3, vz * 2.3 + 1) * 0.13 + nz(vx * 5 + 4, vy * 5 + 1, vz * 5) * 0.05;
-      // einzelne abgeplattete Seiten (Bruchflächen)
-      const cut = vx * 0.6 + vy * 0.3 + vz * 0.74; if (cut > 0.62) k *= 1 - (cut - 0.62) * 0.7;
-      p.setXYZ(i, vx * k * s, vy * k * fl * s, vz * k * s);
-    }
-    g.computeVertexNormals();
-    g.rotateY(R() * 6.283);
-    g.translate(x, y + 0.5 * s, z);
-    this.world.addMesh(meshShape(g), MAT.stone, { sight: true });   // Geschosse und Sicht: die sichtbare Form; der Zylinder ist nur fürs Laufen da
-    this.add(g, color, 0.05, true, SURF.rock);
+    if (this.belegt.some((b) => Math.hypot(b[0] - x, b[1] - z) < b[2] + s * 0.8)) return false;   // nicht in oder auf Fahrzeuge
+    const R = this.rng, art = Math.floor(R() * 5.999), rot = R() * 6.283, gr = s * (0.92 + R() * 0.2), y = this.ground(x, z) - (0.2 + R() * 0.16) * s; R();   // (gleich viele Zufallszahlen wie früher: Karten bleiben, wie sie sind)
+    this.req.add('fels' + art, lageM(x, y, z, rot, gr), color);
+    this.world.addMesh(trefferform('fels' + art, [['fels', 'fels' + art, 0, 0]]), MAT.stone, { sight: true }, { x, y, z, rot, s: gr });   // Geschosse und Sicht: die sichtbare Form; der Zylinder ist nur fürs Laufen da
     this.world.addCyl(x, y, z, 0.85 * s, 1.25 * s, MAT.stone, { bullet: false, sight: false });
-    this.coverSpots.push({ x, z, r: 0.85 * s, h: 1.25 * s - 0.25 * s });
+    this.coverSpots.push({ x, z, r: 0.85 * s, h: 1.05 * s });
   }
 
   // ---------------------------------------------------------------- Bauwerke
@@ -220,7 +212,8 @@ export class Builder {
   }
 
   /** Wandstück im lokalen Rahmen. axis 'x': verläuft entlang lokal x bei lz=c; 'z': entlang z bei lx=c */
-  _wallLocal(f, c, a0, a1, h, t, color, mat, openings, axis) {
+  _wallLocal(f, c, a0, a1, h, t, color, mat, openings, axis, aus, stil) {   // aus: Drehung der Außenseite gegen das Haus (null = Innenwand, undefined = freie Mauer ohne Rahmen)
+    const paneele = [];
     // Holz, Lehm, Ziegel, Beton: Wand in Paneele (ca. 1,2 × 1,45 m) zerlegt, die einzeln zerstört werden können
     const HP = mat === MAT.wood ? 1.6e4 : mat === MAT.adobe ? 3e4 : mat === MAT.brick ? 6e4 : mat === MAT.concrete ? 2.5e5 : 0;
     const breakable = HP > 0 && G.destruct && f.p && this.breakableWalls !== false;
@@ -228,8 +221,9 @@ export class Builder {
       if (s1 - s0 < 0.02 || y1 - y0 < 0.02) return;
       const m = (s0 + s1) / 2, len = s1 - s0;
       if (!breakable) {
-        if (axis === 'x') f.box(m, y0, c, len, y1 - y0, t, color, mat);
-        else f.box(c, y0, m, t, y1 - y0, len, color, mat);
+        const so = this.wandSurf === undefined ? undefined : { surf: mat === MAT.metal ? SURF.plastic : this.wandSurf, jitter: 0 };   // glatte Wände in Büros
+        if (axis === 'x') f.box(m, y0, c, len, y1 - y0, t, color, mat, so);
+        else f.box(c, y0, m, t, y1 - y0, len, color, mat, so);
         return;
       }
       const n = Math.max(1, Math.round(len / 1.2)), rows = Math.max(1, Math.round((y1 - y0) / 1.45));
@@ -239,36 +233,66 @@ export class Builder {
           const a = s0 + len * i / n, b = s0 + len * (i + 1) / n, ya = y0 + (y1 - y0) * j / rows, yb = y0 + (y1 - y0) * (j + 1) / rows, mid = (a + b) / 2;
           const [lx, lz, sx, sz] = axis === 'x' ? [mid, c, b - a, t] : [c, mid, t, b - a];
           const [wx, wz] = f.p(lx, lz), wy = f.y0 + ya;
-          const col = this.world.addBox(wx, wy, wz, sx, yb - ya, sz, f.yaw, mat); if (col) col.surf = surfFor(mat, color);
-          const tint = new THREE.Color(color).multiplyScalar(0.93 + this.rng() * 0.1).getHex();
-          const o = G.destruct.add('wall', wx, wy, wz, sx, yb - ya, sz, f.yaw, tint, HP * (b - a) * (yb - ya), [col], { mat, hp0: HP * (b - a) * (yb - ya), surf: surfFor(mat, color) });
-          if (below) { below.above = o; o.below = below; }
+          const col = this.world.addBox(wx, wy, wz, sx, yb - ya, sz, f.yaw, mat); if (col) { col.surf = this.wandSurf ?? surfFor(mat, color); col.genau = true; }
+          const tint = new THREE.Color(color).multiplyScalar(this.wandSurf === undefined ? 0.93 + this.rng() * 0.1 : 1).getHex();
+          const o = G.destruct.add('wall', wx, wy, wz, sx, yb - ya, sz, f.yaw, tint, HP * (b - a) * (yb - ya), [col], { mat, hp0: HP * (b - a) * (yb - ya), surf: this.wandSurf ?? surfFor(mat, color) });
+          paneele.push([o, a, b, ya, yb]); if (below) { below.above = o; o.below = below; }
           below = o;
         }
       }
     };
     const ops = openings.slice().sort((p, q) => p.at - q.at);
-    const fc = this.frameColor ?? 0xe6e1d6;
-    const bar = (sa, sb, ya, yb, depth) => { const m = (sa + sb) / 2, len = sb - sa; if (axis === 'x') f.box(m, ya, c, len, yb - ya, depth, fc, MAT.wood, { collide: false, surf: SURF.planks, jitter: 0.02 }); else f.box(c, ya, m, depth, yb - ya, len, fc, MAT.wood, { collide: false, surf: SURF.planks, jitter: 0.02 }); };
-    let cur = a0;
+    const fc = this.frameColor ?? 0xe6e1d6, fs = this.wandSurf === undefined ? SURF.planks : SURF.paint;
+    const bar = (sa, sb, ya, yb, depth) => { const m = (sa + sb) / 2, len = sb - sa; if (axis === 'x') f.box(m, ya, c, len, yb - ya, depth, fc, MAT.wood, { collide: false, surf: fs, jitter: 0.02 }); else f.box(c, ya, m, depth, yb - ya, len, fc, MAT.wood, { collide: false, surf: fs, jitter: 0.02 }); };
+    let cur = a0; const teile = [];
     for (const o of ops) {
       const s0 = a0 + o.at - o.w / 2, s1 = a0 + o.at + o.w / 2;
       put(cur, s0, 0, h);
       put(s0, s1, 0, o.y0);          // Brüstung
-      put(s0, s1, o.y1, h);          // Sturz
-      if (f.p && o.w < 3 && h > 1.5) { // Fenster-/Türrahmen (beidseitig sichtbar), Fensterbank
+      const ob = o.oben; put(s0, s1, o.y1, ob ? ob.y0 : h); if (ob) put(s0, s1, ob.y1, h);          // Sturz, darüber die Öffnung im Obergeschoss
+      if (ob && aus !== undefined && f.p) { const q = { ...ob, at: o.at }, M = this._oeffnung(f, axis, c, a0 + o.at, q, t, h, aus, stil || {}, [a0, a1], ops.map((q) => [a0 + q.at - q.w / 2, a0 + q.at + q.w / 2])); if (M) teile.push([M, s0, s1, q.y0, q.y1]); if (q.glass) { const g = this.glassPane(f, axis, c, a0 + o.at, q.y0, q.y1, q.w); if (M) M.glas = g; } }
+      const M = aus !== undefined && f.p ? this._oeffnung(f, axis, c, a0 + o.at, o, t, h, aus, stil || {}, [a0, a1], ops.map((q) => [a0 + q.at - q.w / 2, a0 + q.at + q.w / 2])) : null;
+      if (M) teile.push([M, s0, s1, o.y0, o.y1]);
+      if (!M && aus !== undefined && f.p && o.w < 3 && h > 1.5) { // Öffnung ohne passendes Modell: einfacher Rahmen, Fensterbank
         const fd = t + 0.06;
         bar(s0 - 0.065, s0 + 0.01, o.y0, Math.min(h, o.y1 + 0.065), fd); bar(s1 - 0.01, s1 + 0.065, o.y0, Math.min(h, o.y1 + 0.065), fd);
         if (o.y1 + 0.065 < h) bar(s0 - 0.065, s1 + 0.065, o.y1 - 0.01, o.y1 + 0.065, fd);
         if (o.y0 > 0) bar(s0 - 0.11, s1 + 0.11, o.y0 - 0.055, o.y0 + 0.01, t + 0.16);
       }
-      if (o.glass && f.p) this.glassPane(f, axis, c, a0 + o.at, o.y0, o.y1, o.w);
-      if (o.glass && o.y0 > 0) { // Fensterrahmen (dünn, nur Optik)
-        // nichts – offene Fenster sind spielerisch besser
-      }
+      if (o.glass && f.p) { const g = this.glassPane(f, axis, c, a0 + o.at, o.y0, o.y1, o.w); if (M) M.glas = g; }
       cur = s1;
     }
     put(cur, a1, 0, h);
+    for (const [M, s0, s1, y0, y1] of teile) for (const [o, a, b, ya, yb] of paneele) if (a < s1 + 0.02 && b > s0 - 0.02 && ya < y1 + 0.02 && yb > y0 - 0.02) (o.anhang || (o.anhang = [])).push(M);   // reißt eines der Paneele heraus, fällt auch das Fenster
+  }
+
+  /** Fenster oder Tür mit allem Zubehör in eine Öffnung setzen (Mitte m entlang der Wand). Liefert die Gruppe für die Zerstörung oder null, wenn die Maße nicht passen */
+  _oeffnung(f, axis, c, m, o, t, h, aus, stil, [a0, a1], andere) {
+    const H = o.y1 - o.y0, istF = o.y0 > 0.3 && Math.abs(o.w - 1.2) < 0.02 && Math.abs(H - 1.1) < 0.02, istT = (o.y0 === 0 || o.tuer) && Math.abs(o.w - 1.15) < 0.02 && Math.abs(H - 2.15) < 0.02;
+    if (!istF && !istT && !(o.y0 === 0 && o.w >= 2.4 && aus !== null)) return null;
+    const [lx, lz] = axis === 'x' ? [m, c] : [c, m], [wx, wz] = f.p(lx, lz), Y = f.yaw + (aus ?? (axis === 'x' ? 0 : Math.PI / 2)), X0 = Math.cos(Y), X1 = -Math.sin(Y), Z0 = Math.sin(Y), Z1 = Math.cos(Y), y = f.y0 + o.y0, R = this.rng, fc = this.frameColor ?? 0xe6e1d6, holz = stil.holz;
+    const P = (art, ds, dy, dn, ry = 0, farbe = fc, aus = false) => { const r = this.req.add(art, lageM(wx + X0 * ds + Z0 * dn, y + dy, wz + X1 * ds + Z1 * dn, Y + ry), farbe); if (aus) r.aus = true; M.req.push(r); return r; };
+    const M = { req: [], x: wx, z: wz, y, h: H, nx: Z0, nz: Z1, hw: o.w / 2, farbe: fc, art: istF ? 'fenster' : 'tuer' }, sgn = aus === null ? (axis === 'x' ? 1 : -1) : aus === 0 || aus < 0 ? 1 : -1;
+    const frei = (sd, ab, bis, rand = 0) => { const p = m + sgn * sd * ab, q = m + sgn * sd * bis, lo = Math.min(p, q), hi = Math.max(p, q); return lo > a0 + rand && hi < a1 - rand && andere.every(([u, v]) => (Math.abs((u + v) / 2 - m) < 0.01) || hi < u - 0.03 || lo > v + 0.03); };
+    if (istF) {
+      M.fenster = P('fenster', 0, 0, 0); M.rest = P('fensterrest', 0, 0, 0, 0, fc, true);
+      if (stil.fasche) P(holz ? 'brettfasche' : 'fasche', 0, 0, t / 2, 0, stil.fasche); if (!holz) P('fensterbank', 0, 0, t / 2 - 0.03, 0, stil.bank ?? 0xb7b1a4); if (stil.sturz) P('sturz', 0, 0, t / 2, 0, stil.sturz);
+      if (stil.laden && frei(1, 0.6, 1.26) && frei(-1, 0.6, 1.26)) { const w = stil.fasche ? 0.024 : 0; this._laden('laden', P('laden', 0.612, 0, t / 2 + 0.006 + w, -0.03 - R() * 0.09, stil.laden)); this._laden('laden', P('laden', -0.612, 0, t / 2 + 0.042 + w, Math.PI + 0.03 + R() * 0.09, stil.laden)); }
+      G.destruct?.fenster.push(M); return M;
+    }
+    if (istT) {
+      P('tuerrahmen', 0, 0, aus === null ? 0 : -(t / 2 - 0.056)); if (aus === null) return M;
+      if (stil.fasche) P(holz ? 'brettuerfasche' : 'tuerfasche', 0, 0, t / 2, 0, stil.fasche); if (stil.lampe) P('lampe', 0, 2.42, t / 2, 0, 0xffffff);
+      const sd = frei(1, 0.58, 1.66, axis === 'x' ? t : 0) ? 1 : frei(-1, 0.58, 1.66, axis === 'x' ? t : 0) ? -1 : 0, phi = sd ? 2.72 + R() * 0.28 : 1.62, s = sd || 1, ry = s < 0 ? phi : Math.PI - phi, dn = -(t / 2) - 0.008 - (s > 0 ? 0.045 : 0), blatt = stil.brett ? 'brettertuer' : 'tuerblatt';   // Blatt steht nach innen offen, wenn möglich an der Wand
+      const tb = P(blatt, s * 0.515, 0.012, dn, ry, stil.tuer ?? fc);
+      const a = Y + ry, dx = Math.cos(a), dz = -Math.sin(a), bx = wx + X0 * s * 0.515 + Z0 * dn + dx * 0.51 + Math.sin(a) * 0.021, bz = wz + X1 * s * 0.515 + Z1 * dn + dz * 0.51 + Math.cos(a) * 0.021;
+      M.cols = [this.world.addBox(bx, y + 0.012, bz, 1.02, 2.07, 0.042, a, MAT.wood, { solid: false, sight: !sd })]; this._laden('tuerblatt', tb, M.cols); return M;
+    }
+    // breites Tor (Halle): Führungsschienen und Rollkasten mit eingerolltem Panzer
+    const B = (ds, y0, dn, sx, sy, sz, col, surf, o2) => this.box(wx + X0 * ds + Z0 * dn, f.y0 + y0, wz + X1 * ds + Z1 * dn, sx, sy, sz, Y, col, MAT.metal, { surf, jitter: 0.01, ...o2 }), k = Math.min(0.55, h - H - 0.05);
+    for (const s of [1, -1]) B(s * (o.w / 2 + 0.05), 0, t / 2 + 0.05, 0.12, H + 0.1, 0.1, 0x6f7478, SURF.steel, { collide: false }); if (k > 0.25) B(0, H, t / 2 + 0.19, o.w + 0.36, k, 0.38, stil.tor ?? 0x4d5a62, SURF.paint, { solid: false });
+    for (let i = 0; i < 3; i++) B(0, H - 0.1 - i * 0.1, t / 2 + 0.05, o.w + 0.02, 0.094, 0.026, stil.tor ?? 0x4d5a62, SURF.paint, { collide: false }); B(0, H - 0.36, t / 2 + 0.05, o.w + 0.02, 0.06, 0.05, 0x202224, SURF.plastic, { collide: false });
+    return M;
   }
 
   /** Glasscheibe in einer Fensteröffnung (zerspringt bei Treffern) */
@@ -277,8 +301,8 @@ export class Builder {
     const [lx, lz] = axis === 'x' ? [m, c] : [c, m];
     const [wx, wz] = f.p(lx, lz);
     const yaw = f.yaw + (axis === 'x' ? 0 : Math.PI / 2), wy = f.y0 + y0, h = y1 - y0;
-    const col = this.world.addBox(wx, wy, wz, w, h, 0.02, yaw, MAT.glass, { solid: false, sight: false });
-    G.destruct.add('glass', wx, wy, wz, w - 0.02, h - 0.02, 0.012, yaw, 0xffffff, 1, [col]);
+    const col = this.world.addBox(wx, wy, wz, w, h, 0.02, yaw, MAT.glass, { solid: false, sight: false }); if (col) col.genau = true;
+    return G.destruct.add('glass', wx, wy, wz, w - 0.02, h - 0.02, 0.012, yaw, 0xffffff, 1, [col]);
   }
 
   /** Zerstörbarer Tisch / Kasten aus Holz */
@@ -293,7 +317,9 @@ export class Builder {
 
   /** Begehbares Haus mit Tür(en), Fenstern und Dach. */
   house(cx, cz, w, d, yaw, o = {}) {
-    const H = o.h ?? 2.9, t = 0.25;
+    if (o.mat === MAT.sheet && o.doorW >= 3.4 && o.h >= 4.8) {   // Blechhalle: richtiger Stahlbau mit Rolltoren statt Blechkiste
+      const h = +Math.max(o.h * 0.9, (o.doorH ?? 3.6) + 1).toFixed(1); return this.stahlhalle(cx, cz, w, d, yaw, { h, first: +Math.min(2.2, d * 0.09).toFixed(1), farbe: o.color, dach: o.roof, tore: (o.doors ?? ['front', 'back']).map((s, i) => ({ s, at: 0, b: o.doorW, h: o.doorH ?? 3.6, zu: i === 2 ? 0.35 : undefined })), buehne: h >= 5.4 && w >= 17 && d >= 11 ? (((o.doors ?? []).includes('back')) ? null : 'back') : null }); }
+    const zwei = (o.stock === 2 || (o.stock === undefined && o.h >= 4.5 && !o.leer && !o.church && !o.kirche && !o.noWindows)) && !o.doorW && d >= 5.7 && w >= 5.6 && !((o.doors ?? []).includes('left') && (o.doors ?? []).includes('right')), H = zwei ? 5.75 : o.h ?? 2.9, t = 0.25, OG = 2.96;   // OG: Fußboden des Obergeschosses über dem Erdgeschoss
     this.frameColor = o.frame ?? ((o.mat ?? MAT.brick) === MAT.wood ? 0x3e2c1d : (o.mat === MAT.adobe ? 0x6b4a2e : [0xe8e4da, 0x4a3424, 0x2f4f6a][this.rng.int(0, 2)]));
     const wallC = o.color ?? 0xd9cdb4, roofC = o.roof ?? 0x9b4a35, mat = o.mat ?? MAT.brick;
     const win = (at) => ({ at, w: 1.2, y0: 0.95, y1: 2.05, glass: Math.random() < 0.8 });
@@ -335,61 +361,74 @@ export class Builder {
       const fb = ['front', 'back'].filter((sd) => doorAt[sd] != null).map((sd) => -w / 2 + doorAt[sd]);
       for (const c of [0, -0.18 * w, 0.18 * w, -0.3 * w, 0.3 * w]) if (fb.every((dx) => Math.abs(dx - c) > dw / 2 + 0.55)) { ix = c; break; }
     }
+    const tr = zwei ? ((doors.includes('right') || (ix != null && ix > 0 && !doors.includes('left'))) ? -1 : 1) : 0, balkon = zwei && doorAt.front != null && o.balkon !== false && Math.abs(Math.sin(cx * 3.17 + cz * 5.31) * 913.7) % 1 < 0.55;   // Seite der Treppe
     // Öffnungen je Wand: front (lz=+d/2), back (-d/2), left (-w/2), right (+w/2)
     const mk = (len, side) => {
       const ops = [];
-      if (doorAt[side] != null) ops.push(door(doorAt[side]));
+      if (doorAt[side] != null) { const q = door(doorAt[side]); if (zwei) q.oben = side === 'front' && balkon ? { w: 1.15, y0: OG, y1: OG + 2.15, tuer: true } : { ...win(0), y0: OG + 0.95, y1: OG + 2.05 }; ops.push(q); }
       const nWin = Math.floor(len / 3.2);
       for (let i = 0; i < nWin; i++) {
         const at = (i + 0.5) * len / nWin;
         const clearInner = ix == null || side === 'left' || side === 'right' || Math.abs(-w / 2 + at - ix) > 0.9;
-        if (ops.every((q) => Math.abs(q.at - at) > q.w / 2 + 1.0) && at > 0.9 && at < len - 0.9 && !o.noWindows && clearInner) ops.push(win(at));
+        if (ops.every((q) => Math.abs(q.at - at) > q.w / 2 + 1.0) && at > 0.9 && at < len - 0.9 && !o.noWindows && clearInner) { const q = win(at), hoch = zwei ? { ...q, y0: OG + 0.95, y1: OG + 2.05 } : null; if (zwei && side === (tr > 0 ? 'right' : 'left')) ops.push(hoch); else ops.push(hoch ? { ...q, oben: hoch } : q); }   // an der Treppenwand nur oben Fenster
       }
       return ops;
     };
     const yy = 0.12;
     const wallH = H - yy;
     const fx = { box: (lx, ly, lz, sx, sy, sz, c2, m2) => f.box(lx, ly + yy, lz, sx, sy, sz, c2, m2), p: f.p.bind(f), y0: y0 + yy, yaw };
-    this._wallLocal(fx, d / 2 - t / 2, -w / 2, w / 2, wallH, t, wallC, mat, mk(w, 'front'), 'x');
-    this._wallLocal(fx, -d / 2 + t / 2, -w / 2, w / 2, wallH, t, wallC, mat, mk(w, 'back'), 'x');
-    this._wallLocal(fx, -w / 2 + t / 2, -d / 2 + t, d / 2 - t, wallH, t, wallC, mat, mk(d - 2 * t, 'left'), 'z');
-    this._wallLocal(fx, w / 2 - t / 2, -d / 2 + t, d / 2 - t, wallH, t, wallC, mat, mk(d - 2 * t, 'right'), 'z');
-    if (ix != null) this._wallLocal(fx, ix, -d / 2 + t, d / 2 - t, wallH, 0.18, o.inner ?? 0xcfc4ad, mat, [door((d - 2 * t) * 0.5)], 'z');
+    // Stil: aus dem Ort berechnete Zufallszahl, damit die Zufallsfolge der Karten gleich bleibt
+    const zf = (k) => Math.abs(Math.sin(cx * 12.9898 + cz * 78.233 + k * 37.719) * 43758.5453) % 1, pick = (k, L) => L[Math.floor(zf(k) * L.length)], putz = surfFor(mat, wallC) === SURF.plaster, stein = mat === MAT.brick || mat === MAT.stone, wohn = !o.flat && !o.doorW;
+    const stil = { holz: mat === MAT.wood, brett: mat === MAT.wood || mat === MAT.adobe, tuer: mat === MAT.wood ? pick(1, [0x6b4a30, 0x4d3a2a]) : mat === MAT.adobe ? pick(1, [0x5f8a92, 0x7a5636, 0x4a6a52]) : pick(1, [0x5a3a26, 0x3d5244, 0x37475a, 0x6b2f26, 0xd8d2c4]),
+      fasche: mat === MAT.wood ? pick(2, [0x7a5a3c, 0xcfc8b8]) : putz && wohn ? pick(2, [0xe9e3d4, 0xc9b592, 0xb8a58a, 0]) : 0, sturz: stein && !putz ? 0xb9b2a4 : 0, bank: mat === MAT.adobe ? 0xc2a274 : 0xb7b1a4,
+      laden: (wohn && stein && zf(3) < 0.72) ? pick(4, [0x3f5a44, 0x4c6076, 0x5a3e28, 0x6e3428, 0x6a6f5a]) : mat === MAT.wood && !o.flat && zf(3) < 0.4 ? pick(4, [0x4a5a3c, 0x6e3428, 0x5a3e28]) : 0, lampe: !o.doorW && zf(5) < 0.6, tor: pick(6, [0x4d5a62, 0x6a7a80, 0x8a4a36, 0x3f5a4a]) };
+    const OP = {}, oe = (len, side) => (OP[side] = mk(len, side));
+    this._wallLocal(fx, d / 2 - t / 2, -w / 2, w / 2, wallH, t, wallC, mat, oe(w, 'front'), 'x', 0, stil);
+    this._wallLocal(fx, -d / 2 + t / 2, -w / 2, w / 2, wallH, t, wallC, mat, oe(w, 'back'), 'x', Math.PI, stil);
+    this._wallLocal(fx, -w / 2 + t / 2, -d / 2 + t, d / 2 - t, wallH, t, wallC, mat, oe(d - 2 * t, 'left'), 'z', -Math.PI / 2, stil);
+    this._wallLocal(fx, w / 2 - t / 2, -d / 2 + t, d / 2 - t, wallH, t, wallC, mat, oe(d - 2 * t, 'right'), 'z', Math.PI / 2, stil);
+    if (ix != null) this._wallLocal(fx, ix, -d / 2 + t, d / 2 - t, wallH, 0.18, o.inner ?? 0xcfc4ad, mat, [{ ...door((d - 2 * t) * 0.5), ...(zwei ? { oben: { w: 1.15, y0: OG, y1: OG + 2.15, tuer: true } } : {}) }], 'z', null, stil);
+    if (ix != null) { const [ax, az] = f.p(ix, 0), [bx, bz] = f.p(ix + 1, 0); this.innentueren.push({ x: ax, z: az, nx: bx - ax, nz: bz - az, hw: (o.doorW ?? 1.15) / 2, y: y0 + yy }); }
     // Türen registrieren (Weltposition + Normale nach außen), damit nichts davor gebaut wird
     for (const side of doors) {
       const [lx, lz, nx, nz] = doorLocal(side, 0);
       const [wx, wz] = f.p(lx, lz), [px, pz] = f.p(lx + nx, lz + nz);
       this.doorways.push({ x: wx, z: wz, nx: px - wx, nz: pz - wz, hw: dw / 2, y: y0 + yy, h: o.doorH ?? 2.15 });
     }
-    // Boden (dünn, nur Optik – Kollision über Fundament)
+    // Boden (dünn, nur Optik – Kollision über Fundament): Dielen in Wohnhäusern
+    if (wohn || mat === MAT.adobe) f.box(0, 0.121, 0, w - 2 * t, 0.012, d - 2 * t, mat === MAT.adobe ? 0xb08a62 : pick(7, [0x7d5a3a, 0x9a7650, 0x5e4530]), MAT.wood, { collide: false, shadow: false, surf: mat === MAT.adobe ? SURF.clay : SURF.planks });
+    const treppe = zwei ? this._obergeschoss(f, { w, d, t, tr, OG, mat, balkon, bx: balkon ? -w / 2 + doorAt.front : 0, holz: pick(7, [0x7d5a3a, 0x9a7650, 0x5e4530]), zf }) : null;
+    if (wohn && !balkon && doorAt.front != null && zf(12) < 0.55) this._vordach(f, -w / 2 + doorAt.front, d / 2, o.roof ?? 0x9b4a35);
     // Dach
     if (o.flat) {
-      f.box(0, H, 0, w + 0.4, 0.3, d + 0.4, o.roof ?? 0xb7a88e, MAT.concrete);
+      f.box(0, H, 0, w + 0.4, 0.3, d + 0.4, o.roof ?? 0xb7a88e, MAT.concrete); if (!o.doorW) f.box(0, H - 0.012, 0, w - 2 * t, 0.012, d - 2 * t, mat === MAT.adobe ? 0x8f93a0 : 0xd2d6ea, MAT.brick, { collide: false, shadow: false, surf: mat === MAT.adobe ? SURF.planks : SURF.ceiling });
       // Brüstung
       f.box(0, H + 0.3, d / 2 + 0.1, w + 0.4, 0.5, 0.2, wallC, mat);
       f.box(0, H + 0.3, -d / 2 - 0.1, w + 0.4, 0.5, 0.2, wallC, mat);
       f.box(-w / 2 - 0.1, H + 0.3, 0, 0.2, 0.5, d, wallC, mat);
       f.box(w / 2 + 0.1, H + 0.3, 0, 0.2, 0.5, d, wallC, mat);
+      // Mauerkrone, Balkenköpfe (Lehm) bzw. Klimagerät
+      const kr = mat === MAT.adobe ? new THREE.Color(wallC).multiplyScalar(0.9).getHex() : mat === MAT.sheet ? 0x6d7478 : 0xaaa59a, ks = mat === MAT.adobe ? SURF.adobe : mat === MAT.sheet ? SURF.steel : SURF.concrete, K = { collide: false, surf: ks, jitter: 0.015 };
+      for (const s of [1, -1]) { f.box(0, H + 0.8, s * (d / 2 + 0.1), w + 0.48, 0.05, 0.28, kr, mat, K); f.box(s * (w / 2 + 0.1), H + 0.8, 0, 0.28, 0.05, d + 0.08, kr, mat, K); }
+      if (mat === MAT.adobe) { const n = Math.floor(w / 0.85); for (let i = 0; i < n; i++) { const lx = (i + 0.5) / n * w - w / 2, g = new THREE.CylinderGeometry(0.075, 0.08, d + 1.0 + zf(20 + i) * 0.14, 8); g.rotateX(Math.PI / 2); const [gx, gz] = f.p(lx, 0); this.add(this._place(g, gx, y0 + H - 0.14, gz, yaw), 0x6b4e34, 0.05, true, SURF.bark, yaw); } }
+      else if (Math.min(w, d) > 4.5) for (let i = 0; i < (w * d > 90 ? 3 : 1); i++) if (zf(9 + i) < 0.75) { const [kx, kz] = f.p((zf(30 + i) - 0.5) * (w - 3), (zf(40 + i) - 0.5) * (d - 3)), ky = y0 + H + 0.3; this.requisite('klima', kx, kz, yaw + (zf(50 + i) < 0.5 ? 0 : Math.PI / 2), null, ky); }
     } else {
-      f.box(0, H, 0, w + 0.2, 0.15, d + 0.2, 0x6d5a45, MAT.wood, { jitter: 0.02 });
+      f.box(0, H, 0, w + 0.2, 0.15, d + 0.2, 0x6d5a45, MAT.wood, { jitter: 0.02 }); if (mat !== MAT.wood) f.box(0, H - 0.012, 0, w - 2 * t, 0.012, d - 2 * t, 0xf2eee4, MAT.brick, { collide: false, shadow: false, surf: -1 });
       const ridge = o.ridge ?? Math.min(w, d) * 0.38;
       const alongZ = d >= w;
       const span = alongZ ? w : d, len = (alongZ ? d : w) + 0.7;
-      const g = new THREE.CylinderGeometry(1, 1, len, 3);
-      g.rotateX(-Math.PI / 2);
-      g.scale((span + 0.8) / 1.732, ridge / 1.5, 1);
-      g.translate(0, 0.5 * ridge / 1.5, 0);
-      if (!alongZ) g.rotateY(Math.PI / 2);
-      const [wx, wz] = f.p(0, 0);
-      g.rotateY(yaw); g.translate(wx, y0 + H + 0.15, wz);
-      this.add(g, roofC, 0.03, true, SURF.roof, yaw + (alongZ ? Math.PI / 2 : 0), true);
+      // Dach aus einzelnen Pfannen (world/haus.js); gleiche Maße (auf einen Meter gerundet) teilen sich eine Form, das Exemplar wird passend gestreckt
+      const wl = len - 0.7, q = (v) => Math.max(1, Math.round(v)), sq = q(span), lq = q(wl), rq = Math.round(ridge * 2.5) / 2.5, blech = o.blech ?? (mat === MAT.wood && zf(8) < 0.35 ? 'rost' : false), key = `dach:${sq}:${lq}:${rq}:${roofC}:${blech}:${mat === MAT.wood}`, ys = y0 + H + 0.15, [wx, wz] = f.p(0, 0);
+      satteldach(key, { sp: sq, len: lq + 0.7, giebel: lq, ridge: rq, farbe: roofC, holz: mat === MAT.wood ? 0x4a3828 : 0x6a5038, blech, seed: Math.round(sq * 7 + lq * 13), hoehe: H + 0.1 });
+      const LM = new THREE.Matrix4().makeRotationY(yaw + (alongZ ? 0 : Math.PI / 2)).scale(new THREE.Vector3((span + 0.8) / (sq + 0.8), ridge / rq, len / (lq + 0.7))).setPosition(wx, ys, wz); this.req.add(key, LM);
+      const gk = `giebel:${sq}:${lq}:${rq}:${surfFor(mat, wallC)}`; giebelwand(gk, { sp: sq, giebel: lq, ridge: rq, wandSurf: surfFor(mat, wallC) }); this.req.add(gk, new THREE.Matrix4().makeRotationY(yaw + (alongZ ? 0 : Math.PI / 2)).scale(new THREE.Vector3(span / sq, ridge / rq, wl / lq)).setPosition(wx, ys, wz), new THREE.Color(wallC).multiplyScalar(0.97).getHex());
       // Schornstein
       if (!o.noChimney && this.rng() < 0.8) {
         const sx2 = (alongZ ? 0 : (this.rng() < 0.5 ? -1 : 1) * span * 0.18), sz2 = (alongZ ? (this.rng() < 0.5 ? -1 : 1) * len * 0.22 : 0);
         const lx2 = alongZ ? span * 0.12 : (this.rng() < 0.5 ? -1 : 1) * (w * 0.25), lz2 = alongZ ? (this.rng() < 0.5 ? -1 : 1) * (d * 0.25) : span * 0.12;
         void sx2; void sz2;
         f.box(lx2, H, lz2, 0.55, ridge + 0.75, 0.55, 0x8a4f3c, MAT.brick, { collide: false, surf: SURF.brick });
-        f.box(lx2, H + ridge + 0.75, lz2, 0.7, 0.09, 0.7, 0x5c5752, MAT.concrete, { collide: false });
+        this.requisite('schornkopf', ...f.p(lx2, lz2), yaw, null, y0 + H + ridge + 0.75, 0.96);
       }
       // Dachkollision: zwei Rampen
       const yy0 = y0 + H + 0.15, hs = (span + 0.8) / 2;
@@ -400,233 +439,214 @@ export class Builder {
         this.world.addRamp(rx, yy0, rz, len, hs, ry, 0, ridge, MAT.wood);
       }
     }
+    // Gasflaschen an der Hauswand (Küche): bei etwa jedem dritten Haus, eigene Zufallszahl aus dem Ort
+    { const h = Math.abs(Math.sin(cx * 7.13 + cz * 3.77) * 4375.85) % 1; if (o.gas !== false && h < 0.36) { const sd = h < 0.18 ? 1 : -1, lz = (h * 50 % 1 - 0.5) * (d - 1.6); for (let i = 0; i < (h < 0.1 ? 2 : 1); i++) this.gasflasche(...f.p(sd * (w / 2 + 0.36), lz + i * 0.36)); } }
     this.coverSpots.push({ x: cx, z: cz, r: Math.max(w, d) / 2, h: H, building: true, w, d, yaw });
+    const hoch = H > 4.2 && !o.doorW && !o.leer && !zwei, HI = hoch || zwei ? 2.88 : H; if (hoch) f.box(0, HI, 0, w - 2 * t, 0.05, d - 2 * t, mat === MAT.adobe ? 0x8f93a0 : 0xd2d6ea, MAT.wood, { solid: false, shadow: false, surf: mat === MAT.adobe ? SURF.planks : SURF.ceiling });   // hohe Gebäude: abgehängte Decke
+    const haus = { cx, cz, yaw, w, d, H: HI, y0, t, dw, doorAt, ix, OP, mat, wohn, flat: !!o.flat, doorW: o.doorW, raum: o.raum, reserviert: treppe?.unten }; this.haeuser.push(haus); if (!o.doorW && !o.leer) this.einrichten(haus);
+    if (zwei && !o.leer) { const OB = {}; for (const [k, L] of Object.entries(OP)) OB[k] = L.map((q) => (q.oben ? { ...q.oben, at: q.at } : q)); this.einrichten({ ...haus, y0: y0 + OG - 0.013, H: H - OG, doorAt: balkon ? { front: doorAt.front } : {}, OP: OB, raum: o.raumOben ?? ['schlafen', 'schlafen'], reserviert: treppe.oben, saat: 5 }); }
     this.frameColor = null;
     return { y0, H };
   }
 
+  /** Obergeschoss: Holzdecke mit Treppenloch, gerade Treppe an der Seitenwand, Geländer, Balkon. Liefert die Flächen, die frei von Möbeln bleiben */
+  _obergeschoss(f, { w, d, t, tr, OG, mat, balkon, bx, holz, zf }) {
+    const D0 = 2.88, D1 = OG + 0.12, n = 14, tritt = 0.245, st = (D1 - 0.133) / n, B = 0.98, xw = w / 2 - t, xi = xw - B, dz = zf(14) < 0.5 ? 1 : -1, za = dz * (d / 2 - t - 0.92), ze = za - dz * n * tritt, zl = za + dz * 0.1, W = { surf: SURF.planks, jitter: 0.04 }, dunkel = new THREE.Color(holz).multiplyScalar(0.72).getHex();
+    const box = (x0, x1, y0, y1, z0, z1, c, o) => f.box((x0 + x1) / 2, Math.min(y0, y1), (z0 + z1) / 2, Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0), c, MAT.wood, o), nur = { ...W, collide: false };
+    // Decke: große Fläche, dazu die Streifen vor und hinter dem Treppenloch; unten verputzt, darunter Balken
+    for (const [x0, x1, z0, z1] of [[-tr * xw, tr * xi, -d / 2 + t, d / 2 - t], [tr * xi, tr * xw, dz * (d / 2 - t), zl], [tr * xi, tr * xw, ze, -dz * (d / 2 - t)]]) { box(x0, x1, D0 + 0.014, D1, z0, z1, holz, W); f.box((x0 + x1) / 2, D0, (z0 + z1) / 2, Math.abs(x1 - x0), 0.014, Math.abs(z1 - z0), mat === MAT.adobe ? 0x8f93a0 : 0xf2eee4, MAT.wood, { collide: false, shadow: false, surf: mat === MAT.adobe ? SURF.planks : -1 }); }
+    { const m = Math.max(3, Math.round(d / 1.25)); for (let i = 0; i < m; i++) { const z = -d / 2 + t + (i + 0.5) * (d - 2 * t) / m; box(-tr * xw, tr * xi, D0 - 0.13, D0, z - 0.06, z + 0.06, dunkel, { ...nur, shadow: false }); } }
+    // Treppe: Setz- und Trittstufen, Wange, Handlauf mit Stäben
+    for (let i = 0; i < n; i++) { const z0 = za - dz * i * tritt, z1 = z0 - dz * tritt, y = 0.133 + (i + 1) * st; box(tr * xi, tr * xw, 0.12, y - 0.035, z0 - dz * 0.025, z1 - dz * 0.025, 0xcfc6b4, { ...W, surf: SURF.paint }); if (i < n - 1) box(tr * (xi - 0.03), tr * xw, y - 0.035, y, z0 + dz * 0.012, z1, holz, W); }
+    for (let i = 0; i < n - 1; i++) { const z = za - dz * (i + 0.5) * tritt, y = 0.133 + (i + 1) * st; if (y < D0 - 0.75) box(tr * (xi + 0.012), tr * (xi + 0.042), y, y + 0.86, z - 0.015, z + 0.015, dunkel, nur); }
+    { const L = Math.floor((D0 - 0.88) / st) - 1, a = [za - dz * 0.5 * tritt, 0.133 + st + 0.86], b = [za - dz * (L - 0.5) * tritt, 0.133 + L * st + 0.86], len = Math.hypot(b[0] - a[0], b[1] - a[1]), g = new THREE.BoxGeometry(0.055, 0.05, len + 0.1); g.rotateX(Math.atan2(a[1] - b[1], b[0] - a[0])); const [wx, wz] = f.p(tr * (xi + 0.027), (a[0] + b[0]) / 2); this.add(this._place(g, wx, f.y0 + (a[1] + b[1]) / 2, wz, f.yaw), dunkel, 0.03, true, SURF.planks, f.yaw); box(tr * (xi - 0.03), tr * (xi + 0.06), 0.133, 1.12, za + dz * 0.0, za + dz * 0.09, dunkel, W); }
+    // Geländer um das Loch
+    const gel = (x0, z0, x1, z1) => { const l = Math.hypot(x1 - x0, z1 - z0), m = Math.max(2, Math.round(l / 0.13)); for (let i = 0; i <= m; i++) { const x = x0 + (x1 - x0) * i / m, z = z0 + (z1 - z0) * i / m, e = i === 0 || i === m ? 0.04 : 0.014; box(x - e, x + e, D1, D1 + 0.92, z - e, z + e, dunkel, nur); } box(Math.min(x0, x1) - 0.032, Math.max(x0, x1) + 0.032, D1 + 0.9, D1 + 0.95, Math.min(z0, z1) - 0.032, Math.max(z0, z1) + 0.032, dunkel, nur); const [wx, wz] = f.p((x0 + x1) / 2, (z0 + z1) / 2); this.world.addBox(wx, f.y0 + D1, wz, Math.abs(x1 - x0) + 0.05, 0.94, Math.abs(z1 - z0) + 0.05, f.yaw, MAT.wood, { bullet: false, sight: false }); };
+    gel(tr * (xi - 0.04), zl + dz * 0.04, tr * (xi - 0.04), ze); gel(tr * (xi - 0.04), zl + dz * 0.04, tr * (xw - 0.04), zl + dz * 0.04);
+    if (balkon) {   // Betonplatte auf Konsolen, Stabgeländer aus Stahl
+      const bw = 1.45, bt = 1.2, zv = d / 2, st2 = { surf: SURF.paint, collide: false, jitter: 0.01 }, ei = 0x2b2d2f, S = (x0, x1, y0, y1, z0, z1) => f.box((x0 + x1) / 2, y0, (z0 + z1) / 2, x1 - x0, y1 - y0, z1 - z0, ei, MAT.metal, st2);
+      f.box(bx, D1 - 0.17, zv + bt / 2, bw * 2, 0.15, bt, 0xb9b3a6, MAT.concrete); for (const s of [-1, 1]) f.box(bx + s * (bw - 0.3), D1 - 0.45, zv + 0.3, 0.16, 0.28, 0.6, 0xa8a296, MAT.concrete, { collide: false });
+      for (let i = 0; i <= 24; i++) { const x = bx - bw + 0.05 + (bw * 2 - 0.1) * i / 24, e = i % 24 ? 0.007 : 0.018; S(x - e, x + e, D1 - 0.02, D1 + 0.98, zv + bt - 0.06 - e, zv + bt - 0.06 + e); } for (const s of [-1, 1]) for (let i = 0; i < 10; i++) { const z = zv + 0.03 + (bt - 0.09) * i / 10; S(bx + s * (bw - 0.05) - 0.007, bx + s * (bw - 0.05) + 0.007, D1 - 0.02, D1 + 0.98, z - 0.007, z + 0.007); }
+      for (const y of [0.06, 0.98]) { S(bx - bw + 0.03, bx + bw - 0.03, D1 + y, D1 + y + 0.028, zv + bt - 0.08, zv + bt - 0.04); for (const s of [-1, 1]) S(bx + s * (bw - 0.05) - 0.02, bx + s * (bw - 0.05) + 0.02, D1 + y, D1 + y + 0.028, zv, zv + bt - 0.04); }
+      const K = (x, z, sx, sz) => { const [wx, wz] = f.p(x, z); this.world.addBox(wx, f.y0 + D1 - 0.02, wz, sx, 1.03, sz, f.yaw, MAT.metal, { bullet: false, sight: false }); }; K(bx, zv + bt - 0.06, bw * 2, 0.05); for (const s of [-1, 1]) K(bx + s * (bw - 0.05), zv + bt / 2, 0.05, bt);
+    }
+    const q = (a, b, c, e) => [Math.min(a, b), Math.max(a, b), Math.min(c, e), Math.max(c, e)];
+    return { unten: [q(tr * (xi - 0.12), tr * xw, dz * d / 2, ze - dz * 0.05), q(tr * (xi - 0.9), tr * xw, dz * d / 2, za)], oben: [q(tr * (xi - 0.12), tr * xw, dz * (d / 2 - t - 0.9), -dz * d / 2), q(tr * (xi - 0.9), tr * xw, ze + dz * 0.1, -dz * d / 2)] };
+  }
+
+  /** kleines Pultdach über der Haustür: Bohlen auf zwei Streben */
+  _vordach(f, x, z, farbe) {
+    const g = new THREE.BoxGeometry(1.75, 0.05, 1.0), holz = 0x5a4430; g.rotateX(0.38); const [wx, wz] = f.p(x, z + 0.47); this.add(this._place(g, wx, f.y0 + 2.72, wz, f.yaw), new THREE.Color(farbe).lerp(new THREE.Color(0x6a5a4c), 0.35).getHex(), 0.03, true, SURF.roof, f.yaw);
+    for (const s of [-1, 1]) { const o = { collide: false, surf: SURF.planks }; f.box(x + s * 0.72, 2.1, z + 0.04, 0.09, 0.72, 0.08, holz, MAT.wood, o); const h = new THREE.BoxGeometry(0.07, 0.08, 0.92); h.rotateX(-0.62); const [a, b] = f.p(x + s * 0.72, z + 0.42); this.add(this._place(h, a, f.y0 + 2.36, b, f.yaw), holz, 0.03, true, SURF.planks, f.yaw); }
+    f.box(x, 2.5, z + 0.86, 1.7, 0.08, 0.08, holz, MAT.wood, { collide: false, surf: SURF.planks });
+  }
+
   sandbags(x, z, len, yaw, h = 1.0) {
+    if (this.imHaus(x, z)) return false;
     { const c = Math.cos(yaw), sn = Math.sin(yaw); if (this._blockedSpans(x - c * len / 2, z + sn * len / 2, x + c * len / 2, z - sn * len / 2, 0.3).length) return false; }
     const y = this.ground(x, z) - 0.05;
     const rows = Math.round(h / 0.25);
-    const f = this.frame(x, z, yaw, y);
+    const f = this.frame(x, z, yaw, y), S = [];
     for (let r = 0; r < rows; r++) {
       const n = Math.max(1, Math.round(len / 0.62));
       for (let i = 0; i < n; i++) {
         const lx = -len / 2 + (i + 0.5 + (r % 2) * 0.5) * (len / n);
         if (lx > len / 2) continue;
         const [wx, wz] = f.p(lx, 0);
-        // prall gefüllter Sack: abgerundeter Quader, leicht durchhängend und unregelmäßig
-        const g = sandbagGeom(); g.translate(0, 0.125, 0);
-        const sy = 0.9 + this.rng() * 0.2, by = yaw + (this.rng() - 0.5) * 0.16;
-        g.scale(0.95 + this.rng() * 0.1, sy, 0.95 + this.rng() * 0.1);
-        this.world.addMesh(bagShape(), MAT.dirt, { tag: 'sandbag' }, { x: wx, y: y + r * 0.25, z: wz, rot: by });
-        this.add(this._place(g, wx, y + r * 0.25, wz, by), 0x9c8c64, 0.07, true, SURF.cloth, by);
+        const by = yaw + (this.rng() - 0.5) * 0.16, u = this.rng(), v = this.rng();
+        const col = this.world.addMesh(bagShape(), MAT.dirt, { tag: 'sandbag' }, { x: wx, y: y + r * 0.25, z: wz, rot: by });
+        const rq = this.req.add('sack' + Math.floor(u * 3), lageM(wx, y + r * 0.25 - 0.012 + (u * 7 % 1) * 0.018, wz, by + (v < 0.5 ? Math.PI : 0), 1.03 + (v * 5 % 1) * 0.06), [0x857a60, 0x8f8367, 0x7a7058, 0x978a70, 0x8a8270][Math.floor(u * 25) % 5]);   // ausgeblichene Jute, jeder Sack etwas anders
+        S.push({ r: rq, col, lx, reihe: r, x: wx, y: y + r * 0.25, z: wz, rot: by });
       }
     }
-    this.world.addBox(x, y, z, len, rows * 0.25, 0.45, yaw, MAT.dirt, { tag: 'sandbag', bullet: false });
-    this.coverSpots.push({ x, z, r: len / 2, h: rows * 0.25, wall: true, yaw });
+    const box = this.world.addBox(x, y, z, len, rows * 0.25, 0.45, yaw, MAT.dirt, { tag: 'sandbag', bullet: false }), deck = { x, z, r: len / 2, h: rows * 0.25, wall: true, yaw };
+    this.coverSpots.push(deck); G.bewegt?.sandsaecke({ S, box, deck, x, y, z, len, yaw, h: rows * 0.25, form: bagShape() });
   }
 
   container(x, z, yaw, color, stack = 1, y0) {
+    { const c = new THREE.Color(color), g = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; color = c.lerp(new THREE.Color(g, g, g), 0.3).multiplyScalar(0.92).getHex(); }   // ausgeblichener Schiffslack
     if (this.doorBlocked(x, z, 3.1)) return false;
     const base = y0 ?? this.ground(x, z) - 0.05;
     for (let s = 0; s < stack; s++) {
       const y = base + s * 2.6;
-      const f = this.frame(x, z, yaw, y);
-      f.box(0, 0, 0, 2.44, 2.59, 6.06, color, MAT.sheet, { jitter: 0.02 });
-      // Rippen (nur Optik)
-      for (let i = -5; i <= 5; i += 2) {
-        f.box(1.24, 0.15, i * 0.5, 0.06, 2.3, 0.18, color, MAT.sheet, { collide: false, jitter: 0 });
-        f.box(-1.24, 0.15, i * 0.5, 0.06, 2.3, 0.18, color, MAT.sheet, { collide: false, jitter: 0 });
-      }
-      f.box(0, 0.1, 3.05, 2.3, 2.4, 0.06, 0x3a3a3a, MAT.sheet, { collide: false });
+      this.req.add('container', lageM(x, y, z, yaw + (this.rng() < 0.5 ? Math.PI : 0)), color); this.world.addBox(x, y, z, 2.44, 2.59, 6.06, yaw, MAT.sheet);
     }
     this.coverSpots.push({ x, z, r: 3, h: 2.6 * stack, wall: true, yaw: yaw });
   }
 
   /** Holzkiste – zerstörbar (zerbricht nach genug Treffern/Explosion in Bretter) */
   crate(x, z, s = 1.1, yaw = 0, y0) {
+    if (y0 === undefined && this.imHaus(x, z)) return false;
     if (this.doorBlocked(x, z, s * 0.72)) return false;
     const y = y0 ?? this.ground(x, z) - 0.03;
     const cover = { x, z, r: s / 2, h: s };
     this.coverSpots.push(cover);
     if (G.destruct) {
       const col = this.world.addBox(x, y, z, s, s, s, yaw, MAT.wood);
-      G.destruct.add('crate', x, y, z, s, s, s, yaw, this.rng.pick([0x9c7a48, 0x8f6f40, 0xa88552]), 9000 * s * s * s, [col], { cover });
+      const farbe = this.rng.pick([0xc2a071, 0xb08d5c, 0xcdae80]); G.destruct.add('crate', x, y, z, s, s, s, yaw, farbe, 9000 * s * s * s, [col], { cover, req: this.req.add('kiste', lageM(x, y, z, yaw, s), farbe) });
       return;
     }
     this.box(x, y, z, s, s, s, yaw, 0x9c7a48, MAT.wood);
   }
 
   barrel(x, z, color = 0x3d6a8a) {
+    if (this.imHaus(x, z)) return false;
     if (this.doorBlocked(x, z, 0.32)) return false;
-    const y = this.ground(x, z) - 0.02;
-    this.cyl(x, y, z, 0.3, 0.9, color, 9, MAT.metal, { tag: 'barrel', surf: -1 });
+    const y = this.ground(x, z) - 0.02, c = new THREE.Color(color), M = lageM(x, y, z, Math.abs(Math.sin(x * 9.1 + z * 5.7)) * 6.28);
+    if (c.r > c.g * 2) { this._gas('benzinfass', x, y, z, M, 0x9a1f1a); return; }   // rote Fässer: Kraftstoff, explodieren bei Beschuss
+    const r = this.req.add(Math.abs(Math.sin(x * 3.3 + z * 7.9)) < 0.22 ? 'rostfass' : 'fass', M, color); r.col = this.world.addCyl(x, y, z, 0.293, 0.88, MAT.metal, { tag: 'barrel' }); this._bewegt('fass', r, [r.col], MAT.metal, 'barrel');
   }
 
-  car(x, z, yaw, color = 0x8a2f2f) {
-    if (this.doorBlocked(x, z, 2.3)) return false;
-    const f = this.frame(x, z, yaw, 0);
-    // Auf dem Gelände abstellen: Neigung aus den vier Radaufstandspunkten (Radstand 2,70 m, Spur 1,51 m); zu steile Stellen bleiben frei
-    const hw4 = [[0.755, 1.37], [-0.755, 1.37], [0.755, -1.33], [-0.755, -1.33]].map(([lx, lz]) => this.ground(...f.p(lx, lz)));
-    const sp = (hw4[0] + hw4[1] - hw4[2] - hw4[3]) / 2 / 2.7, sr = (hw4[0] + hw4[2] - hw4[1] - hw4[3]) / 2 / 1.51;
+  // ---------------------------------------------------------------- Gasflaschen und Gasbehälter (world/gas.js): explodieren bei Beschuss
+  _gas(art, x, y, z, M, farbe, cols = null, wrack = null) {
+    const A = GAS[art], r = this.req.add(art, M, farbe);
+    if (!cols) { cols = [this.world.addCyl(x, y, z, A.r, A.h, MAT.sheet, { tag: art === 'benzinfass' ? 'barrel' : 'gas' })]; }
+    if (!G.destruct) return null; return G.destruct.add('gas', x, y, z, A.r * 2, A.h, A.r * 2, 0, farbe, A.hp, cols, { req: r, gas: A, farbe, wrack });
+  }
+  /** Einzelne Gasflasche: art 'propan' (11 kg) oder 'hochflasche' (50 l). y = Standhöhe (sonst Gelände) */
+  gasflasche(x, z, art = 'propan', farbe = null, y = null) {
+    if (this.doorBlocked(x, z, 0.16)) return false; const R = Math.abs(Math.sin(x * 12.7 + z * 4.1) * 97.3) % 1; y = y ?? this.ground(x, z) - 0.015;
+    return this._gas(art, x, y, z, lageM(x, y, z, R * 6.28), farbe ?? (art === 'propan' ? [0x9aa0a3, 0x9aa0a3, 0xa3261c, 0x2f5f94][(R * 4) | 0] : 0x8b9196));
+  }
+  /** gemodelten Gegenstand ohne eigene Kollision aufstellen (y = Höhe, sonst Gelände) */
+  requisite(art, x, z, yaw = 0, farbe = null, y = null, s = 1) { return this.req.add(art, lageM(x, y ?? this.ground(x, z), z, yaw, s), farbe ?? 0xffffff); }
+  /** ebenen, freien Platz für ein Rechteck w × d nahe (x,z) suchen: [x, z, höchster, tiefster Eckpunkt] oder null */
+  _platz(x, z, w, d, yaw, hub, weit = 5) {
+    const c = Math.cos(yaw), s = Math.sin(yaw), R = Math.hypot(w, d) / 2;
+    const frei = (px, pz) => !this.doorBlocked(px, pz, R) && !this.houseRects.some((h) => { const hc = Math.cos(h.yaw), hs = Math.sin(h.yaw), dx = px - h.cx, dz = pz - h.cz; return Math.abs(dx * hc - dz * hs) < h.w / 2 + R * 0.8 && Math.abs(dx * hs + dz * hc) < h.d / 2 + R * 0.8; });
+    for (let r = 0; r <= weit; r += 0.7) for (let k = 0; k < (r ? 12 : 1); k++) {
+      const px = x + Math.cos(k * 0.5236) * r, pz = z + Math.sin(k * 0.5236) * r; if (!frei(px, pz)) continue;
+      const g = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2], [0, 0]].map(([a, b]) => this.ground(px + a * c + b * s, pz - a * s + b * c)), hi = Math.max(...g), lo = Math.min(...g); if (hi - lo <= hub) return [px, pz, hi, lo];
+    }
+    return null;
+  }
+  /** Lagergestell mit n Propanflaschen (Rückwand bei -z) */
+  gasgestell(x, z, yaw = 0, n = 7) {
+    const P = this._platz(x, z, 1.26, 0.7, yaw, 0.14); if (!P) return false; [x, z] = P; const f = this.frame(x, z, yaw, 0);
+    const y = P[2] - 0.04, M = lageM(x, y, z, yaw); this.req.add('gestell', M, 0x2f6b4a);
+    this.world.addMesh(trefferform('gestell', [['gas', 'gestell', 0, 0]]), MAT.metal, { sight: false }, { m: M }); this.world.addBox(x, y, z, 1.28, 1.7, 0.74, yaw, MAT.metal, { bullet: false, sight: false });
+    for (let i = 0; i < n; i++) { const [a, b] = f.p(-0.45 + (i % 4) * 0.3, i < 4 ? -0.16 : 0.16); this._gas('propan', a, y + 0.122, b, lageM(a, y + 0.122, b, yaw + (i % 4) - 1.4), i % 3 === 1 ? 0xa3261c : 0x9aa0a3); }
+    this.coverSpots.push({ x, z, r: 0.6, h: 1.7 }); return true;
+  }
+  /** Stehender Lagertank (Radius r, Höhe h bis zum Dachrand) – explodiert nicht, zeigt nur Einschüsse */
+  lagertank(x, z, r, h, farbe = 0xd9d6cc) {
+    const y = this.ground(x, z) - 0.15; this.req.add('lagertank', new THREE.Matrix4().makeRotationY(Math.abs(Math.sin(x * 3.1 + z)) * 6.28).scale(new THREE.Vector3(r, h, r)).setPosition(x, y, z), farbe);
+    this.coverSpots.push({ x, z, r, h }); return this.world.addCyl(x, y, z, r * 0.998, h, MAT.sheet);
+  }
+  /** Güterwagen auf dem Gleis (Achse = x). y = Schienenoberkante; art 'gueterwagen' | 'kesselwagen' */
+  waggon(x, y, z, art, farbe) {
+    const M = lageM(x, y, z, 0), B = (dx, y0, sx, sy, sz, o) => this.world.addBox(x + dx, y + y0, z, sx, sy, sz, 0, MAT.metal, o);
+    for (const dx of [-4, 4]) B(dx, 0.05, 2.7, 0.9, 2.1); B(0, 0.86, 12.4, 0.32, 2.84); this.coverSpots.push({ x, z, r: 6, h: 4, wall: true, yaw: Math.PI / 2 });
+    if (art === 'gueterwagen') { this.req.add(art, M, farbe); this.world.addBox(x, y + 1.18, z, 12.1, 3.0, 2.86, 0, MAT.wood, {}); return; }
+    const w = this.req.add('kesselwagenwrack', M); w.aus = true;
+    const cols = [this.world.addMesh(trefferform('kesselwagen', [['bahn', 'kessel', 0, 0], ['bahn', 'kesseldom', 0, 0]]), MAT.sheet, { tag: 'gas' }, { m: M }), this.world.addBox(x, y + 1.3, z, 11, 2.7, 2.3, 0, MAT.sheet, { bullet: false, sight: false })];
+    const o = this._gas('kesselwagen', x, y, z, M, farbe, cols, { req: w, form: (W) => W.addBox(x, y + 1.18, z, 10, 1.9, 2.4, 0, MAT.metal) }); if (o) o.sy = 4.2;
+  }
+  /** Liegender Flüssiggastank 2700 l (Achse = lokales x). Hinterlässt ein aufgerissenes Wrack, das weiter Deckung gibt */
+  gastank(x, z, yaw = 0) {
+    const P = this._platz(x, z, 2.2, 1.16, yaw, 0.32, 8); if (!P) return false; [x, z] = P;
+    const y = P[2] - 0.03, M = lageM(x, y, z, yaw), w = this.req.add('gastankwrack', M); w.aus = true;
+    const cols = [this.world.addMesh(trefferform('gastank', [['gas', 'gastank', 0, 0], ['gas', 'haube', 0, 0]]), MAT.sheet, { tag: 'gas' }, { m: M }), this.world.addBox(x, y + 0.09, z, 2.36, 1.5, 1.14, yaw, MAT.sheet, { bullet: false, sight: false })];
+    this._gas('gastank', x, y, z, M, 0xe6e5de, cols, { req: w, form: (W) => W.addBox(x, y + 0.09, z, 2.0, 0.92, 1.1, yaw, MAT.sheet) }); this.houseRects.push({ cx: x, cz: z, yaw, w: 2.6, d: 1.5 }); return true;
+  }
+
+  /** Auto (Modelle limousine, gelaende, transporter aus world/modelle.js). Ohne Angabe entscheidet der Ort über die Art, Olivgrün wird Geländewagen */
+  car(x, z, yaw, color = 0x8a2f2f, art = null) {
+    if (this.doorBlocked(x, z, 2.3) || this.imHaus(x, z, 2.2)) return false;
+    if (!art) { const c = new THREE.Color(color), h = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1; art = c.g > c.r && c.g > c.b * 1.3 ? 'gelaende' : h < 0.6 ? 'limousine' : h < 0.8 ? 'gelaende' : 'transporter'; }
+    const A = AUTOS[art], Mo = modell(art), R = Mo.meta.rad, f = this.frame(x, z, yaw, 0), wb = R.v - R.h, tr = R.x * 2;
+    this.belegt.push([x, z, 2.5]);
+    // Auf dem Gelände abstellen: Neigung aus den vier Radaufstandspunkten; zu steile Stellen bleiben frei
+    const hw4 = [[R.x, R.v], [-R.x, R.v], [R.x, R.h], [-R.x, R.h]].map(([lx, lz]) => this.ground(...f.p(lx, lz)));
+    const sp = (hw4[0] + hw4[1] - hw4[2] - hw4[3]) / 2 / wb, sr = (hw4[0] + hw4[2] - hw4[1] - hw4[3]) / 2 / tr;
     if (Math.abs(sp) > 0.24 || Math.abs(sr) > 0.18) return false;
-    const y = (hw4[0] + hw4[1] + hw4[2] + hw4[3]) / 4 - 0.02;   // Reifen federn ein wenig ein
+    const y = (hw4[0] + hw4[1] + hw4[2] + hw4[3]) / 4 - 0.012 - (R.v + R.h) / 2 * sp;   // Reifen stehen auf
     const qW = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.atan(sp), 0, Math.atan(sr))));
-    const M = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), qW, new THREE.Vector3(1, 1, 1)), _v = new THREE.Vector3();
-    const W = (lx, ly, lz) => _v.set(lx, ly, lz).applyMatrix4(M);
-    this._car = []; this.cars.push({ list: this._car, x, y: y + 0.72, z, yaw });
-    // Laufkollision: Unterbau (vorn/hinten getrennt, folgt der Neigung) und Kabine als Quader; Geschosse treffen die geformten Teile
-    for (const lz of [1.11, -1.11]) { const p = W(0, 0.22, lz); this.world.addBox(p.x, p.y - 0.03, p.z, 1.76, 0.71, 2.22, yaw, MAT.sheet, { tag: 'car', bullet: false }); }
-    { const p = W(0, 0.9, -0.42); this.world.addBox(p.x, p.y, p.z, 1.5, 0.52, 2.0, yaw, MAT.sheet, { tag: 'car', bullet: false }); }
-    const place = (g) => g.applyMatrix4(M);
-    const lb = (lx, ly, lz, sx, sy, sz, col, surf = -1, jit = 0.01) => this.add(place(boxGeom(sx, sy, sz).translate(lx, ly, lz)), col, jit, true, surf, yaw);   // Anbauteil ohne Kollision
-    const hit = (g) => { this.world.addMesh(meshShape(g), MAT.sheet, { tag: 'car' }); return g; };
-    const prof = (pts, width, bevel, warp = null) => {   // Seitenprofil (z, y) über die Breite (x) gezogen
-      const sh = new THREE.Shape(); pts.forEach(([pz, py], i) => (i ? sh.lineTo(pz, py) : sh.moveTo(pz, py))); sh.closePath();
-      const g = new THREE.ExtrudeGeometry(sh, { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 4 });
-      g.translate(0, 0, -(width - bevel * 2) / 2); g.rotateY(-Math.PI / 2);
-      if (warp) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * warp(p.getY(i))); g.computeVertexNormals(); }
-      return place(g);
-    };
-    const bar = (a, b, w, t, col, surf = SURF.paint) => {   // schmale Leiste von a nach b (lokal: x rechts, y hoch, z vorn)
-      const A = new THREE.Vector3(...a), D = new THREE.Vector3(...b).sub(A), L = D.length(), g = new THREE.BoxGeometry(w, L, t);
-      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), D.normalize())); g.translate(A.x + (b[0] - a[0]) / 2, A.y + (b[1] - a[1]) / 2, A.z + (b[2] - a[2]) / 2);
-      this.add(place(g), col, 0.01, true, surf, yaw);
-    };
-    const taper = (py) => 1 - 0.15 * Math.max(0, Math.min(1, (py - 0.9) / 0.52));   // Fensterpartie neigt sich nach innen (Dach schmaler als Schulter)
-    const hw = (py) => 0.8 * taper(py);
-    // Unterbau: flache Front mit Haube, Gürtellinie, Kofferraum; Radausschnitte (Radstand 2,70 m)
-    const R = 0.46, WY = 0.33, arch = (cz) => { const o = [[cz - R, 0.26]]; for (let k = 0; k <= 10; k++) { const t = Math.PI * (1 - k / 10); o.push([cz + R * Math.cos(t), WY + R * Math.sin(t)]); } o.push([cz + R, 0.26]); return o; };
-    hit(this.add(prof([[2.2, 0.26], [2.245, 0.42], [2.225, 0.6], [2.13, 0.72], [1.6, 0.8], [0.86, 0.875], [-1.3, 0.9], [-1.52, 0.905], [-2.06, 0.885], [-2.2, 0.8], [-2.245, 0.56], [-2.2, 0.26], ...arch(-1.33), ...arch(1.37)], 1.76, 0.06), color, 0.02, true, SURF.paint, yaw));
-    // Innenraum (durch die Scheiben sichtbar, nach dem Einschießen offen): Verkleidung, Armaturenbrett, Lenkrad, Sitze, Hutablage, Himmel
-    const ib = (lx, ly, lz, sx, sy, sz, col, rx = 0, surf = -1) => { const g = new THREE.BoxGeometry(sx, sy, sz); if (rx) g.rotateX(rx); g.translate(lx, ly, lz); this.add(place(g), col, 0.012, false, surf, yaw); };
-    const SEAT = 0x2b2b2e, TRIM = 0x1c1d1f;
-    ib(0, 0.944, -0.32, 1.58, 0.02, 2.36, 0x202123, 0.0106);                  // Verkleidung/Boden auf der Brüstung (deckt die Karosserieoberkante ab)
-    ib(0, 0.985, 0.56, 1.44, 0.07, 0.28, TRIM);                                  // Armaturenbrett
-    ib(-0.37, 1.04, 0.55, 0.34, 0.05, 0.14, 0x141517);                          // Hutze über den Instrumenten
-    ib(0, 0.975, 0.2, 0.2, 0.08, 0.56, TRIM);                                   // Mittelkonsole
-    { const wh = new THREE.TorusGeometry(0.18, 0.016, 6, 22); wh.rotateX(0.433); wh.translate(-0.37, 1.09, 0.36); this.add(place(wh), 0x131313, 0.01, false, -1, yaw);
-      const hub = new THREE.CylinderGeometry(0.055, 0.06, 0.05, 12); hub.rotateX(Math.PI / 2 + 0.433); hub.translate(-0.37, 1.09, 0.37); this.add(place(hub), 0x18191a, 0.01, false, -1, yaw);
-      const col = new THREE.CylinderGeometry(0.03, 0.035, 0.2, 8); col.rotateX(Math.PI / 2 + 0.433); col.translate(-0.37, 1.05, 0.46); this.add(place(col), 0x18191a, 0.01, false, -1, yaw); }   // Lenkrad links (Linkslenker)
-    for (const sx of [-0.37, 0.37]) {
-      ib(sx, 0.975, -0.28, 0.5, 0.05, 0.48, SEAT, 0, SURF.cloth);               // Vordersitz: Sitzfläche, Lehne, Kopfstütze
-      ib(sx, 1.11, -0.557, 0.5, 0.3, 0.11, SEAT, -0.25, SURF.cloth);
-      ib(sx, 1.31, -0.61, 0.26, 0.13, 0.09, SEAT, -0.25, SURF.cloth);
-    }
-    ib(0, 0.972, -0.9, 1.36, 0.045, 0.4, SEAT, 0, SURF.cloth); ib(0, 1.1, -1.138, 1.36, 0.24, 0.11, SEAT, -0.15, SURF.cloth);   // Rückbank
-    ib(0, 0.97, -1.33, 1.3, 0.016, 0.26, 0x1e1f21);                             // Hutablage
-    ib(0, 1.392, -0.45, 1.3, 0.01, 0.95, 0x7a766f, 0, SURF.cloth);             // Dachhimmel
-    ib(0, 1.33, 0.13, 0.22, 0.055, 0.025, 0x111111);                            // Innenspiegel
-    this.add(prof([[0.06, 1.39], [-0.03, 1.452], [-0.5, 1.476], [-0.95, 1.452], [-1.04, 1.39], [-0.5, 1.425]], 1.66, 0.025, taper), color, 0.02, true, SURF.paint, yaw);
-    for (const sx of [-1, 1]) {
-      bar([sx * (hw(0.88) - 0.02), 0.87 + 0.854 * 0.05, 0.86 + 0.52 * 0.05], [sx * (hw(1.37) - 0.02), 1.375 + 0.854 * 0.05, 0.03 + 0.52 * 0.05], 0.07, 0.05, color);            // A-Säule
-      bar([sx * (hw(0.9) + 0.004), 0.9, -0.45], [sx * (hw(1.4) + 0.004), 1.405, -0.45], 0.03, 0.08, 0x111417);         // B-Säule (schwarz)
-      bar([sx * (hw(0.9) - 0.03), 0.9 + 0.72 * 0.04, -1.47 - 0.69 * 0.04], [sx * (hw(1.37) - 0.03), 1.375 + 0.72 * 0.04, -0.98 - 0.69 * 0.04], 0.08, 0.16, color);             // C-Säule
-      bar([sx * (hw(0.905) + 0.004), 0.905, 0.84], [sx * (hw(0.905) + 0.004), 0.905, -1.46], 0.012, 0.018, 0xb4b8bc, SURF.steel);   // Fensterleiste
-    }
-    // Scheiben in Fensterform. Frontscheibe: Verbundglas (Sternbruch, bleibt drin); Seiten- und Heckscheibe: Einscheiben-Sicherheitsglas (zerfällt in Krümel).
-    // Kanten liegen unter Säulen, Dach und Brüstung. Front- und Heckscheibe mit schwarzem Siebdruckrand, der nach innen in Punkten ausläuft.
-    const roofB = (lz) => (lz > -0.5 ? 1.39 + (0.06 - lz) / 0.56 * 0.035 : 1.425 - (-0.5 - lz) / 0.54 * 0.035) + 0.012;
-    const TINT = [0.03, 0.05, 0.046, 0.26], FRIT = [0.016, 0.017, 0.019, 0.97], mid = W(0, 1.1, -0.4).clone();
+    const M = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), qW, new THREE.Vector3(1, 1, 1)), _v = new THREE.Vector3(), W = (lx, ly, lz) => _v.set(lx, ly, lz).applyMatrix4(M);
+    const rq = this.req.add(art, M, color);
+    if (G.destruct) G.destruct.addCar(rq, x, y + 0.72, z, yaw);
+    // Laufkollision: Unterbau (vorn/hinten getrennt, folgt der Neigung) und Kabine als Quader; Geschosse treffen die sichtbare Form
+    for (const [b, y0, y1, z0, z1] of A.q) { const p = W(0, y0, (z0 + z1) / 2); this.world.addBox(p.x, p.y, p.z, b, y1 - y0, z1 - z0, yaw, MAT.sheet, { tag: 'car', bullet: false }); }
+    rq.col = this.world.addMesh(trefferform(art, Mo.treffer), MAT.sheet, { tag: 'car' }, { m: M });
+    // Scheiben: Frontscheibe Verbundglas (Sternbruch, bleibt drin), alle übrigen Einscheiben-Sicherheitsglas (zerfällt in Krümel), Leuchtengläser ebenso.
+    // Front- und Heckscheibe mit schwarzem Siebdruckrand, der nach innen in Punkten ausläuft.
+    const TINT = [0.03, 0.05, 0.046, 0.26], FRIT = [0.016, 0.017, 0.019, 0.97], KLAR = [0.5, 0.53, 0.55, 0.16], mid = W(0, 1.1, -0.4).clone();
     const chamfer = (pts, d) => { const o = []; for (let i = 0; i < pts.length; i++) { const a = new THREE.Vector3(...pts[i]), p = new THREE.Vector3(...pts[(i + pts.length - 1) % pts.length]), q = new THREE.Vector3(...pts[(i + 1) % pts.length]); o.push(a.clone().addScaledVector(p.sub(a).normalize(), d).toArray(), a.clone().addScaledVector(q.sub(a).normalize(), d).toArray()); } return o; };
-    const pane = (pts, tempered, frit = 0) => {
+    const pane = (pts, tempered, frit = 0, farbe = TINT) => {
       const V = pts.map((q) => W(...q).clone()), cen = V.reduce((a, v) => a.add(v), new THREE.Vector3()).divideScalar(V.length);
       const nrm = new THREE.Vector3().subVectors(V[1], V[0]).cross(new THREE.Vector3().subVectors(V[2], V[0])).normalize(); if (nrm.dot(new THREE.Vector3().subVectors(cen, mid)) < 0) nrm.negate();
       const P = [], C = [], tri = (a, b, c, ca, cb, cc) => { P.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z); C.push(...ca, ...cb, ...cc); };
       const inset = (k) => V.map((v) => v.clone().addScaledVector(new THREE.Vector3().subVectors(cen, v).normalize(), k));
       const I1 = frit ? inset(frit) : V, I2 = frit ? inset(frit + 0.035) : V, FADE = [0.02, 0.025, 0.026, 0.6];
-      for (let i = 1; i < I2.length - 1; i++) tri(I2[0], I2[i], I2[i + 1], TINT, TINT, TINT);
-      if (frit) for (let i = 0; i < V.length; i++) { const j = (i + 1) % V.length; tri(V[i], V[j], I1[j], FRIT, FRIT, FRIT); tri(V[i], I1[j], I1[i], FRIT, FRIT, FRIT); tri(I1[i], I1[j], I2[j], FADE, FADE, TINT); tri(I1[i], I2[j], I2[i], FADE, TINT, TINT); }
+      for (let i = 1; i < I2.length - 1; i++) tri(I2[0], I2[i], I2[i + 1], farbe, farbe, farbe);
+      if (frit) for (let i = 0; i < V.length; i++) { const j = (i + 1) % V.length; tri(V[i], V[j], I1[j], FRIT, FRIT, FRIT); tri(V[i], I1[j], I1[i], FRIT, FRIT, FRIT); tri(I1[i], I1[j], I2[j], FADE, FADE, farbe); tri(I1[i], I2[j], I2[i], FADE, farbe, farbe); }
       if (!G.destruct) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); this.add(g, 0x24313b, 0.004, false, SURF.paint, yaw); return; }
       const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); rg.setAttribute('color', new THREE.Float32BufferAttribute(C, 4));
       rg.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(P.length).map((_, i) => nrm.getComponent(i % 3)), 3));
-      const pr = [], off = (v, k) => [v.x + nrm.x * k, v.y + nrm.y * k, v.z + nrm.z * k];   // Trefferform: dünnes Prisma (3 mm stark)
-      for (let i = 1; i < V.length - 1; i++) for (const k of [0.003, -0.003]) pr.push(...off(V[0], k), ...off(V[i], k), ...off(V[i + 1], k));
-      for (let i = 0; i < V.length; i++) { const a = V[i], b = V[(i + 1) % V.length]; pr.push(...off(a, 0.003), ...off(a, -0.003), ...off(b, -0.003), ...off(a, 0.003), ...off(b, -0.003), ...off(b, 0.003)); }
+      // Trefferform: dünnes geschlossenes Prisma (6 mm). Alle Dreiecke müssen nach außen zeigen, sonst gilt für Schüsse von einer Seite schon die Luft vor der Scheibe als Glas
+      const pr = [], off = (v, k) => [v.x + nrm.x * k, v.y + nrm.y * k, v.z + nrm.z * k];
+      const U = new THREE.Vector3().subVectors(V[1], V[0]).cross(new THREE.Vector3().subVectors(V[2], V[0])).dot(nrm) < 0 ? V.slice().reverse() : V;
+      for (let i = 1; i < U.length - 1; i++) { pr.push(...off(U[0], 0.003), ...off(U[i], 0.003), ...off(U[i + 1], 0.003)); pr.push(...off(U[0], -0.003), ...off(U[i + 1], -0.003), ...off(U[i], -0.003)); }
+      for (let i = 0; i < U.length; i++) { const a = U[i], b = U[(i + 1) % U.length]; pr.push(...off(a, 0.003), ...off(a, -0.003), ...off(b, -0.003), ...off(a, 0.003), ...off(b, -0.003), ...off(b, 0.003)); }
       const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(pr, 3));
-      const col = this.world.addMesh(meshShape(cg), MAT.glass, { sight: false });
+      const col = this.world.addMesh(meshShape(cg), MAT.glass, { sight: false }); if (col) col.genau = true;
       G.destruct.add('carglass', cen.x, cen.y, cen.z, 0, 0, 0, yaw, 0xffffff, 1, [col], { tempered, poly: V, normal: nrm, center: cen, geo: rg });
     };
-    const xw = (py) => hw(py) - 0.035, xr = (py) => hw(py) - 0.05;
-    pane(chamfer([[-xw(0.875), 0.875, 0.962], [xw(0.875), 0.875, 0.962], [xw(1.413), 1.413, 0.077], [-xw(1.413), 1.413, 0.077]], 0.05), false, 0.055);   // Frontscheibe
-    pane(chamfer([[xr(0.892), 0.892, -1.568], [-xr(0.892), 0.892, -1.568], [-xr(1.404), 1.404, -1.034], [xr(1.404), 1.404, -1.034]], 0.045), true, 0.05);   // Heckscheibe
-    const zA = (py) => 0.886 - 1.642 * (py - 0.913) - 0.023, zC = (py) => -1.4976 + 1.0316 * (py - 0.9288) + 0.072;   // Glaskante unter A- bzw. C-Säule
-    let yA = 1.4, yC = 1.4; for (let k = 0; k < 6; k++) { yA = roofB(zA(yA)); yC = roofB(zC(yC)); }
-    for (const sx of [-1, 1]) {
-      const X = (py) => sx * (hw(py) - 0.006), sp = (zy) => zy.map(([lz, py]) => [X(py), py, lz]);
-      pane(sp([[zA(0.88), 0.88], [zA(yA), yA], [-0.2, roofB(-0.2)], [-0.44, roofB(-0.44)], [-0.44, 0.88]]), true);    // vordere Seitenscheibe
-      pane(sp([[-0.46, 0.88], [-0.46, roofB(-0.46)], [-0.72, roofB(-0.72)], [zC(yC), yC], [zC(0.88), 0.88]]), true);   // hintere Seitenscheibe
-    }
-    // Räder: Reifen mit gerundeter Flanke, Stahlfelge mit Löchern und Nabe, dunkle Radhausschale (starr: gehören nicht zum verformbaren Blech)
-    const carList = this._car; this._car = null;
-    for (const [lx, lz] of [[0.755, 1.37], [-0.755, 1.37], [0.755, -1.33], [-0.755, -1.33]]) {
-      const s = Math.sign(lx), at = (g, ox = 0) => { g.translate(lx + ox, WY, lz); return place(g); };
-      const tyre = new THREE.TorusGeometry(0.268, 0.066, 8, 24); tyre.scale(1, 1, 1.55); tyre.rotateY(Math.PI / 2); at(tyre);
-      hit(this.add(tyre, 0x171717, 0.015, true, -1, yaw));
-      const rim = new THREE.CylinderGeometry(0.205, 0.205, 0.17, 18); rim.rotateZ(Math.PI / 2); this.add(at(rim), 0x8e9297, 0.01, false, SURF.steel, yaw);   // Schatten wirft der Reifen
-      const dish = new THREE.CylinderGeometry(0.11, 0.13, 0.03, 18); dish.rotateZ(-s * Math.PI / 2); this.add(at(dish, s * 0.095), 0x9da1a6, 0.01, false, SURF.steel, yaw);
-      const cap = new THREE.CylinderGeometry(0.045, 0.05, 0.03, 12); cap.rotateZ(-s * Math.PI / 2); this.add(at(cap, s * 0.115), 0x6e7277, 0.01, false, SURF.steel, yaw);
-      for (let k = 0; k < 6; k++) { const a = k / 6 * Math.PI * 2, h = new THREE.CylinderGeometry(0.026, 0.026, 0.012, 8); h.rotateZ(Math.PI / 2); h.translate(0, Math.sin(a) * 0.165, Math.cos(a) * 0.165); this.add(at(h, s * 0.083), 0x15171a, 0, false, -1, yaw); }
-      const sh = new THREE.Shape(); sh.moveTo(R - 0.064, 0); sh.absarc(0, 0, R - 0.064, 0, Math.PI, false); sh.lineTo(-R + 0.085, 0); sh.absarc(0, 0, R - 0.085, Math.PI, 0, true); sh.closePath();
-      const well = new THREE.ExtrudeGeometry(sh, { depth: 0.36, bevelEnabled: false, curveSegments: 10 }); well.translate(0, 0, -0.18); well.rotateY(-Math.PI / 2); well.translate(lx * 0.93, WY, lz); this.add(place(well), 0x0e0e0e, 0, false, -1, yaw);
-    }
-    this._car = carList;
-    lb(0, 0.15, -0.0, 1.5, 0.11, 3.9, 0x121314);                                                                         // Unterboden
-    // Stoßfänger (Kunststoff), Grill, Leuchten, Kennzeichen, Spiegel, Griffe, Fugen, Zierleisten
-    hit(this.add(prof([[2.1, 0.2], [2.27, 0.23], [2.305, 0.33], [2.28, 0.445], [2.1, 0.47]], 1.84, 0.035), 0x2a2c2f, 0.01, true, SURF.paint, yaw));
-    hit(this.add(prof([[-2.1, 0.2], [-2.27, 0.23], [-2.305, 0.33], [-2.28, 0.445], [-2.1, 0.47]], 1.84, 0.035), 0x2a2c2f, 0.01, true, SURF.paint, yaw));
-    lb(0, 0.49, 2.255, 0.8, 0.17, 0.1, 0x131416);                                                                        // Kühlergrill
-    for (const gy of [0.485, 0.655]) lb(0, gy, 2.29, 0.82, 0.016, 0.05, 0xc3c7cb, SURF.steel, 0);
-    lb(0, 0.565, 2.295, 0.78, 0.01, 0.03, 0x8d9196, SURF.steel, 0);
-    for (const sx of [-1, 1]) {
-      lb(sx * 0.6, 0.545, 2.255, 0.38, 0.13, 0.1, 0xdedbd0);                                                             // Scheinwerfer
-      lb(sx * 0.62, 0.565, 2.3, 0.15, 0.085, 0.03, 0xfaf8ef, SURF.steel, 0);
-      lb(sx * 0.835, 0.55, 2.235, 0.1, 0.11, 0.1, 0xd4861f);                                                               // Blinker
-      lb(sx * 0.6, 0.6, -2.265, 0.44, 0.15, 0.1, 0x8f130e);                                                               // Rückleuchten
-      lb(sx * 0.86, 0.6, -2.25, 0.09, 0.15, 0.1, 0xc9761a);
-      lb(sx * 0.42, 0.62, -2.275, 0.07, 0.11, 0.08, 0xe9e9e4);                                                            // Rückfahrlicht
-      lb(sx * 0.9, 0.93, 0.7, 0.07, 0.03, 0.04, 0x141414); lb(sx * 0.975, 0.92, 0.69, 0.09, 0.11, 0.065, color);   // Spiegel
-      for (const hz of [0.22, -0.7]) lb(sx * 0.882, 0.8, hz, 0.014, 0.026, 0.13, 0xbfc3c7, SURF.steel, 0);                           // Türgriffe
-      for (const sz of [0.66, -0.44, -1.27]) lb(sx * 0.881, 0.3, sz, 0.006, 0.6, 0.012, 0x101010);                     // Türfugen
-      lb(sx * 0.884, 0.47, -0.3, 0.012, 0.045, 2.5, 0x1b1c1e);                                                            // Schutzleiste
-      lb(sx * 0.3, 0.88, 0.8, 0.5, 0.012, 0.02, 0x0f0f0f);                                                                // Wischer
-    }
-    lb(0, 0.27, 2.345, 0.52, 0.12, 0.015, 0xeeeeee); lb(0, 0.47, -2.305, 0.52, 0.12, 0.015, 0xeeeeee);   // Kennzeichen
-    { const ex = new THREE.CylinderGeometry(0.03, 0.03, 0.16, 10); ex.rotateX(Math.PI / 2); ex.translate(-0.48, 0.17, -2.3); this.add(place(ex), 0x4d4f52, 0, true, SURF.steel, yaw); }   // Auspuff
-    this._car = null;
+    for (const s of Mo.meta.scheiben) pane(s.t === 'seite' ? s.p : chamfer(s.p, 0.05), s.t !== 'front', s.t === 'seite' ? 0 : 0.05);
+    for (const l of Mo.meta.lampen || []) pane(l, true, 0, KLAR);
     this.coverSpots.push({ x, z, r: 2, h: 1.4, wall: true, yaw });
   }
 
-  fence(x0, z0, x1, z1, color = 0x8a6d47) {
-    const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(L / 2.2));
-    for (let i = 0; i <= n; i++) {
-      const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n;
-      this.box(x, this.ground(x, z) - 0.1, z, 0.12, 1.25, 0.12, 0, color, MAT.wood, { solid: false, sight: false });
-    }
-    const yaw = Math.atan2(x1 - x0, z1 - z0);
-    for (let i = 0; i < n; i++) {
-      const xa = x0 + (x1 - x0) * (i + 0.5) / n, za = z0 + (z1 - z0) * (i + 0.5) / n;
-      const yb = this.ground(xa, za);
-      for (const hy of [0.45, 0.9]) this.box(xa, yb + hy, za, 0.05, 0.12, L / n, yaw, color, MAT.wood, { solid: false, sight: false });
-    }
-  }
+  /** Zaun: Holz, bei grauer Farbe Maschendraht (aufbauten.js) */
+  fence(x0, z0, x1, z1, color = 0x8a6d47) { const c = new THREE.Color(color), grau = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 0.03 && c.g > 0.08; this.zaun(x0, z0, x1, z1, grau ? 0xffffff : color === 0x8a6d47 ? 0xb39470 : color, grau ? 'draht' : 'holz'); }
 
-  /** Erhöhte Plattform mit Rampe (z. B. Wachturm-Ersatz, Hügelstellung) */
-  platform(x, z, yaw, h = 1.6, size = 3.5, color = 0x7d6646) {
+  /** Erhöhte Plattform mit Rampe: erdgefüllter Kasten aus Rundholz mit Bretterbrüstung (z. B. Hochsitz, Wachstellung) */
+  platform(x, z, yaw, h = 1.6, size = 3.5, color = 0xb39a78) {
     if (this.doorBlocked(x, z, size * 0.75 + 1.5)) return false;
-    const y = this.ground(x, z) - 0.05;
-    const f = this.frame(x, z, yaw, y);
-    f.box(0, 0, 0, size, h, size, color, MAT.wood);
-    const [rx, rz] = f.p(0, -size / 2 - 2.2);
-    this.world.addRamp(rx, y, rz, 1.4, 4.4, yaw, 0, h, MAT.wood);
-    const rg = boxGeom(1.4, 0.15, 4.6); rg.rotateX(Math.atan2(h, 4.4)); rg.translate(0, h / 2 - 0.1, 0);
-    this.add(this._place(rg, rx, y, rz, yaw), color, 0.03, true, SURF.planks);
-    // Brüstung
-    f.box(0, h, size / 2 - 0.08, size, 1.0, 0.16, color, MAT.wood);
-    f.box(-size / 2 + 0.08, h, 0, 0.16, 1.0, size, color, MAT.wood);
-    f.box(size / 2 - 0.08, h, 0, 0.16, 1.0, size, color, MAT.wood);
+    const y = this.ground(x, z) - 0.05, f = this.frame(x, z, yaw, y), B = (lx, ly, lz, w, hh, d) => { const [u, v] = f.p(lx, lz); this.world.addBox(u, y + ly, v, w, hh, d, yaw, MAT.wood); }, k = size / 2 - 0.08;
+    this.req.add(hochstand(h, size).art, lageM(x, y, z, yaw), color); B(0, 0, 0, size, h, size);
+    const [rx, rz] = f.p(0, -size / 2 - 2.2); this.world.addRamp(rx, y, rz, 1.4, 4.4, yaw, 0, h, MAT.wood);
+    B(0, h, k, size, 1.0, 0.1); B(-k, h, 0, 0.1, 1.0, size); B(k, h, 0, 0.1, 1.0, size); return true;
   }
 
   /** Treppen vor erhöhten Türen; Stufen, die in ein anderes Haus ragen würden, entfallen */
@@ -651,7 +671,7 @@ export class Builder {
 
   finish(scene, far) {
     this._buildStairs();
-    G.flora = this.flora.finish(scene, far, this.world);
+    G.flora = this.flora.finish(scene, far, this.world); G.flora.fall = new Baumfall(G.flora);
     const mat = applySurface(new THREE.MeshStandardMaterial({ vertexColors: true }), 'attr');
     const out = [];
     for (const [map, shadow] of [[this.chunks, true], [this.chunksNS, false]]) {
@@ -663,14 +683,8 @@ export class Builder {
         scene.add(m); out.push(m);
       }
     }
-    for (const c of this.cars) {   // je Auto ein Netz: verformbar, ohne die ganze Kachel neu hochladen zu müssen
-      if (!c.list.length) continue;
-      const m = new THREE.Mesh(mergeGeoms(c.list), mat);
-      for (const g of c.list) g.dispose();
-      m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false; m.updateMatrix();
-      scene.add(m); out.push(m);
-      if (G.destruct) G.destruct.addCar(m, c.x, c.y, c.z, c.yaw);
-    }
+    this.req.finish(scene);
     return out;
   }
 }
+Object.assign(Builder.prototype, AUFBAUTEN, LEBEN, GROSSBAUTEN);

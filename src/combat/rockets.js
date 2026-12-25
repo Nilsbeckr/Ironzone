@@ -1,8 +1,9 @@
+import { wasserHoehe } from '../world/wasser.js';
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { AMMO } from './ballistics.js';
 import { rand, gauss } from '../core/utils.js';
-import { rocketMesh } from './guns/launchers.js';
+import { rocketMesh, VIER_ROHRE } from './guns/launchers.js';
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 const FWD = new THREE.Vector3(0, 0, -1);
@@ -15,6 +16,7 @@ const col = (hex, k = 1) => new THREE.Color(hex).multiplyScalar(k);
 export const ROCKETS = {
   rpg: { v0: 117, tIgn: 0.095, tBurn: 1.0, thrust: 215, k: 0.00048, arm: 5, life: 4.4, radius: 7.5, dmg: 175, frags: 70, power: 1.4, destr: [5.5, 62000], weapon: 'Raketenwerfer 40', windK: 0.6, zero: 100 },
   law: { v0: 255, tIgn: 0, tBurn: 0, thrust: 0, k: 0.00022, arm: 8, life: 6, radius: 7, dmg: 165, frags: 60, power: 1.3, destr: [5, 56000], weapon: 'Einwegwerfer 84', windK: 0, zero: 100 },
+  quad: { v0: 135, tIgn: 0, tBurn: 0, thrust: 0, k: 0.00028, arm: 5, life: 6, radius: 6, dmg: 145, frags: 48, power: 1.12, destr: [4.4, 44000], weapon: 'Vierfachwerfer 66', windK: 0, zero: 100, baum: 1.2, blast: 0.6 },
 };
 /** Visier-Nullung: Abgangswinkel über der Visierlinie, bei dem die Flugbahn die Visierlinie in zero Metern wieder schneidet */
 function zeroAngle(K) {
@@ -32,6 +34,7 @@ function zeroAngle(K) {
 }
 for (const K of Object.values(ROCKETS)) K.elev = zeroAngle(K);
 AMMO.pg85 = { name: 'Überkaliber-Rakete 85 mm', mass: 2.2, launcher: true };
+AMMO.he66 = { name: '66-mm-Sprengrakete', mass: 1.3, launcher: true };
 AMMO.he84 = { name: '84-mm-Hohlladung', mass: 1.8, launcher: true };
 
 /** Raketen und rückstoßfreie Geschosse: Flug mit Schwerkraft, Luftwiderstand, Triebwerk und Wind; Aufschlagzünder nach der Scharfschaltstrecke,
@@ -39,7 +42,7 @@ AMMO.he84 = { name: '84-mm-Hohlladung', mass: 1.8, launcher: true };
 export class Rockets {
   constructor(scene) {
     this.scene = scene; this.list = [];
-    this.proto = { rpg: rocketMesh('rpg'), law: rocketMesh('law') };
+    this.proto = { rpg: rocketMesh('rpg'), law: rocketMesh('law'), quad: rocketMesh('quad') };
   }
   clear() { for (const r of this.list) this.scene.remove(r.mesh); this.list.length = 0; }
 
@@ -51,7 +54,9 @@ export class Rockets {
     const upv = _b.crossVectors(side, d).normalize(); d.addScaledVector(upv, K.elev).normalize();
     const isP = shooter && shooter.isPlayer;
     const start = o.clone().addScaledVector(dir, isP ? 0.55 : 0.1);
-    if (isP) start.addScaledVector(upv, -0.07).addScaledVector(side, 0.04);   // Rohr liegt unter und neben dem Auge
+    const zelle = def.launcher === 'quad' ? VIER_ROHRE[3 - ((shooter?.weapon?.mag ?? 0) & 3)] : null;   // Vierfachwerfer: jedes Rohr hat seinen Platz
+    if (isP) start.addScaledVector(upv, zelle ? -0.118 + zelle[1] : -0.07).addScaledVector(side, zelle ? 0.058 + zelle[0] : 0.04);   // Rohr liegt unter und neben dem Auge
+    else if (zelle) start.addScaledVector(upv, zelle[1]).addScaledVector(side, zelle[0]);
     const mesh = this.proto[def.launcher].clone(); mesh.position.copy(start); mesh.quaternion.setFromUnitVectors(FWD, d);
     this.scene.add(mesh);
     const vel = d.multiplyScalar(K.v0); if (shooter && shooter.vel) vel.add(shooter.vel);
@@ -115,7 +120,7 @@ export class Rockets {
         const L = r.vel.length() * h, dx = r.vel.x / r.vel.length(), dy = r.vel.y / r.vel.length(), dz = r.vel.z / r.vel.length();
         const hit = W.raycast(r.pos.x, r.pos.y, r.pos.z, dx, dy, dz, L, 'bullet');
         const sh = this.hitSoldier(r, dx, dy, dz, hit ? hit.t : L);
-        const wl = G.map && G.map.waterLevel != null ? G.map.waterLevel : -99;
+        const wl = wasserHoehe(r.pos.x, r.pos.z);
         if (sh) { r.pos.addScaledVector(_a.set(dx, dy, dz), sh.t); done = this.impact(r, i, null, sh.s); }
         else if (hit) { r.pos.set(hit.x, hit.y, hit.z); done = this.impact(r, i, hit, null); }
         else if (r.pos.y + dy * L < wl) { r.pos.addScaledVector(_a.set(dx, dy, dz), (r.pos.y - wl) / Math.max(1e-3, -dy)); G.effects.splash(r.pos.x, wl, r.pos.z, 3); done = this.impact(r, i, null, null, true); }
@@ -145,7 +150,7 @@ export class Rockets {
       E.stars.spawn({ x: tail.x, y: tail.y, z: tail.z, vx: 0, vy: 0, vz: 0, color: col(0xffd8a0, 3), size: 0.55, life: 0.03, alpha: 1, fadeIn: 0.001, drag: 0 });
     }
     // Rauchspur: in festen Abständen entlang der geflogenen Strecke, solange das Triebwerk brennt (kurz auch beim rückstoßfreien Geschoss)
-    const smoky = burn || (r.kind === 'law' && r.t < 0.08) || (r.kind === 'rpg' && r.t < K.tIgn);
+    const smoky = burn || (r.kind === 'law' && r.t < 0.08) || (r.kind === 'quad' && r.t < 0.55) || (r.kind === 'rpg' && r.t < K.tIgn);
     if (!smoky) return;
     const step = burn ? 0.9 : 0.6, v = r.vel.length();
     r.trail += v * dt;
@@ -208,9 +213,9 @@ export class Rockets {
  *  direct = Soldat, den die Spitze getroffen hat (überlebt nicht) */
 export function explodeWarhead(x, y, z, owner, K, direct = null, vel = null, air = false) {
   const gy = G.world.heightAt(x, z), nearGround = y - gy < 1.2;
-  G.effects.explosion(x, y, z, K.power);
-  if (!nearGround) G.effects.flash(x, y, z, 50, 0.2, 0xffa050, 36);
-  G.audio && G.audio.explosion(x, y, z);
+  G.effects.explosion(x, y, z, Math.min(K.power, 1.6), !K.umwurf);
+  if (!nearGround) G.effects.flash(x, y, z, 22, 0.11, 0xffa050, 32);
+  G.audio && G.audio.explosion(x, y, z, K.umwurf ? K.power : 1);
   for (const s of G.soldiers) {
     if (!s.alive) continue;
     const cy = s.pos.y + s.height() * 0.5, d = Math.hypot(s.pos.x - x, cy - y, s.pos.z - z);
@@ -221,10 +226,15 @@ export function explodeWarhead(x, y, z, owner, K, direct = null, vel = null, air
     const dx = (s.pos.x - x) / (d || 1), dz = (s.pos.z - z) / (d || 1), pk = s === direct ? 70 : 50 * (1 - d / K.radius) + 15;
     s.damage(dmg, owner, { weapon: K.weapon, explosive: true, point: new THREE.Vector3(s.pos.x, cy, s.pos.z), ix: dx * pk + (vel ? vel.x * 0.05 : 0), iy: pk * 0.75, iz: dz * pk + (vel ? vel.z * 0.05 : 0), blast: { x, y, z, d } });
   }
-  if (G.ragdolls) G.ragdolls.blast(x, y, z, 150, 9);
-  if (G.destruct) G.destruct.blast(x, y, z, K.destr[0], K.destr[1]);
+  if (G.ragdolls) G.ragdolls.blast(x, y, z, K.umwurf ? 420 : 150, K.umwurf ? K.umwurf * 0.8 : 9);
+  if (K.umwurf) for (const s of G.soldiers) {   // Druckwelle großer Behälter reißt von den Beinen, hinter Mauern nur in der Nähe
+    if (!s.alive || !s.umwerfen) continue; const cy = s.pos.y + s.height() * 0.5, d = Math.hypot(s.pos.x - x, cy - y, s.pos.z - z); if (d > K.umwurf) continue;
+    const frei = G.world.lineClear(x, y + 1.2, z, s.pos.x, cy, s.pos.z, 'bullet'), k = 1 - d / (frei ? K.umwurf : K.umwurf * 0.5); if (k > 0) s.umwerfen(x, y, z, k);
+  }
+  if (G.destruct) G.destruct.blast(x, y, z, K.destr[0], K.destr[1], owner);
+  if (G.flora && G.flora.druck) G.flora.druck(x, y, z, K.baum ?? 1.4, owner);
   const pl = G.player;
-  if (pl) { const d = pl.camPos.distanceTo(_a.set(x, y, z)); if (d < 45) pl.addShake(Math.max(0, 1.5 - d / 28)); }
+  if (pl) { const d = pl.camPos.distanceTo(_a.set(x, y, z)), w = K.umwurf ? 110 : 45; if (d < w) pl.addShake(Math.max(0, 1.5 - d / (w * 0.62))); }
   // Splitter: Hohlladung mit Splittermantel – kegelförmig nach vorn verstärkt
   const fr = AMMO.frag, fv = vel ? _b.copy(vel).normalize() : null;
   for (let i = 0; i < K.frags; i++) {

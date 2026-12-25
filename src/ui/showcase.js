@@ -9,7 +9,7 @@ import { effDef, attKey } from '../combat/attachments.js';
 // Startbildschirm: dunkles Studio mit Drehteller, die detaillierten Waffenmodelle wechseln sich ab (Überblendung),
 // Staub schwebt im Scheinwerferlicht, die Kamera kreist langsam. Rendert in den Hauptcanvas hinter dem Menü.
 
-const ORDER = ['sturmgewehr', 'ak', 'kampfgewehr', 'modulgewehr', 'bullpup', 'mp', 'mg', 'dmr', 'sniper', 'amr', 'schrot', 'pistole', 'reihenpistole', 'schwerepistole', 'revolver'];
+const ORDER = ['sturmgewehr', 'minigun', 'ak', 'polymergewehr', 'kampfgewehr', 'leisegewehr', 'modulgewehr', 'pdw', 'bullpup', 'vierfachwerfer', 'mp', 'autoflinte', 'mg', 'dmr', 'sniper', 'amr', 'schrot', 'pistole', 'reihenpistole', 'schwerepistole', 'revolver'];
 const HOLD = 6.5;   // Sekunden je Waffe
 
 export class Showcase {

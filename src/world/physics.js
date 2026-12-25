@@ -29,8 +29,23 @@ export function meshShape(geom, keep = null) {
     out.push(...v[0], v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2], v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]);
     for (const q of v) for (let a = 0; a < 3; a++) { if (q[a] < min[a]) min[a] = q[a]; if (q[a] > max[a]) max[a] = q[a]; }
   }
-  return { tri: new Float32Array(out), min, max };
+  const S = { tri: new Float32Array(out), min, max, bvh: null }; if (out.length > 720) baum(S); return S;
 }
+/** Suchbaum über die Dreiecke großer Formen (ab 80): je Knoten Hüllquader + (Kind | Dreiecksbereich), Dreiecke werden umsortiert */
+function baum(S) {
+  const T = S.tri, n = T.length / 9, id = new Uint32Array(n), c = new Float32Array(n * 3), B = new Float32Array(n * 6), box = [], kind = [];
+  for (let i = 0; i < n; i++) { id[i] = i; for (let a = 0; a < 3; a++) { const p = T[i * 9 + a], q = p + T[i * 9 + 3 + a], r = p + T[i * 9 + 6 + a]; B[i * 6 + a] = Math.min(p, q, r) - 1e-5; B[i * 6 + 3 + a] = Math.max(p, q, r) + 1e-5; c[i * 3 + a] = (p + q + r) / 3; } }
+  const rec = (s, e) => {
+    const k = kind.length / 2, b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]; kind.push(0, 0); for (let i = s; i < e; i++) for (let a = 0; a < 3; a++) { const o = id[i] * 6 + a; if (B[o] < b[a]) b[a] = B[o]; if (B[o + 3] > b[a + 3]) b[a + 3] = B[o + 3]; }
+    for (let a = 0; a < 6; a++) box[k * 6 + a] = b[a];
+    if (e - s <= 8) { kind[k * 2] = -(e - s); kind[k * 2 + 1] = s; return k; }
+    let ax = 0; for (let a = 1; a < 3; a++) if (b[a + 3] - b[a] > b[ax + 3] - b[ax]) ax = a;
+    id.subarray(s, e).sort((p, q) => c[p * 3 + ax] - c[q * 3 + ax]); const m = (s + e) >> 1; rec(s, m); kind[k * 2] = rec(m, e); return k;
+  };
+  rec(0, n); const O = new Float32Array(T.length); for (let i = 0; i < n; i++) O.set(T.subarray(id[i] * 9, id[i] * 9 + 9), i * 9);
+  S.tri = O; S.bvh = { box: new Float32Array(box), kind: new Int32Array(kind) };
+}
+const _st = new Int32Array(64), _inv = (m) => { const e = m.elements; return [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10], e[12], e[13], e[14]]; };   // starre Lage: Achsen + Ort
 
 let NEXT_ID = 1;
 
@@ -124,17 +139,20 @@ export class PhysicsWorld {
   addMesh(shape, mat = MAT.stone, opts = {}, xf = null) {
     const o = { minX: shape.min[0], minY: shape.min[1], minZ: shape.min[2], maxX: shape.max[0], maxY: shape.max[1], maxZ: shape.max[2] };
     let X = null;
-    if (xf) {
+    if (xf && xf.m) {   // beliebige starre Lage (Matrix4 ohne Maßstab), z. B. Autos am Hang
+      const e = _inv(xf.m); X = { e }; o.minX = o.minY = o.minZ = Infinity; o.maxX = o.maxY = o.maxZ = -Infinity;
+      for (const a of [shape.min[0], shape.max[0]]) for (const b of [shape.min[1], shape.max[1]]) for (const c of [shape.min[2], shape.max[2]]) { const x = e[0] * a + e[3] * b + e[6] * c + e[9], y = e[1] * a + e[4] * b + e[7] * c + e[10], z = e[2] * a + e[5] * b + e[8] * c + e[11]; o.minX = Math.min(o.minX, x); o.maxX = Math.max(o.maxX, x); o.minY = Math.min(o.minY, y); o.maxY = Math.max(o.maxY, y); o.minZ = Math.min(o.minZ, z); o.maxZ = Math.max(o.maxZ, z); }
+    } else if (xf) {
       const c = Math.cos(xf.rot || 0), s = Math.sin(xf.rot || 0), k = xf.s ?? 1, ky = xf.sy ?? k; X = { x: xf.x, y: xf.y, z: xf.z, c, s, k, ky };
       o.minX = o.minZ = Infinity; o.maxX = o.maxZ = -Infinity; o.minY = xf.y + shape.min[1] * ky; o.maxY = xf.y + shape.max[1] * ky;
       for (const lx of [shape.min[0], shape.max[0]]) for (const lz of [shape.min[2], shape.max[2]]) { const wx = xf.x + (lx * c + lz * s) * k, wz = xf.z + (-lx * s + lz * c) * k; o.minX = Math.min(o.minX, wx); o.maxX = Math.max(o.maxX, wx); o.minZ = Math.min(o.minZ, wz); o.maxZ = Math.max(o.maxZ, wz); }
     }
-    return this._insert({ type: 2, shape, X, ...o, ymin: o.minY, ymax: o.maxY, flat: true, mat, solid: false, sight: !!opts.sight, bullet: opts.bullet !== false, tag: opts.tag || null, leaf: false });
+    return this._insert({ type: 2, shape, X, ...o, ymin: o.minY, ymax: o.maxY, flat: true, mat, solid: false, sight: !!opts.sight, bullet: opts.bullet !== false, tag: opts.tag || null, leaf: false, genau: opts.tag === 'tree' });   // genau: Trefferform = gezeichnete Fläche (halt.js)
   }
 
   /** Kollider entfernen (z. B. zerstörtes Objekt) */
   removeCollider(c) {
-    if (c.removed) return;
+    if (c.removed) return; if (c.bullet || c.solid) (this.entfernt || (this.entfernt = [])).push(c);   // Flecken darauf prüfen (effects.js)
     c.removed = true; c.solid = c.sight = c.bullet = c.leaf = false;
     const i = this.colliders.indexOf(c); if (i >= 0) this.colliders.splice(i, 1);
     const x0 = Math.max(0, Math.floor((c.minX - this.minX) / this.cs)), x1 = Math.min(this.nx - 1, Math.floor((c.maxX - this.minX) / this.cs));
@@ -295,6 +313,7 @@ export class PhysicsWorld {
       else { nx = 0; ny = dy < 0 ? 1 : -1; nz = 0; }
     }
     if (tX < 0 || tE > maxT) return false;
+    h.innen = tE < 0;
     if (tE < 0) { tE = 0; nx = -dx; ny = -dy; nz = -dz; } // Start innerhalb
     h.t = tE; h.tExit = tX; h.nx = nx; h.ny = ny; h.nz = nz;
     return true;
@@ -310,9 +329,23 @@ export class PhysicsWorld {
     if (dy !== 0) { t0 = (c.minY - oy) / dy; t1 = (c.maxY - oy) / dy; if (t0 > t1) { const q = t0; t0 = t1; t1 = q; } if (t0 > a) a = t0; if (t1 < b) b = t1; } else if (oy < c.minY || oy > c.maxY) return false;
     if (a > b) return false;
     const X = c.X; let px = ox, py = oy, pz = oz, vx = dx, vy = dy, vz = dz;
-    if (X) { const qx = ox - X.x, qz = oz - X.z; px = (qx * X.c - qz * X.s) / X.k; pz = (qx * X.s + qz * X.c) / X.k; py = (oy - X.y) / X.ky; vx = (dx * X.c - dz * X.s) / X.k; vz = (dx * X.s + dz * X.c) / X.k; vy = dy / X.ky; }
+    if (X && X.e) { const e = X.e, qx = ox - e[9], qy = oy - e[10], qz = oz - e[11]; px = qx * e[0] + qy * e[1] + qz * e[2]; py = qx * e[3] + qy * e[4] + qz * e[5]; pz = qx * e[6] + qy * e[7] + qz * e[8]; vx = dx * e[0] + dy * e[1] + dz * e[2]; vy = dx * e[3] + dy * e[4] + dz * e[5]; vz = dx * e[6] + dy * e[7] + dz * e[8]; }
+    else if (X) { const qx = ox - X.x, qz = oz - X.z; px = (qx * X.c - qz * X.s) / X.k; pz = (qx * X.s + qz * X.c) / X.k; py = (oy - X.y) / X.ky; vx = (dx * X.c - dz * X.s) / X.k; vz = (dx * X.s + dz * X.c) / X.k; vy = dy / X.ky; }
     const T = c.shape.tri, n = T.length; let tE = Infinity, tX = Infinity, hi = -1, back = false;   // T: je Dreieck Ecke, Kante 1, Kante 2
-    for (let i = 0; i < n; i += 9) {
+    const V = c.shape.bvh, ix = 1 / vx, iy = 1 / vy, iz = 1 / vz; let sp = 0, von = 0, bis = n; if (V) _st[sp++] = 0;
+    while (true) {
+    if (V) {   // nächstes Blatt des Suchbaums, dessen Quader der Strahl vor dem bisherigen Austritt trifft
+      bis = -1;
+      while (sp) {
+        const k = _st[--sp], q = k * 6, N = V.box; let lo = 0, up = tX, s0 = (N[q] - px) * ix, s1 = (N[q + 3] - px) * ix; if (s0 > s1) { const w = s0; s0 = s1; s1 = w; } if (s0 > lo) lo = s0; if (s1 < up) up = s1;
+        s0 = (N[q + 1] - py) * iy; s1 = (N[q + 4] - py) * iy; if (s0 > s1) { const w = s0; s0 = s1; s1 = w; } if (s0 > lo) lo = s0; if (s1 < up) up = s1;
+        s0 = (N[q + 2] - pz) * iz; s1 = (N[q + 5] - pz) * iz; if (s0 > s1) { const w = s0; s0 = s1; s1 = w; } if (s0 > lo) lo = s0; if (s1 < up) up = s1;
+        if (lo > up) continue; const a = V.kind[k * 2]; if (a > 0) { _st[sp++] = a; _st[sp++] = k + 1; continue; }
+        von = V.kind[k * 2 + 1] * 9; bis = von - a * 9; break;
+      }
+      if (bis < 0) break;
+    }
+    for (let i = von; i < bis; i += 9) {
       const e1x = T[i + 3], e1y = T[i + 4], e1z = T[i + 5], e2x = T[i + 6], e2y = T[i + 7], e2z = T[i + 8];
       const hx = vy * e2z - vz * e2y, hy = vz * e2x - vx * e2z, hz = vx * e2y - vy * e2x, det = e1x * hx + e1y * hy + e1z * hz;
       if (det > -1e-12 && det < 1e-12) continue;
@@ -323,15 +356,18 @@ export class PhysicsWorld {
       const t = f * (e2x * qx + e2y * qy + e2z * qz); if (t < 0) continue;
       if (t < tE) { if (tE - t > 1e-5) tX = tE; tE = t; hi = i; back = det < 0; } else if (t < tX && t - tE > 1e-5) tX = t;
     }
+    if (!V) break;
+    }
     if (hi < 0) return false;
     const h = this._h2;
-    if (back) { if (tE > 0.0005) { h.t = 0; h.tExit = tE; h.nx = -dx; h.ny = -dy; h.nz = -dz; return true; } return false; }   // Start im Körper
+    if (back) { if (tE > 0.0005) { h.innen = true; h.t = 0; h.tExit = tE; h.nx = -dx; h.ny = -dy; h.nz = -dz; return true; } return false; }   // Start im Körper
     if (tE > maxT) return false;
     const ax = T[hi + 3], ay = T[hi + 4], az = T[hi + 5], bx = T[hi + 6], by = T[hi + 7], bz = T[hi + 8];
     let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-    if (X) { nx /= X.k; nz /= X.k; ny /= X.ky; const wx = nx * X.c + nz * X.s; nz = -nx * X.s + nz * X.c; nx = wx; }
+    if (X && X.e) { const e = X.e, a = nx, b2 = ny, c2 = nz; nx = e[0] * a + e[3] * b2 + e[6] * c2; ny = e[1] * a + e[4] * b2 + e[7] * c2; nz = e[2] * a + e[5] * b2 + e[8] * c2; }
+    else if (X) { nx /= X.k; nz /= X.k; ny /= X.ky; const wx = nx * X.c + nz * X.s; nz = -nx * X.s + nz * X.c; nx = wx; }
     let l = Math.hypot(nx, ny, nz) || 1; if (nx * dx + ny * dy + nz * dz > 0) l = -l;
-    h.t = tE; h.tExit = tX === Infinity ? tE + 0.05 : tX; h.nx = nx / l; h.ny = ny / l; h.nz = nz / l;
+    h.innen = false; h.t = tE; h.tExit = tX === Infinity ? tE + 0.05 : tX; h.nx = nx / l; h.ny = ny / l; h.nz = nz / l;
     return true;
   }
 
@@ -375,13 +411,13 @@ export class PhysicsWorld {
       if (skip && skip.has(c)) return;
       if (this._rayCol(c, ox, oy, oz, dx, dy, dz, best) && h.t <= best) {
         best = h.t; found = true;
-        hit.t = h.t; hit.tExit = h.tExit; hit.nx = h.nx; hit.ny = h.ny; hit.nz = h.nz; hit.col = c; hit.mat = c.mat;
+        hit.t = h.t; hit.tExit = h.tExit; hit.nx = h.nx; hit.ny = h.ny; hit.nz = h.nz; hit.col = c; hit.mat = c.mat; hit.innen = h.innen;
       }
     });
     if (terrain) {
       const tt = this.rayTerrain(ox, oy, oz, dx, dy, dz, best);
       if (tt >= 0 && tt <= best) {
-        best = tt; found = true; hit.t = tt; hit.tExit = Infinity; hit.col = null; hit.mat = this.groundMat;
+        best = tt; found = true; hit.t = tt; hit.tExit = Infinity; hit.innen = false; hit.col = null; hit.mat = this.groundMat;
         const n = this.terrain ? this.terrain.normalAt(ox + dx * tt, oz + dz * tt) : { x: 0, y: 1, z: 0 };
         hit.nx = n.x; hit.ny = n.y; hit.nz = n.z;
       }
@@ -389,6 +425,12 @@ export class PhysicsWorld {
     if (!found) return null;
     hit.x = ox + dx * hit.t; hit.y = oy + dy * hit.t; hit.z = oz + dz * hit.t;
     return hit;
+  }
+
+  /** Austrittsstelle eines Durchschusses: von (x,y,z) knapp hinter dem Körper c rückwärts auf seine Oberfläche. Ergebnis {x,y,z,nx,ny,nz} oder null, wenn dort keine Fläche ist */
+  austritt(c, x, y, z, dx, dy, dz, max = 0.12) {
+    const h = this._h2; if (!c || !this._rayCol(c, x, y, z, -dx, -dy, -dz, max) || h.innen) return null;
+    return { x: x - dx * h.t, y: y - dy * h.t, z: z - dz * h.t, nx: h.nx, ny: h.ny, nz: h.nz };
   }
 
   /** Sichtlinie frei? */

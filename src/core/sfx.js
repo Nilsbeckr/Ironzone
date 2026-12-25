@@ -17,11 +17,14 @@ export const SHOT_PROFILES = {
   bullpup: { gain: 0.95, len: 0.25, blast: 1, Tp: 0.9, b: 1.0, crack: 0.6, crackMs: 0.3, noise: 0.4, noiseT: 3.5, nLo: 320, nHi: 9500, thump: 0.2, thumpT: 9, thumpF: 400, refl: 0.38, reflMs: 8, mech: 0.05, mechF: 1.1, drive: 1.8 },
   battle: { gain: 1.15, len: 0.3, blast: 1, Tp: 1.45, b: 1.0, crack: 0.65, crackMs: 0.4, noise: 0.55, noiseT: 6, nLo: 220, nHi: 7000, thump: 0.3, thumpT: 14, thumpF: 300, refl: 0.42, reflMs: 8, mech: 0.08, mechF: 0.9, drive: 2.0 },
   lmg: { gain: 1.0, len: 0.25, blast: 1, Tp: 1.05, b: 1.0, crack: 0.55, crackMs: 0.3, noise: 0.5, noiseT: 4.5, nLo: 280, nHi: 8500, thump: 0.24, thumpT: 10, thumpF: 360, refl: 0.4, reflMs: 8, mech: 0.1, mechF: 0.95, drive: 1.9 },
+  minigun: { gain: 0.66, len: 0.17, blast: 1, Tp: 1.3, b: 1.0, crack: 0.5, crackMs: 0.35, noise: 0.5, noiseT: 5, nLo: 200, nHi: 6500, thump: 0.42, thumpT: 15, thumpF: 230, refl: 0.3, reflMs: 8, mech: 0.05, mechF: 0.9, drive: 2.1 },
+  sd: { gain: 0.46, len: 0.16, blast: 0.24, Tp: 1.4, b: 1.0, crack: 0.34, crackMs: 0.3, noise: 0.34, noiseT: 9, nLo: 180, nHi: 2800, thump: 0.12, thumpT: 9, thumpF: 240, refl: 0.16, reflMs: 7, mech: 0.2, mechF: 1.0, drive: 1.3 },   // Schalldämpfer: nur der Überschallknall und das Rauschen bleiben
+  sdu: { gain: 0.4, len: 0.15, blast: 0.16, Tp: 1.6, b: 1.0, crack: 0, crackMs: 0.3, noise: 0.36, noiseT: 10, nLo: 160, nHi: 2200, thump: 0.12, thumpT: 10, thumpF: 210, refl: 0.12, reflMs: 7, mech: 0.3, mechF: 0.9, drive: 1.2 },   // Unterschall: ein dumpfes Husten und der Verschluss
   smg: { gain: 0.8, len: 0.2, blast: 1, Tp: 0.7, b: 1.0, crack: 0.1, crackMs: 0.2, noise: 0.35, noiseT: 2.5, nLo: 400, nHi: 8000, thump: 0.18, thumpT: 7, thumpF: 450, refl: 0.35, reflMs: 8, mech: 0.12, mechF: 1.25, drive: 1.6 },
   dmr: { gain: 0.6, len: 0.25, blast: 0.3, Tp: 1.6, b: 1.0, crack: 0.75, crackMs: 0.4, noise: 0.15, noiseT: 6, nLo: 200, nHi: 3000, thump: 0.2, thumpT: 12, thumpF: 300, refl: 0.3, reflMs: 8, mech: 0.25, mechF: 1.0, drive: 1.4 },
   sniper: { gain: 1.3, len: 0.32, blast: 1, Tp: 1.9, b: 1.0, crack: 0.7, crackMs: 0.5, noise: 0.6, noiseT: 8, nLo: 180, nHi: 7000, thump: 0.32, thumpT: 18, thumpF: 260, refl: 0.42, reflMs: 8, mech: 0.03, mechF: 0.8, drive: 2.1 },
   amr: { gain: 1.5, len: 0.38, blast: 1, Tp: 3.0, b: 1.0, crack: 0.7, crackMs: 0.65, noise: 0.7, noiseT: 12, nLo: 120, nHi: 6000, thump: 0.38, thumpT: 25, thumpF: 200, refl: 0.45, reflMs: 8, mech: 0.03, mechF: 0.7, drive: 2.2 },
-  shotgun: { gain: 1.25, len: 0.32, blast: 1, Tp: 2.2, b: 1.0, crack: 0, crackMs: 0.3, noise: 0.55, noiseT: 9, nLo: 150, nHi: 6000, thump: 0.34, thumpT: 20, thumpF: 220, refl: 0.42, reflMs: 8, mech: 0.03, mechF: 0.8, drive: 2.0 },
+  shotgun: { gain: 1.42, len: 0.36, blast: 1, Tp: 2.8, b: 1.0, crack: 0.22, crackMs: 0.55, noise: 0.62, noiseT: 11, nLo: 120, nHi: 6000, thump: 0.44, thumpT: 26, thumpF: 185, refl: 0.45, reflMs: 8, mech: 0.03, mechF: 0.8, drive: 2.15 },
   pistol: { gain: 0.85, len: 0.18, blast: 1, Tp: 0.65, b: 1.0, crack: 0.08, crackMs: 0.2, noise: 0.4, noiseT: 2.5, nLo: 500, nHi: 10000, thump: 0.15, thumpT: 6, thumpF: 500, refl: 0.35, reflMs: 7, mech: 0.08, mechF: 1.5, drive: 1.7 },
   revolver: { gain: 1.05, len: 0.22, blast: 1, Tp: 0.9, b: 1.0, crack: 0.2, crackMs: 0.25, noise: 0.55, noiseT: 3.5, nLo: 400, nHi: 11000, thump: 0.2, thumpT: 8, thumpF: 420, refl: 0.38, reflMs: 7, mech: 0.02, mechF: 1.0, drive: 1.9 },
 };
@@ -137,7 +140,7 @@ export const ENVIRONMENTS = {
   // Innenraum: dichte, frühe Reflexionen, kurzer heller Hall
   indoor: { len: 1.2, tau: 0.28, pre: 0.002, f0: 7000, f1: 1800, dark: 0.12, diffuse: 0.9, early: [[2, 0.6], [4, 0.5], [6.5, 0.45], [9, 0.4], [12, 0.35], [15, 0.3], [19, 0.28], [24, 0.25], [31, 0.2]], echoes: [] },
 };
-export const MAP_ENV = { village: 'open', range: 'open', insel: 'open', forest: 'forest', harbor: 'harbor', desert: 'desert' };
+export const MAP_ENV = { village: 'open', range: 'indoor', buero: 'indoor', insel: 'open', forest: 'forest', harbor: 'harbor', desert: 'desert', provinz: 'desert', herbsttal: 'open' };
 
 export function synthIR(sr, E, seed = 3) {
   const len = Math.floor(sr * E.len), L = new Float32Array(len), Rr = new Float32Array(len), R = rng(seed);

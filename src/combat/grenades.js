@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { AMMO } from './ballistics.js';
 import { rand } from '../core/utils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { formGeo } from './guns/forms.js';
 
 // Splitter: kleine, unregelmäßige Stahlstücke (hoher Luftwiderstand)
 AMMO.frag = { name: 'Splitter', mass: 0.0006, diam: 0.0055, sphere: true, pen: 3.5 };
@@ -16,8 +18,9 @@ export class Grenades {
   constructor(scene) {
     this.list = [];
     this.scene = scene;
-    this.geo = { frag: new THREE.IcosahedronGeometry(R, 0), smoke: new THREE.CylinderGeometry(R * 0.9, R * 0.9, 0.14, 7) };
-    this.mat = { frag: new THREE.MeshStandardMaterial({ color: 0x3c4a2e, flatShading: true }), smoke: new THREE.MeshStandardMaterial({ color: 0x8a8f94, flatShading: true }) };
+    const bau = (parts) => mergeGeometries(parts.map(([n, dy, lod]) => formGeo('granate', n, lod).translate(0, dy, 0)));
+    this.geo = { frag: bau([['ball', 0, true], ['fuze', 0, true], ['lever', 0, true]]), smoke: bau([['can', 0, true], ['fuze', 0.021, true], ['lever', 0.021, true]]) };
+    this.mat = { frag: new THREE.MeshStandardMaterial({ color: 0x3f4632, roughness: 0.65 }), smoke: new THREE.MeshStandardMaterial({ color: 0x7c8186, roughness: 0.55 }) };
   }
   clear() { for (const g of this.list) this.scene.remove(g.mesh); this.list.length = 0; }
 
@@ -82,7 +85,8 @@ export class Grenades {
       s.damage(dmg, owner, { weapon: 'Handgranate', point: new THREE.Vector3(s.pos.x, cy, s.pos.z), ix: dx * 40, iy: 30, iz: dz * 40, blast: { x, y, z, d } });
     }
     if (G.ragdolls) G.ragdolls.blast(x, y, z, 120, 8);
-    if (G.destruct) G.destruct.blast(x, y, z, 6, 26000);
+    if (G.destruct) G.destruct.blast(x, y, z, 6, 26000, owner);
+    if (G.flora && G.flora.druck) G.flora.druck(x, y, z, 1.25, owner);   // liegt die Granate am Stamm, fällt der Baum
     const pl = G.player;
     if (pl) { const d = pl.camPos.distanceTo(_a.set(x, y, z)); if (d < 30) pl.addShake(Math.max(0, 1.2 - d / 25)); }
     // Splitter

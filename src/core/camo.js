@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // dazu eine Normal-Map für Gewebe und Falten. Team Blau trägt ein blaugraues, Team Rot ein rotbraunes Muster –
 // gedeckte, echte Tarnfarben statt Signalfarben; die Teamkennung ist zusätzlich eine farbige Armbinde.
 const TONES = {
-  0: [0x4f5c6b, 0x39434f, 0x6f7b88, 0x262d35, 0x8e969c],   // blaugrau (Marine/Stadt)
+  0: [0x585f66, 0x41474e, 0x747a7f, 0x2b2f34, 0x8b8f90],   // blaugrau (Marine/Stadt), ausgewaschen
   1: [0x8b6a52, 0x6a4a38, 0xa98a6e, 0x45302a, 0xbfa88c],   // rotbraun (Trockengebiet)
   // Battle Royale (keine Teams): jeder Spieler zufällig
   2: [0x4b5a32, 0x3a4528, 0x6a6a45, 0x2a2a1e, 0x5c4a32],   // Woodland
@@ -19,7 +19,7 @@ const cache = new Map(), N = 256;
 
 function rnd(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 /** kachelbares fBm (Wertrauschen) */
-function fbm(r, oct, base) {
+function fbm(r, oct, base, N = 256) {
   const out = new Float32Array(N * N); let amp = 1, tot = 0;
   for (let o = 0; o < oct; o++) {
     const cells = base << o, g = new Float32Array(cells * cells); for (let i = 0; i < g.length; i++) g[i] = r();
@@ -35,22 +35,18 @@ function fbm(r, oct, base) {
 }
 
 /** Tarntextur für ein Muster (0/1 = Teams, 2..7 Battle Royale); dark = dunklere Variante (Hosen) */
-export function camoTexture(team, dark = false, seed = 3) {
-  const key = team + (dark ? 'd' : 'l') + seed;
+export function camoTexture(team, dark = false, seed = 3, nah = false) {
+  const key = team + (dark ? 'd' : 'l') + seed + (nah ? 'n' : ''), N = nah ? 512 : 256;   // nah = Ego-Ärmel: doppelte Auflösung, weiche Druckkanten, ohne Gewebe (kommt aus dem Material)
   if (cache.has(key)) return cache.get(key);
   const r = rnd(seed * 97 + team * 13 + (dark ? 7 : 0) + 11);
-  const n1 = fbm(r, 4, 3), n2 = fbm(r, 4, 5), n3 = fbm(r, 3, 10), fine = fbm(r, 2, 64);
+  const n1 = fbm(r, 4, 3, N), n2 = fbm(r, 4, 5, N), n3 = fbm(r, 3, 10, N), fine = fbm(r, 2, 64, N), kante = nah ? 0.006 : 0.0001, K = [0, 0, 0], rein = (v, s) => Math.max(0, Math.min(1, (v - s) / kante + 0.5)), misch = (t, a) => { for (let k = 0; k < 3; k++) K[k] += (t[k] - K[k]) * a; };
   const tones = TONES[team].map((h) => { const c = new THREE.Color(h); if (dark) c.multiplyScalar(0.8); return [c.r, c.g, c.b]; });   // (linear)
   const data = new Uint8Array(N * N * 4), lin2srgb = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const i = y * N + x;
-    let t = tones[0];
-    if (n1[i] > 0.56) t = tones[1];
-    if (n2[i] > 0.6) t = tones[2];
-    if (n1[i] < 0.38 && n3[i] > 0.5) t = tones[3];
-    if (n3[i] > 0.68) t = tones[4];
+    misch(tones[0], 1); misch(tones[1], rein(n1[i], 0.56)); misch(tones[2], rein(n2[i], 0.6)); misch(tones[3], Math.min(rein(-n1[i], -0.38), rein(n3[i], 0.5))); misch(tones[4], rein(n3[i], 0.68)); const t = K;
     // Gewebe: feine Leinwandbindung + leichte Ausbleichung
-    const weave = ((x & 1) ^ (y & 1) ? 0.04 : -0.04) + (fine[i] - 0.5) * 0.16 + (n2[(y * N + ((x + 97) & 255))] - 0.5) * 0.1;
+    const weave = nah ? (n2[(y * N + ((x + 194) & (N - 1)))] - 0.5) * 0.12 : ((x & 1) ^ (y & 1) ? 0.04 : -0.04) + (fine[i] - 0.5) * 0.16 + (n2[(y * N + ((x + 97) & (N - 1)))] - 0.5) * 0.1;
     for (let k = 0; k < 3; k++) data[i * 4 + k] = Math.max(0, Math.min(255, lin2srgb(t[k] * (1 + weave)) * 255));
     data[i * 4 + 3] = 255;
   }
@@ -72,7 +68,7 @@ export function clothNormal() {
     const wx = (x + Math.round(w2[i] * 46)) & 255, wy = (y + Math.round(w1[i] * 38)) & 255, rg = 1 - Math.min(1, Math.abs(w1[wy * N + wx] - 0.5) * 7);
     const fold = rg * rg * 0.5 + (w2[wy * N + wx] - 0.5) * 1.5;
     const k = 64, weave = Math.sin(x / N * Math.PI * 2 * k) * Math.sin(y / N * Math.PI * 2 * k);
-    H[i] = fold * 1.0 + weave * 0.07;
+    H[i] = fold * 1.0 + weave * 0.012;
   }
   const data = new Uint8Array(N * N * 4), M = N - 1;
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {

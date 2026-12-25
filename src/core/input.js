@@ -14,7 +14,7 @@ export const ACTIONS = [
   ['frag', 'Handgranate', 'KeyG', '', 'Kampf'], ['smoke', 'Rauchgranate', 'KeyH', '', 'Kampf'],
   ['w1', 'Primärwaffe', 'Digit1', '', 'Kampf'], ['w2', 'Sekundärwaffe', 'Digit2', '', 'Kampf'],
   ['w3', 'Werfer', 'Digit3', '', 'Kampf'], ['w4', 'Messer', 'Digit4', '', 'Kampf'],
-  ['use', 'Aufheben / Kiste öffnen', 'KeyF', '', 'Sonstiges'], ['light', 'Waffenlampe (Nacht)', 'KeyL', '', 'Sonstiges'], ['heal', 'Verband anlegen', 'KeyV', '', 'Sonstiges'],
+  ['use', 'Aufheben', 'KeyF', '', 'Sonstiges'], ['light', 'Waffenlampe (Nacht)', 'KeyL', '', 'Sonstiges'], ['heal', 'Verband anlegen', 'KeyV', '', 'Sonstiges'],
   ['inv', 'Inventar', 'KeyI', '', 'Sonstiges'], ['score', 'Punktestand', 'Tab', '', 'Sonstiges'], ['slow', 'Zeitlupe an/aus', '#z', '', 'Sonstiges'],
 ];
 export const DEFAULT_BINDS = Object.fromEntries(ACTIONS.map((a) => [a[0], [a[2], a[3]]]));

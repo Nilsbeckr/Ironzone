@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { FF } from './body.js';
+import { teil, HAUT, NASS, fb, ss, lin, mix } from './zombiekoerper.js';
+import { weld } from '../core/weld.js';
 import { G } from '../core/context.js';
-import { angleDiff, clamp, lerp, rand, makeRng, makeNoise } from '../core/utils.js';
+import { angleDiff, clamp, lerp, rand, makeRng } from '../core/utils.js';
 import { raySphere, rayCapsule } from '../combat/ballistics.js';
 import { woundProfile } from './wounds.js';
 import { exposure } from '../ai/vision.js';
 const _see = new THREE.Vector3();
 
-// Großes Monster: gehäuteter, nasser Muskelkörper (gut 3 m lang) auf sechs langen Spinnenbeinen mit Knochenspitzen, zwei Fangarme
-// mit Sichelkrallen, augenloser Schädel mit vierfach aufklappendem Maul. Rippen liegen an den Flanken frei, Dornen auf dem Rücken.
+// Großes Monster: ausgezehrter, gut 3 m langer Leib auf sechs langen Beinen mit Knochenspitzen, zwei Fangarme mit Pranken und langen Krallen,
+// augenloser Schädel mit gespaltenem Unterkiefer. An der Flanke liegen die Rippen frei, Dornen auf dem Rücken.
 // Gang: Dreifußgang – drei Beine stehen fest, drei schwingen; der Körper folgt den Füßen (Hang, Höhe, Neigung).
 // Verhalten: schleicht heran, bäumt sich brüllend auf, stürmt los, packt mit den Krallen zu und zerreißt sein Opfer.
 // Schwachstelle Kopf; Beine lassen sich abschießen (es humpelt dann), Explosionen wirken voll.
@@ -18,98 +21,8 @@ let MID = 0;
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
-// ---------------------------------------------------------------- Texturen: gehäutetes Fleisch
-function fleshTextures() {
-  const W = 1024, H = 1024, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
-  const hc = document.createElement('canvas'); hc.width = W; hc.height = H; const hx = hc.getContext('2d');   // Höhenbild für die Normalen
-  const r = makeRng(666), N = makeNoise(31);
-  const img = x.createImageData(W, H), d = img.data, himg = hx.createImageData(W, H), hd = himg.data;
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    const u = i / W, v = j / H;
-    // Muskelfasern laufen längs (v), Bündel durch flache Rillen getrennt; Faszien (weiß), Fett (gelb), dunkles Blut
-    const bundle = N(u * 18, v * 3) * 0.5 + 0.5, fib = Math.sin((u * 520 + N(u * 40, v * 8) * 9) * 1.0) * 0.5 + 0.5, groove = Math.pow(Math.abs(Math.sin(u * 46 + N(u * 6, v * 2) * 3)), 0.25);
-    const fas = Math.max(0, N(u * 7 + 3, v * 5) - 0.35) * 2.2 * (0.5 + 0.5 * Math.sin(v * 60 + u * 20)), fat = Math.max(0, N(u * 4 + 9, v * 4 + 2) - 0.42) * 3, dark = Math.max(0, N(u * 5 + 20, v * 6 + 7) - 0.2);
-    let R = 118 + bundle * 48 + fib * 22, Gc = 18 + bundle * 14 + fib * 8, B = 16 + bundle * 10 + fib * 6;
-    R *= 0.55 + 0.45 * groove; Gc *= 0.55 + 0.45 * groove; B *= 0.6 + 0.4 * groove;
-    const fs = Math.min(1, fas); R = lerp(R, 210, fs * 0.7); Gc = lerp(Gc, 190, fs * 0.7); B = lerp(B, 175, fs * 0.7);
-    const ft = Math.min(1, fat); R = lerp(R, 205, ft * 0.6); Gc = lerp(Gc, 165, ft * 0.6); B = lerp(B, 70, ft * 0.6);
-    const dk = Math.min(1, dark * 1.4); R *= 1 - dk * 0.55; Gc *= 1 - dk * 0.6; B *= 1 - dk * 0.5;
-    const o = (j * W + i) * 4; d[o] = R; d[o + 1] = Gc; d[o + 2] = B; d[o + 3] = 255;
-    const h = 0.5 * groove + 0.2 * fib + 0.25 * fs + 0.15 * ft; hd[o] = hd[o + 1] = hd[o + 2] = h * 255; hd[o + 3] = 255;
-  }
-  x.putImageData(img, 0, 0); hx.putImageData(himg, 0, 0);
-  // Adern und geronnenes Blut
-  x.lineCap = 'round';
-  for (let k = 0; k < 70; k++) {
-    let px = r() * W, py = r() * H, a = r() * 6.28; x.strokeStyle = `rgba(${40 + r() * 30 | 0},${8 + r() * 10 | 0},${30 + r() * 30 | 0},${0.5 + r() * 0.3})`; x.lineWidth = 1.5 + r() * 4;
-    x.beginPath(); x.moveTo(px, py); for (let s = 0; s < 30; s++) { a += (r() - 0.5) * 0.7; px += Math.cos(a) * 9; py += Math.sin(a) * 9; x.lineTo(px, py); if (r() < 0.08) { x.stroke(); x.lineWidth *= 0.7; x.beginPath(); x.moveTo(px, py); } } x.stroke();
-  }
-  for (let k = 0; k < 140; k++) { const px = r() * W, py = r() * H, R = 6 + r() * 40, g = x.createRadialGradient(px, py, 0, px, py, R); g.addColorStop(0, 'rgba(45,2,2,0.85)'); g.addColorStop(1, 'rgba(45,2,2,0)'); x.fillStyle = g; x.beginPath(); x.arc(px, py, R, 0, 7); x.fill(); }
-  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.wrapS = map.wrapT = THREE.RepeatWrapping; map.anisotropy = 8;
-  // Normalen aus dem Höhenbild (Sobel)
-  const nc = document.createElement('canvas'); nc.width = W; nc.height = H; const nx = nc.getContext('2d'), nimg = nx.createImageData(W, H), nd = nimg.data, Hh = (i, j) => hd[(((j + H) % H) * W + ((i + W) % W)) * 4] / 255;
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    const sx = (Hh(i + 1, j) - Hh(i - 1, j)) * 3.2, sy = (Hh(i, j + 1) - Hh(i, j - 1)) * 3.2, l = Math.hypot(sx, sy, 1), o = (j * W + i) * 4;
-    nd[o] = (-sx / l * 0.5 + 0.5) * 255; nd[o + 1] = (sy / l * 0.5 + 0.5) * 255; nd[o + 2] = (1 / l * 0.5 + 0.5) * 255; nd[o + 3] = 255;
-  }
-  nx.putImageData(nimg, 0, 0);
-  const normal = new THREE.CanvasTexture(nc); normal.wrapS = normal.wrapT = THREE.RepeatWrapping; normal.anisotropy = 8;
-  return { map, normal };
-}
-/** Knochen/Krallen: elfenbein, an der Spitze dunkel, blutverschmiert */
-function boneTexture() {
-  const W = 256, H = 256, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), r = makeRng(77);
-  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#d9cfb4'); g.addColorStop(0.6, '#b3a37e'); g.addColorStop(1, '#2a2018'); x.fillStyle = g; x.fillRect(0, 0, W, H);
-  for (let i = 0; i < 900; i++) { x.fillStyle = `rgba(${r() < 0.5 ? '60,40,20' : '255,250,230'},${0.05 + r() * 0.08})`; x.fillRect(r() * W, r() * H, 1 + r() * 3, 2 + r() * 10); }
-  for (let i = 0; i < 24; i++) { const px = r() * W, py = H * 0.3 + r() * H * 0.7, R = 5 + r() * 26, gr = x.createRadialGradient(px, py, 0, px, py, R); gr.addColorStop(0, 'rgba(90,6,4,.8)'); gr.addColorStop(1, 'rgba(90,6,4,0)'); x.fillStyle = gr; x.beginPath(); x.arc(px, py, R, 0, 7); x.fill(); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-let MAT = null;
-function materials() {
-  if (MAT) return MAT;
-  const { map, normal } = fleshTextures(), bone = boneTexture();
-  const flesh = new THREE.MeshPhysicalMaterial({ map, normalMap: normal, normalScale: new THREE.Vector2(1.4, 1.4), roughness: 0.48, clearcoat: 0.85, clearcoatRoughness: 0.18, sheen: 0.4, sheenColor: new THREE.Color(0x6a1010), sheenRoughness: 0.5 });
-  const limb = flesh.clone(); limb.map = map.clone(); limb.map.repeat.set(1, 2); limb.normalMap = normal.clone(); limb.normalMap.repeat.set(1, 2);
-  MAT = {
-    flesh, limb,
-    bone: new THREE.MeshPhysicalMaterial({ map: bone, roughness: 0.38, clearcoat: 0.5, clearcoatRoughness: 0.3 }),
-    teeth: new THREE.MeshPhysicalMaterial({ color: 0xd8ccaa, roughness: 0.3, clearcoat: 0.7 }),
-    gum: new THREE.MeshPhysicalMaterial({ color: 0x3a0606, roughness: 0.25, clearcoat: 1, clearcoatRoughness: 0.08 }),
-    throat: new THREE.MeshBasicMaterial({ color: 0x050000 }),
-  };
-  return MAT;
-}
-
-// ---------------------------------------------------------------- Geometrie
-/** Rumpf aus Ringen entlang -Z (vorne). rings: [z, halbe Breite, halbe Höhe, Mitte y]; Verformung: Muskelwülste, Rückgrat, Rippenbögen */
-function hullGeo(rings, seg, bump) {
-  const pos = [], uv = [], idx = [], N = makeNoise(5), n = rings.length;
-  const S = 48;   // Unterteilung längs (Catmull-Rom zwischen den Ringen)
-  const at = (t, k) => { const f = t * (n - 1), i = Math.min(n - 2, Math.floor(f)), u = f - i, p0 = rings[Math.max(0, i - 1)][k], p1 = rings[i][k], p2 = rings[i + 1][k], p3 = rings[Math.min(n - 1, i + 2)][k];
-    return 0.5 * ((2 * p1) + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u); };
-  for (let j = 0; j <= S; j++) {
-    const t = j / S, z = at(t, 0), w = Math.max(0.005, at(t, 1)), h = Math.max(0.005, at(t, 2)), cy = at(t, 3);
-    for (let i = 0; i <= seg; i++) {
-      const a = i / seg * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
-      let k = 1 + bump(t, a, ca, sa, N);
-      pos.push(ca * w * k, cy + sa * h * k, z); uv.push(i / seg, t * 2.2);
-    }
-  }
-  const fwd = rings[n - 1][0] > rings[0][0];   // Ringe laufen nach +Z: andere Umlaufrichtung der Dreiecke (Normalen nach außen)
-  for (let j = 0; j < S; j++) for (let i = 0; i < seg; i++) { const a = j * (seg + 1) + i, b = a + seg + 1; if (fwd) idx.push(a, a + 1, b, b, a + 1, b + 1); else idx.push(a, b, a + 1, b, b + 1, a + 1); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
-}
-/** Glied entlang -Y (0 .. -len): Profil [t, Radius], Muskelbäuche, leicht unrund */
-function limbGeo(len, prof, seg = 12, rough = 0.06) {
-  const pts = [], N = makeNoise(len * 100 | 0), S = 22, pos = [], uv = [], idx = [];
-  const R = (t) => { let i = 0; while (i < prof.length - 2 && t > prof[i + 1][0]) i++; const [t0, r0] = prof[i], [t1, r1] = prof[i + 1], u = clamp((t - t0) / (t1 - t0), 0, 1); return lerp(r0, r1, u * u * (3 - 2 * u)); };
-  for (let j = 0; j <= S; j++) {
-    const t = j / S, rr = R(t);
-    for (let i = 0; i <= seg; i++) { const a = i / seg * Math.PI * 2, k = 1 + rough * N(Math.cos(a) * 2 + t * 6, Math.sin(a) * 2) + 0.05 * Math.sin(a * 3 + t * 9); pos.push(Math.cos(a) * rr * k * 1.08, -t * len, Math.sin(a) * rr * k * 0.92); uv.push(i / seg, t * len * 0.8); }
-  }
-  for (let j = 0; j < S; j++) for (let i = 0; i < seg; i++) { const a = j * (seg + 1) + i, b = a + seg + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
-}
+// ---------------------------------------------------------------- Aussehen
+// Formen: tools/formen/figur/monster.mjs. Farbe je Ecke mal Hauttextur der Zombies: graubraune, gespannte Haut; wo sie fehlt nasses, dunkles Fleisch; Knochen und Krallen vergilbt.
 /** gebogene Kralle / Dorn / Zahn: Kegel, der sich zur Spitze hin krümmt (entlang -Y, Krümmung nach -Z) */
 function hookGeo(len, r, bend, seg = 7, S = 8) {
   const pos = [], uv = [], idx = [];
@@ -123,44 +36,40 @@ function hookGeo(len, r, bend, seg = 7, S = 8) {
 const place = (g, x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => { const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(s, s, s)); return g.clone().applyMatrix4(m); };
 const merge = (list) => { const l = list.map((g) => (g.index ? g.toNonIndexed() : g)); for (const g of l) { for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k); } return mergeGeometries(l); };
 
+
+const HF = lin('#6d5f50'), HD = lin('#2f2521'), HG = lin('#7f7360'), HR = lin('#5a2f27'), FL = lin('#4a100c'), FD = lin('#170403'), FS = lin('#8a5a44'), BL = lin('#2c0705'), KN = lin('#8f8061'), KD = lin('#3a2c1c');
+/** Haut mit wunden Stellen; offen(p) 0 … 1 = hier liegt Fleisch frei, dunkel(p) = Schmutz/Schatten */
+const leder = (offen = () => 0, dunkel = () => 0) => (p, n, w) => {
+  const [x, y, z] = p, a = fb(x * 3.1, y * 3.1, z * 2.2), b = fb(x * 11, y * 11, z * 8), c = HF.slice(); mix(c, HG, ss(0.5, 0.8, b) * 0.7); mix(c, HR, ss(0.48, 0.72, a) * 0.75); mix(c, HD, ss(0.55, 0.25, fb(x * 5 + 9, y * 5, z * 4)) * 0.8);
+  mix(c, HD, clamp(dunkel(p, n), 0, 1) * 0.85); c.forEach((v, i) => (c[i] = v * (0.82 + w * 0.7)));
+  const o = clamp(offen(p, n) * 1.5 - 0.5 + (b - 0.5) * 1.1, 0, 1), f = FL.slice(); mix(f, FD, ss(0.6, 0.25, b)); mix(f, FS, ss(0.66, 0.85, fb(x * 26, y * 26, z * 6)) * 0.55); mix(c, f, o);
+  const blut = ss(0.66, 0.8, fb(x * 4 + 3, y * 1.6, z * 4 + 5)) * 0.8; mix(c, BL, blut); return [...c, 0.72 - Math.max(o, blut) * 0.42];
+};
+const knochen = (rot = 0.5) => (p, n, w) => { const a = fb(p[0] * 16, p[1] * 16, p[2] * 16), c = KN.slice(); mix(c, KD, ss(0.35, 0.75, a) * 0.75); mix(c, BL, ss(0.72 - rot * 0.4, 0.95 - rot * 0.35, fb(p[0] * 7 + 4, p[1] * 7, p[2] * 7))); return [...c.map((v) => v * (0.85 + w * 0.5)), 0.42]; };
+/** Krallen, Zähne, Dorne: vom Ansatz (dunkel, blutig) zur Spitze heller bzw. bei Krallen umgekehrt schwarz */
+const horn = (spitze = '#19130e', len = 0.3, grund = '#6e5f45') => { const g = lin(grund), s = lin(spitze); return (p) => { const t = clamp(-p[1] / len, 0, 1), a = fb(p[0] * 60, p[1] * 9, p[2] * 60), c = g.slice(); mix(c, s, ss(0.25, 0.95, t)); mix(c, BL, ss(0.3, 0, t) * 0.7); return [...c.map((v) => v * (0.7 + a * 0.6)), 0.3]; }; };
+const schleim = (hell, dunkel) => { const h = lin(hell), d = lin(dunkel); return (p, n, w) => { const c = h.slice(); mix(c, d, ss(0.65, 0.3, fb(p[0] * 20, p[1] * 20, p[2] * 14))); return [...c.map((v) => v * (0.75 + w * 0.8)), 0.24]; }; };
 let GEO = null;
 function geometries() {
   if (GEO) return GEO;
-  // Rumpf: Brustkorb vorn hoch und breit, schmale Taille, aufgeblähter Hinterleib
-  const body = hullGeo([
-    [1.05, 0.06, 0.05, 0.02], [0.92, 0.34, 0.3, 0.06], [0.6, 0.5, 0.42, 0.04], [0.2, 0.46, 0.4, 0.0], [-0.15, 0.3, 0.27, -0.02],
-    [-0.45, 0.44, 0.38, -0.02], [-0.95, 0.6, 0.5, 0.05], [-1.45, 0.5, 0.45, 0.06], [-1.8, 0.24, 0.24, 0.0], [-1.95, 0.04, 0.04, -0.04],
-  ].map(([z, w, h, y]) => [-z, w, h, y]), 34, (t, a, ca, sa, N) => {
-    const spine = Math.exp(-((a - Math.PI / 2) ** 2) / 0.03) * 0.12, belly = Math.max(0, -sa) * 0.04 * N(t * 14, ca * 3);
-    const ribs = t < 0.45 && Math.abs(ca) > 0.35 && sa > -0.6 ? Math.max(0, Math.sin(t * 92)) ** 4 * 0.1 * Math.abs(ca) : 0;   // Rippenbögen unter der Haut
-    const seg = t > 0.5 ? Math.max(0, Math.sin(t * 50)) ** 6 * 0.06 : 0;   // Hinterleib in Segmenten
-    return spine + belly + ribs + seg + 0.05 * N(t * 20 + ca * 2, sa * 2 + t * 4);
-  });
-  // freiliegende Rippen (Knochenbögen) an den Flanken, Dornen auf dem Rücken
-  const rib = [], spikes = [], teeth = [];
-  for (let i = 0; i < 6; i++) for (const s of [-1, 1]) {
-    const z = -0.75 + i * 0.16, curve = new THREE.CatmullRomCurve3([new THREE.Vector3(s * 0.12, 0.46, z), new THREE.Vector3(s * 0.4, 0.38, z + 0.02), new THREE.Vector3(s * 0.56, 0.05, z + 0.05), new THREE.Vector3(s * 0.44, -0.3, z + 0.08)]);
-    rib.push(new THREE.TubeGeometry(curve, 10, 0.022 - i * 0.0015, 6, false));
-  }
-  for (let i = 0; i < 11; i++) { const z = -0.85 + i * 0.27, l = 0.22 + Math.sin(i / 10 * Math.PI) * 0.35; spikes.push(place(hookGeo(l, 0.05, 0.5), 0, 0.4 + Math.sin(i / 10 * Math.PI) * 0.1 + (i > 5 ? 0.1 : 0), z, Math.PI + 0.55, 0, 0)); }
-  for (let i = 0; i < 8; i++) for (const s of [-1, 1]) spikes.push(place(hookGeo(0.18 + (i % 3) * 0.05, 0.03, 0.4), s * (0.3 + Math.sin(i) * 0.08), 0.3, -0.3 + i * 0.25, Math.PI + 0.6, 0, -s * 0.7));
-  // Schädel: lang, flach, augenlos, Knochenwülste; Kiefer in vier Lappen mit Zähnen
-  // Schädel: lang gestreckt, oben ein Knochenkamm, keine Augen – nur zwei vernarbte Mulden; Oberkiefer mit Nadelzähnen
-  const skull = hullGeo([[0.16, 0.1, 0.09, 0.03], [0.02, 0.19, 0.16, 0.05], [-0.18, 0.2, 0.15, 0.03], [-0.4, 0.15, 0.1, -0.01], [-0.58, 0.09, 0.06, -0.03], [-0.68, 0.025, 0.025, -0.04]], 24,
-    (t, a, ca, sa, N) => Math.exp(-((a - Math.PI / 2) ** 2) / 0.04) * 0.22 * (1 - t) - Math.exp(-((t - 0.3) ** 2) / 0.004) * Math.exp(-((Math.abs(ca) - 0.75) ** 2) / 0.02) * Math.max(0, sa) * 0.25 + 0.05 * N(t * 12, ca * 3 + sa * 2) - Math.max(0, -sa) * 0.25);
-  // Unterkiefer in zwei Hälften (klappt auf und spreizt sich), Zahnreihen oben und unten
-  const flap = hullGeo([[0.04, 0.05, 0.045, 0], [-0.15, 0.07, 0.05, 0], [-0.36, 0.055, 0.04, 0], [-0.52, 0.03, 0.025, 0], [-0.58, 0.01, 0.01, 0]], 14, (t, a, ca, sa, N) => 0.1 * N(t * 12, ca * 4));
-  for (let i = 0; i < 9; i++) for (const s of [-1, 1]) teeth.push(place(hookGeo(0.045 + ((i * 7 + (s > 0 ? 3 : 0)) % 4) * 0.014, 0.009, 0.25), s * (0.12 - i * 0.011), -0.06, -0.1 - i * 0.055, 0, 0, s * 0.12));
-  const lowT = []; for (let i = 0; i < 8; i++) lowT.push(place(hookGeo(0.04 + (i % 3) * 0.015, 0.008, 0.25), 0.02, 0.03, -0.06 - i * 0.06, Math.PI, 0, 0));
-  // Beine: Oberglied kräftig mit Muskelbauch, Unterglied lang und sehnig, endet in einem Knochendorn
-  const femur = limbGeo(1.3, [[0, 0.14], [0.25, 0.17], [0.6, 0.12], [0.92, 0.085], [1, 0.07]], 12);
-  const tibia = limbGeo(1.65, [[0, 0.085], [0.12, 0.1], [0.45, 0.065], [0.8, 0.04], [1, 0.03]], 10);
-  const knee = new THREE.SphereGeometry(0.1, 12, 8);
-  const tip = hookGeo(0.32, 0.035, 0.15);
-  // Fangarme: Oberarm, Unterarm, Sichelkralle mit zwei Nebenkrallen
-  const upper = limbGeo(0.85, [[0, 0.1], [0.3, 0.12], [1, 0.07]], 10), fore = limbGeo(0.8, [[0, 0.075], [0.5, 0.06], [1, 0.05]], 10);
-  const claw = merge([hookGeo(0.75, 0.05, 0.9, 8, 10), place(hookGeo(0.35, 0.025, 0.8), 0.05, 0, 0.02, 0, 0, 0.3), place(hookGeo(0.32, 0.025, 0.8), -0.05, 0, 0.02, 0, 0, -0.3)]);
-  GEO = { body, rib: merge(rib), spikes: merge(spikes), skull, flap, teeth: merge(teeth), lowTeeth: merge(lowT), femur, tibia, knee, tip, upper, fore, claw };
+  const F = (n, male, o) => teil(FF.raw('monster', n, false), male, { T: 0.7, rep: 2, ...o }), zs = { achse: 'z' }, H = (g, male, o) => weld(teil(g, male, { T: 0.5, ...o })), D = (x, y, z, a, b, c, X, Y, Z) => Math.hypot((x - a) / X, (y - b) / Y, (z - c) / Z);
+  const wund = ([x, y, z]) => Math.max(ss(1.22, 0.86, D(x, y, z, 0.425, 0.07, -0.39, 0.19, 0.2, 0.3)), ss(1.3, 0.86, D(x, y, z, -0.43, 0.11, 1.08, 0.13, 0.12, 0.17)), ss(0.68, 0.8, fb(x * 2.6 + 11, y * 2.6, z * 1.9)) * 0.85), bauch = ([x, y, z]) => ss(-0.1, -0.42, y) * 0.8;
+  // Dornen auf den Wirbeln, dazu Zähne: ungleich lang, leicht verdreht
+  const r = makeRng(4242), dorn = [], zahnO = [], zahnU = [];
+  for (let i = 0; i < 15; i++) { const z = -0.8 + i * 0.185, y = z < 0 ? 0.37 : z < 0.5 ? 0.305 + z * 0.12 : 0.44 - Math.max(0, z - 1) * 0.2; dorn.push(place(hookGeo(0.13 + Math.sin(i / 14 * Math.PI) * 0.2 * (0.75 + r() * 0.5), 0.026 + r() * 0.008, 0.55, 9, 9), (r() - 0.5) * 0.02, y, z, Math.PI + 0.75 + (r() - 0.5) * 0.25, 0, (r() - 0.5) * 0.3)); }
+  for (const s of [-1, 1]) for (let i = 0; i < 15; i++) { const z = -0.12 - i * 0.0355, t = i / 14, x = 0.112 - t * 0.072 - (i > 12 ? 0.012 : 0), lang = i > 9 && i < 13 ? 0.085 : 0.034 + r() * 0.03; zahnO.push(place(hookGeo(lang, 0.0075 + lang * 0.06, 0.35, 8, 7), s * x, -0.045, z, (r() - 0.5) * 0.3, 0, s * (0.16 + (r() - 0.5) * 0.3))); }
+  for (let i = 0; i < 14; i++) { const t = i / 13, z = -0.13 - t * 0.47, x = 0.026 - t * 0.066, lang = i > 10 ? 0.075 : 0.03 + r() * 0.03; zahnU.push(place(hookGeo(lang, 0.007 + lang * 0.06, 0.3, 8, 7), x, 0.0, z, Math.PI + (r() - 0.5) * 0.35, 0, (r() - 0.5) * 0.35)); }
+  const finger = [[-0.0776, -0.268, -0.096, 0.3], [0, -0.268, -0.096, 0], [0.0776, -0.268, -0.096, -0.3]].map(([x, y, z, rz], i) => place(hookGeo(i === 1 ? 0.46 : 0.4, 0.024, 0.75, 10, 14), x * 1.12, y, z, 0.35, 0, -rz * 0.6)); finger.push(place(hookGeo(0.24, 0.017, 0.7, 9, 10), 0.104, -0.14, -0.062, 0.5, 0, 0.2));
+  const offenA = (p) => ss(0.64, 0.8, fb(p[0] * 7 + 2, p[1] * 2.2, p[2] * 7)), schwarz = (y0, y1) => (p) => ss(y0, y1, p[1]);
+  const maul = (p) => ss(0.0, -0.05, p[1]) * 0.95, zahnf = horn('#b9aa84', 0.06, '#6b4f2c'), kralle = (base) => { const f = horn('#0f0c0a', 0.4, '#5a4c38'); return (p) => f([p[0], p[1] - base, p[2]]); };
+  GEO = {
+    rumpf: weld(F('rumpf', leder(wund, bauch), { ...zs, rep: 4 })), rippen: weld(F('rippen', knochen(0.7), zs)), dorn: H(merge(dorn), (p) => { const c = knochen(0.2)(p, null, 0); const t = ss(0.4, 0.62, p[1]); return [...mix([c[0], c[1], c[2]], KD, t * 0.8), 0.4]; }),
+    hals: weld(F('hals', leder((p) => ss(0.55, 0.75, fb(p[0] * 6, p[1] * 6, p[2] * 3))), { ...zs, rep: 3 })), schaedel: weld(F('schaedel', (() => { const l = leder((p) => Math.max(maul(p), ss(0.055, 0.02, Math.hypot(Math.abs(p[0]) - 0.12, p[1] + 0.034, (p[2] + 0.33) * 0.4))), (p) => ss(0.07, 0.03, Math.hypot(Math.abs(p[0]) - 0.115, p[1] - 0.052, p[2] + 0.178))), k = knochen(0.25); return (p, n, w) => { const c = l(p, n, w), b = ss(0.5, 0.64, fb(p[0] * 9, p[1] * 9, p[2] * 6 + 2) * 0.6 + ss(0.1, 0.18, p[1]) * 0.34 + ss(-0.42, -0.6, p[2]) * 0.16); const q = k(p, n, w), o = mix(c.slice(0, 3), q, b); return [...o, c[3] + (0.45 - c[3]) * b]; }; })(), { ...zs, T: 0.4 })),
+    gaumen: weld(F('gaumen', schleim('#4c1a18', '#1a0605'), zs)), zunge: weld(F('zunge', schleim('#5a2320', '#260a0a'), zs)), zahnO: H(merge(zahnO), (p) => zahnf([p[0], p[1] + 0.045, p[2]])), zahnU: H(merge(zahnU), (p) => zahnf([p[0], -p[1], p[2]])),
+    kiefer: weld(F('kiefer', leder((p) => Math.max(ss(0.0, 0.03, p[1]), ss(0.6, 0.75, fb(p[0] * 9, p[1] * 9, p[2] * 5)))), { ...zs, T: 0.4 })), kieferL: weld(F('kiefer', leder((p) => Math.max(ss(0.0, 0.03, p[1]), ss(0.6, 0.75, fb(p[0] * 9, p[1] * 9, p[2] * 5)))), { ...zs, T: 0.4, mir: true })), zahnUL: H(merge(zahnU), (p) => zahnf([p[0], -p[1], p[2]]), { mir: true }),
+    oberbein: weld(F('oberbein', leder(offenA, schwarz(-1.0, -1.3)))), strang: weld(F('strang', schleim('#7a4a3c', '#3a1410'))), knie: weld(F('knie', leder((p) => ss(0.62, 0.8, fb(p[0] * 14, p[1] * 14, p[2] * 14))))), unterbein: weld(F('unterbein', leder((p) => offenA(p) * 0.8, schwarz(-0.9, -1.6)))), kante: weld(F('kante', knochen(0.35))), dornF: H(hookGeo(0.32, 0.036, 0.15, 10, 10), kralle(0)),
+    oberarm: weld(F('oberarm', leder(offenA))), unterarm: weld(F('unterarm', leder(offenA, schwarz(-0.4, -0.85)))), pranke: weld(F('pranke', leder((p) => ss(0.62, 0.8, fb(p[0] * 12, p[1] * 12, p[2] * 12)), () => 0.75))), krallen: H(merge(finger), kralle(-0.26)),
+  };
   return GEO;
 }
 
@@ -187,34 +96,23 @@ export class Monster {
   eyePos(out = new THREE.Vector3()) { return out.set(this.pos.x, this.pos.y + 1.9, this.pos.z); }
 
   build() {
-    const M = materials(), Gm = geometries(), root = this.root = new THREE.Group(), mesh = (g, m, p) => { const o = new THREE.Mesh(g, m); o.castShadow = true; o.receiveShadow = false; p.add(o); return o; };
+    const HA = HAUT(), NA = NASS(), Gm = geometries(), root = this.root = new THREE.Group(), mesh = (g, m, p) => { const o = new THREE.Mesh(g, m); o.castShadow = true; o.receiveShadow = true; p.add(o); return o; };
     const body = this.body = new THREE.Group(); root.add(body);
-    mesh(Gm.body, M.flesh, body); mesh(Gm.rib, M.bone, body); mesh(Gm.spikes, M.bone, body);
-    // Hinterleib wippt mit (eigene Gruppe für ein leichtes Nachschwingen)
+    mesh(Gm.rumpf, HA, body); mesh(Gm.rippen, NA, body); mesh(Gm.dorn, NA, body);
     // Hals und Kopf
-    const neck = this.neck = new THREE.Group(); neck.position.set(0, 0.12, -1.0); body.add(neck);
-    mesh(limbGeoNeck(), M.limb, neck);
+    const neck = this.neck = new THREE.Group(); neck.position.set(0, 0.12, -1.0); body.add(neck); mesh(Gm.hals, HA, neck);
     const head = this.head = new THREE.Group(); head.position.set(0, 0.08, -0.32); neck.add(head);
-    mesh(Gm.skull, M.flesh, head);
-    mesh(Gm.teeth, M.teeth, head);
-    const palate = new THREE.Mesh(Gm.flap, M.gum); palate.scale.set(1.9, 0.5, 1.05); palate.position.set(0, -0.06, -0.02); head.add(palate);
-    const throat = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), M.throat); throat.position.set(0, -0.09, -0.02); throat.scale.set(1.1, 0.8, 1.6); head.add(throat);
+    mesh(Gm.schaedel, HA, head); mesh(Gm.gaumen, NA, head); mesh(Gm.zahnO, NA, head); const zunge = this.zunge = mesh(Gm.zunge, NA, head);
     // Unterkiefer: zwei Hälften, hinten am Schädel angelenkt; öffnen nach unten und spreizen sich zur Seite
     this.flaps = [];
-    for (const s of [-1, 1]) {
-      const f = new THREE.Group(); f.position.set(s * 0.075, -0.1, 0.08); head.add(f);
-      mesh(Gm.flap, M.flesh, f);
-      const gm = new THREE.Mesh(Gm.flap, M.gum); gm.scale.set(0.8, 0.7, 0.97); gm.position.y = 0.018; f.add(gm);
-      mesh(Gm.lowTeeth, M.teeth, f).position.x = -s * 0.015;
-      this.flaps.push({ f, s });
-    }
+    for (const s of [-1, 1]) { const f = new THREE.Group(); f.position.set(s * 0.075, -0.1, 0.08); head.add(f); mesh(s < 0 ? Gm.kieferL : Gm.kiefer, HA, f); mesh(s < 0 ? Gm.zahnUL : Gm.zahnU, NA, f); this.flaps.push({ f, s }); }
     // Beine
     this.legs = [];
     for (let i = 0; i < 6; i++) {
       const s = i % 2 ? 1 : -1, hip = new THREE.Object3D(); hip.position.set(...HIPS[i]); body.add(hip);
       const fem = new THREE.Group(), tib = new THREE.Group(); root.add(fem, tib);
-      mesh(Gm.femur, M.limb, fem); mesh(Gm.knee, M.flesh, tib).scale.set(1.1, 1.1, 1.1);
-      mesh(Gm.tibia, M.limb, tib); const tp = mesh(Gm.tip, M.bone, tib); tp.position.y = -1.6;
+      mesh(Gm.oberbein, HA, fem); mesh(Gm.strang, NA, fem); mesh(Gm.knie, HA, tib);
+      mesh(Gm.unterbein, HA, tib); mesh(Gm.kante, NA, tib); const tp = mesh(Gm.dornF, NA, tib); tp.position.y = -1.61;
       this.legs.push({ i, s, hip, fem, tib, foot: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: 1, h: 0, planted: true, knee: new THREE.Vector3(), hipW: new THREE.Vector3() });
     }
     // Fangarme
@@ -222,7 +120,7 @@ export class Monster {
     for (const s of [-1, 1]) {
       const sh = new THREE.Object3D(); sh.position.set(s * 0.42, 0.0, -0.78); body.add(sh);
       const up = new THREE.Group(), fo = new THREE.Group(); root.add(up, fo);
-      mesh(Gm.upper, M.limb, up); mesh(Gm.fore, M.limb, fo); const cl = mesh(Gm.claw, M.bone, fo); cl.position.y = -0.78; cl.rotation.y = s * 0.3;
+      mesh(Gm.oberarm, HA, up); mesh(Gm.unterarm, HA, fo); const cl = mesh(Gm.pranke, HA, fo); mesh(Gm.krallen, NA, cl); cl.position.y = -0.8; cl.rotation.y = s * 0.3;
       this.arms.push({ s, sh, up, fo, cl, el: new THREE.Vector3(), hand: new THREE.Vector3(), shW: new THREE.Vector3() });
     }
     root.visible = false; G.scene.add(root);
@@ -304,7 +202,7 @@ export class Monster {
       const direct = Math.hypot(gx - this.pos.x, gz - this.pos.z) < 26 && G.nav.lineWalkable(this.pos.x, this.pos.z, gx, gz);
       if (!direct) {
         const end = this.path && this.path[this.path.length - 1];
-        if ((!this.path || this.pathIdx >= this.path.length || (end && Math.hypot(end.x - gx, end.z - gz) > 6)) && G.time > this.repathT && G.nav.budget > 0) { G.nav.budget--; this.path = G.nav.findPath(this.pos.x, this.pos.z, gx, gz, 5000); this.pathIdx = 1; this.repathT = G.time + 1.2; }
+        if ((!this.path || this.pathIdx >= this.path.length || (end && Math.hypot(end.x - gx, end.z - gz) > 6)) && G.time > this.repathT && G.nav.budget > 0) { G.nav.budget--; this.path = G.nav.findPath(this.pos.x, this.pos.z, gx, gz, 5000, true); this.pathIdx = 1; this.repathT = G.time + 1.2; }
         const p = this.path && this.path[this.pathIdx]; if (p) { tx = p.x; tz = p.z; if (Math.hypot(p.x - this.pos.x, p.z - this.pos.z) < 1.4) this.pathIdx++; }
       }
     }
@@ -404,6 +302,8 @@ export class Monster {
     if (attacker && attacker.pos) { this.lastSeen = attacker.pos.clone(); this.seenT = G.time; if (this.state === 'stalk') { this.state = this.roared ? 'charge' : 'roar'; this.stateT = 0; if (!this.roared && G.audio) G.audio.monster('roar', this.pos.x, this.pos.y + 1.8, this.pos.z); } }
     if (this.health <= 0) this.die(attacker, info);
   }
+  /** Druckwelle: zu schwer zum Umwerfen, taumelt aber und wird zurückgedrängt */
+  umwerfen(x, y, z, k) { this.stagger = Math.max(this.stagger, 0.8 + k * 1.4); this.flinch = 1; }
   die(attacker, info) {
     this.alive = false; this.health = 0; this.deaths++;
     if (G.audio) G.audio.monster('death', this.pos.x, this.pos.y + 1.5, this.pos.z);
@@ -504,6 +404,7 @@ export class Monster {
     this.head.rotation.set(hp * 0.5 + (feed ? -0.5 : 0), hy * 0.4, shake * 0.4 + Math.sin(t * 1.3) * 0.05);
     const mouthW = D ? 0.4 * (1 - D.k * 0.5) : Math.max(roar, atk * 0.9, feed * (0.5 + 0.5 * Math.sin(t * 7)), this.state === 'charge' ? 0.35 + 0.15 * Math.sin(t * 5) : 0.08 + 0.06 * Math.sin(t * 1.7));
     this.mouth = lerp(this.mouth, mouthW, 1 - Math.exp(-dt * 12));
+    this.zunge.rotation.x = -this.mouth * 0.42 + Math.sin(t * 6.3) * 0.04 * this.mouth;
     for (const F of this.flaps) F.f.rotation.set(-this.mouth * 0.95, F.s * this.mouth * 0.32, F.s * this.mouth * 0.25);
     // --- Beine: Zwei-Gelenk-IK von der Hüfte zum Fuß, Knie hoch über dem Körper und nach außen
     for (const L of this.legs) {
@@ -565,6 +466,3 @@ export class Monster {
   }
   dispose() { G.scene.remove(this.root); if (this._debris) for (const d of this._debris) if (d.o.parent) d.o.parent.remove(d.o); }
 }
-/** Hals: dicker Muskelstrang, nach vorn gestreckt */
-let NECKG = null;
-function limbGeoNeck() { if (!NECKG) { NECKG = limbGeo(0.45, [[0, 0.22], [0.5, 0.16], [1, 0.13]], 12, 0.1); NECKG.rotateX(Math.PI / 2); NECKG.translate(0, 0.02, 0.06); } return NECKG; }

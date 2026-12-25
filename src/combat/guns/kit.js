@@ -1,54 +1,75 @@
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { gunTexture, gunNoiseTexture } from './gtex.js';
+import { TessellateModifier } from 'three/addons/modifiers/TessellateModifier.js';
+import { formGeo } from './forms.js';
+import { gunTexture, gunNoiseTexture, gunDetailTexture, markAtlas, markCell, DETAIL_TILE } from './gtex.js';
 
 // Baukasten für detaillierte Waffenmodelle.
 // Koordinaten (Meter): Ursprung am Pistolengriff, Lauf zeigt nach -Z, Y oben, X rechts.
 
+// Grundfarben als echte Albedo-Werte: [Farbe, Rauheit, Metallanteil]. Schwarze Waffenoberflächen sind in Wirklichkeit dunkelgrau.
 const DEF = {
-  blk: [0x232427, 0.62, 0.0], gun: [0x43464b, 0.46, 0.8], dark: [0x141517, 0.6, 0.3], steel: [0xa3a7ad, 0.26, 0.95],
-  fde: [0x8c7655, 0.78, 0.04], od: [0x4f5a3a, 0.78, 0.04], wood: [0x6b3d1d, 0.55, 0.0], wood2: [0x4e2f17, 0.55, 0.0],
-  brass: [0xd2a447, 0.3, 1.0], rubber: [0x171717, 0.95, 0.0], lens: [0x152836, 0.06, 0.5], red: [0xa3231b, 0.5, 0.05],
-  grey: [0x55595e, 0.55, 0.5], green: [0x3f4a33, 0.7, 0.1], bake: [0x5a2a16, 0.5, 0.05],
-  fde2: [0x75613f, 0.55, 0.3], olive: [0x4c5536, 0.75, 0.05], walnut: [0x45240f, 0.5, 0.0], stain: [0x7e8389, 0.46, 0.9], rubber2: [0x1e1e1e, 0.9, 0.0], nitride: [0x2e3033, 0.42, 0.75], white: [0xf2f2ee, 0.5, 0.0], anod: [0x404347, 0.5, 0.62],
+  blk: [0x2e2f31, 0.62, 0.0], gun: [0x4a4c50, 0.4, 0.85], dark: [0x151618, 0.7, 0.1], steel: [0x9da0a5, 0.3, 0.95],
+  fde: [0x84745b, 0.7, 0.0], od: [0x4b4f3b, 0.7, 0.0], wood: [0x5f2f1b, 0.42, 0.0], wood2: [0x5e3c22, 0.5, 0.0],
+  brass: [0xc9a050, 0.3, 1.0], rubber: [0x232324, 0.86, 0.0], lens: [0x152836, 0.06, 0.5], red: [0x9a241c, 0.5, 0.0],
+  grey: [0x65686d, 0.5, 0.5], green: [0x40463a, 0.65, 0.0], bake: [0x6a3220, 0.42, 0.0],
+  fde2: [0x74664f, 0.55, 0.2], olive: [0x484a3b, 0.68, 0.0], walnut: [0x5c3921, 0.45, 0.0], nussbaum: [0x6e3f22, 0.36, 0.0], nusschk: [0x573019, 0.5, 0.0], polier: [0xb2b4b7, 0.24, 1.0], polier2: [0xa6a9ad, 0.3, 1.0], coyote: [0x6a5a45, 0.5, 0.3], coyotep: [0x84745c, 0.68, 0.0], coystip: [0x7c6c55, 0.8, 0.0], polym: [0x2b2c2e, 0.64, 0.0], polstip: [0x272829, 0.76, 0.0], leder2: [0x222223, 0.74, 0.0], stain: [0x9b9da0, 0.36, 0.95], rubber2: [0x2a2a2b, 0.82, 0.0], nitride: [0x414347, 0.38, 0.8], white: [0xf2f2ee, 0.5, 0.0], anod: [0x3d3f43, 0.46, 0.5],
+  oliv4: [0x424537, 0.6, 0.08], pertinax: [0x553522, 0.42, 0.1], schaum: [0x1b1b1c, 0.95, 0.0], pflaume: [0x2b2628, 0.58, 0.0], pflstip: [0x282325, 0.74, 0.0], huelse: [0x7a1a14, 0.42, 0.0],
   coat: [0x0c161c, 0.04, 0.3], warn: [0xc9a12a, 0.6, 0.0], refl: [0xa9adb2, 0.28, 1.0],
-  stain2: [0x5d6268, 0.44, 0.9], smoke: [0x343a35, 0.32, 0.05], park: [0x45474a, 0.62, 0.55], tan: [0xa48d68, 0.8, 0.03], hkgreen: [0x33382b, 0.72, 0.04],
+  stain2: [0x74787d, 0.42, 0.9], smoke: [0x454b46, 0.3, 0.0], park: [0x505257, 0.56, 0.6], tan: [0x93846a, 0.72, 0.0], buche: [0x866040, 0.55, 0.0], leder: [0x38231a, 0.6, 0.0], gfk: [0x55573f, 0.66, 0.0], rakete: [0x4d5032, 0.5, 0.25], gurt: [0x8a7a2c, 0.85, 0.0], hkgreen: [0x3c3f34, 0.66, 0.0], patr: [0x6b5a34, 0.34, 0.25], bernst: [0x5a4a35, 0.26, 0.0], sage: [0x5b6053, 0.68, 0.0],
+  check: [0x29292b, 0.6, 0.0], stip: [0x2c2d2f, 0.72, 0.0], blanc: [0x777775, 0.4, 0.9], satin: [0x9a9b9d, 0.4, 0.95], schk: [0x86878a, 0.46, 0.95], kupfer: [0xa8623f, 0.32, 1.0], ribs: [0x222223, 0.84, 0.0],
 };
-/** Gebrauchsspuren auf Waffenoberflächen: fleckige Rauheit, Griff-/Ölspuren, feine Kratzer und – an den gefasten Kanten der Profilteile
- *  (Attribut wear) – abgegriffene Stellen: bei Metall blankes Material unter der Brünierung, bei Kunststoff und Holz aufgehellte Scheuerstellen.
- *  Die Muster werden im Koordinatensystem der Waffe projiziert (kein UV nötig). */
-function gunSurface(mat, metal) {
+/** Feinstruktur je Oberfläche: [Art, Stärke] (Arten in gtex.js) */
+const FINE = {
+  gun: ['blast', 0.1], anod: ['blast', 0.13], park: ['blast', 0.24], grey: ['blast', 0.14], dark: ['blast', 0.1], nitride: ['blast', 0.07], fde2: ['blast', 0.14],
+  steel: ['brush', 0.1], stain: ['brush', 0.11], stain2: ['brush', 0.12], rubber: ['stip', 0.5], stip: ['stip', 0.42], blanc: ['blast', 0.13], satin: ['blast', 0.1], schk: ['check', 0.6], kupfer: ['blast', 0.03], rubber2: ['stip', 0.34], check: ['check', 0.85], ribs: ['ribs', 0.8], bake: ['blast', 0.04],
+  wood: ['blast', 0], wood2: ['blast', 0], walnut: ['blast', 0], nussbaum: ['blast', 0], nusschk: ['check', 0.8], polier: ['brush', 0.035], polier2: ['blast', 0.05], coyote: ['blast', 0.09], coyotep: ['blast', 0.1], coystip: ['stip', 0.5], polym: ['blast', 0.12], polstip: ['stip', 0.5], pflaume: ['blast', 0.12], pflstip: ['stip', 0.45], huelse: ['blast', 0.03], leder2: ['stip', 0.62], buche: ['blast', 0], leder: ['stip', 0.22], rakete: ['blast', 0.16], gurt: ['check', 0.5], smoke: ['blast', 0.02],
+};
+/** Waffenoberfläche: Feinstruktur (Korn, Narbung, Schliff) als Normale in echter Größe, schmale abgegriffene Linien genau auf den Kanten
+ *  (Attribut wear), wenige feine Kratzer, Griffglanz und Schmutz in den Fugen (gebackene Verdeckung).
+ *  Alles wird im Koordinatensystem der Waffe projiziert (kein UV nötig). */
+function gunSurface(mat, metal, key) {
+  const [fine, amt, dichte = { blast: 2.6, poly: 4.2, stip: 1.35 }[fine] || 1] = FINE[key] || ['poly', 0.15];
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.gunNoise = { value: gunNoiseTexture() };
+    sh.uniforms.gunNoise = { value: gunNoiseTexture() }; sh.uniforms.gunFine = { value: gunDetailTexture(fine) }; sh.uniforms.gunAmt = { value: amt }; sh.uniforms.gunDens = { value: dichte / DETAIL_TILE };
     sh.vertexShader = 'attribute float wear; attribute float ao; varying float vWear; varying float vAO; varying vec3 vGP; varying vec3 vGN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWear = wear; vAO = ao; vGP = position; vGN = normal;');
-    sh.fragmentShader = `uniform sampler2D gunNoise; varying float vWear; varying float vAO; varying vec3 vGP; varying vec3 vGN;
-      vec4 gunTri(vec3 p, vec3 n) { vec3 b = n * n; b /= (b.x + b.y + b.z + 1e-5); return texture2D(gunNoise, p.zy) * b.x + texture2D(gunNoise, p.xz) * b.y + texture2D(gunNoise, p.xy) * b.z; }\n` + sh.fragmentShader
+    sh.fragmentShader = `uniform sampler2D gunNoise; uniform sampler2D gunFine; uniform float gunAmt; uniform float gunDens; uniform mat3 normalMatrix; varying float vWear; varying float vAO; varying vec3 vGP; varying vec3 vGN;\n` + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
-        vec3 gN = normalize(vGN);
-        vec4 g1 = gunTri(vGP * 7.0, gN), g2 = gunTri(vGP * 41.0, gN);
-        float gScr = max(smoothstep(0.55, 0.95, g2.b) * smoothstep(0.4, 0.7, g1.a), smoothstep(0.45, 0.9, g1.b) * smoothstep(0.42, 0.62, g2.a) * 0.8);   // feine und gröbere Kratzer
-        float gWear = clamp(vWear * smoothstep(0.2, 0.5, g1.a * 0.75 + g2.g * 0.45) + gScr * 0.45, 0.0, 1.0);
-        // sehr dunkle Oberflächen (Brünierung, schwarzer Kunststoff) auf fotografisch plausibles Dunkelgrau anheben – sonst bleibt nur eine Silhouette
-        float gLum = dot(diffuseColor.rgb, vec3(0.3333));
-        diffuseColor.rgb = mix(diffuseColor.rgb * 1.75 + 0.014, diffuseColor.rgb, smoothstep(0.06, 0.25, gLum));
-        diffuseColor.rgb *= (0.9 + 0.2 * g1.r) * (0.95 + 0.1 * g2.g);
-        diffuseColor.rgb = mix(diffuseColor.rgb, ${metal ? 'vec3(0.55, 0.56, 0.58)' : 'diffuseColor.rgb * 2.2 + 0.045'}, gWear * ${metal ? '0.9' : '0.7'});
-        // Schmutz und Ölreste sammeln sich in Ritzen, Fugen und Innenecken (gebackene Verdeckung), wo nichts abgegriffen wird
-        float gAO = clamp(vAO, 0.0, 1.0), gDirt = (1.0 - smoothstep(0.35, 0.92, gAO)) * (0.55 + 0.45 * g1.a) * (1.0 - gWear);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.52, 0.48, 0.42) + vec3(0.012, 0.01, 0.007), gDirt * 0.75);`)
+        vec3 gN = normalize(vGN), gA = abs(gN), gQ = vGP * gunDens, gQx = dFdx(gQ), gQy = dFdy(gQ);
+        // Feinstruktur: Projektion entlang der vorherrschenden Achse (Ableitungen vorher gebildet -> keine Säume beim Achsenwechsel)
+        vec4 gF; vec3 gT;
+        if (gA.x >= gA.y && gA.x >= gA.z) { gF = textureGrad(gunFine, gQ.zy, gQx.zy, gQy.zy); gT = vec3(0.0, gF.g - 0.5, gF.r - 0.5); }
+        else if (gA.y >= gA.z) { gF = textureGrad(gunFine, gQ.zx, gQx.zx, gQy.zx); gT = vec3(gF.g - 0.5, 0.0, gF.r - 0.5); }
+        else { gF = textureGrad(gunFine, gQ.xy, gQx.xy, gQy.xy); gT = vec3(gF.r - 0.5, gF.g - 0.5, 0.0); }
+        vec2 gU = vec2(vGP.z, vGP.y + vGP.x * 0.8);
+        vec4 g1 = texture2D(gunNoise, gU * 6.0), g2 = texture2D(gunNoise, gU * 33.0 + 0.37);
+        float gScr = smoothstep(0.5, 0.95, g1.b) * smoothstep(0.5, 0.7, g2.a) + smoothstep(0.6, 0.95, g2.b) * smoothstep(0.55, 0.75, g1.a) * 0.6;   // gröbere und feine Kratzer
+        float gWear = clamp(smoothstep(0.5, 0.8, vWear * (0.42 + 0.5 * g1.a + 0.38 * g2.g)) * ${metal ? '0.85' : '0.6'} + gScr * ${metal ? '0.22' : '0.14'}, 0.0, 1.0);
+        vec4 g0 = texture2D(gunNoise, gU * 1.7 + 0.21);   // große Flecken: ungleichmäßige Brünierung, Handschweiß
+        gWear = max(gWear, smoothstep(0.30, 0.62, vWear * (0.35 + 0.9 * g1.a)) * smoothstep(0.35, 0.75, g0.r) * ${metal ? '0.55' : '0.3'});   // Kanten stellenweise breiter blank
+        diffuseColor.rgb *= (0.86 + 0.28 * g0.g) * (0.95 + 0.1 * g1.r) * mix(1.0, 0.55 + 0.5 * gF.a, clamp(gunAmt, 0.0, 1.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, ${metal ? 'min(vec3(0.46, 0.465, 0.475), diffuseColor.rgb * 3.0 + 0.12)' : 'diffuseColor.rgb * 1.7 + 0.03'}, gWear);
+        // Schmutz und Ölreste in Ritzen, Fugen und Innenecken (gebackene Verdeckung), wo nichts abgegriffen wird
+        float gAO = clamp(vAO, 0.0, 1.0), gDirt = (1.0 - smoothstep(0.3, 0.85, gAO)) * (0.5 + 0.5 * g1.a) * (1.0 - gWear);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.55, 0.52, 0.47) + vec3(0.008, 0.007, 0.005), gDirt * 0.7);
+        // feiner Staub auf nach oben zeigenden Flächen und neben den Fugen, fleckig verwischt
+        float gStaub = smoothstep(0.25, 0.95, gN.y * 0.8 + (1.0 - gAO) * 0.7) * smoothstep(0.38, 0.72, g0.a * 0.6 + g1.r * 0.4) * (1.0 - gWear) * 0.16;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.145, 0.11), gStaub);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor * (0.76 + 0.5 * g1.r) + (g2.g - 0.5) * 0.14, 0.05, 1.0);
-        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.5, smoothstep(0.6, 0.78, g1.g) * 0.65);
-        roughnessFactor = mix(roughnessFactor, ${metal ? '0.28' : 'min(1.0, roughnessFactor + 0.18)'}, gWear);
-        roughnessFactor = mix(roughnessFactor, min(1.0, roughnessFactor + 0.25), gDirt);`)
+        roughnessFactor = clamp(roughnessFactor * (0.9 + 0.2 * g1.r) + (g2.g - 0.5) * 0.1 + (0.5 - gF.b) * 0.1, 0.05, 1.0);
+        roughnessFactor *= (1.0 - 0.1 * smoothstep(0.42, 0.88, g1.g)) * (0.84 + 0.34 * g0.b);                                              // blank gegriffene Stellen
+        roughnessFactor = mix(roughnessFactor, ${metal ? '0.3' : 'roughnessFactor * 0.85'}, gWear);
+        roughnessFactor = mix(roughnessFactor, min(1.0, roughnessFactor + 0.25), max(gDirt, gStaub * 4.0));`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        normal = normalize(normal - normalMatrix * (gT - gN * dot(gN, gT)) * (gunAmt * 2.0 * (1.0 - 0.6 * gWear)));`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         { float dNV = saturate(dot(geometryNormal, geometryViewDir));
           reflectedLight.indirectDiffuse *= gAO;
           reflectedLight.indirectSpecular *= clamp(pow(dNV + gAO, exp2(-16.0 * material.roughness - 1.0)) - 1.0 + gAO, 0.0, 1.0);
           reflectedLight.directDiffuse *= mix(0.35, 1.0, gAO); reflectedLight.directSpecular *= mix(0.25, 1.0, gAO); }`)
-      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, ${metal ? '1.0' : 'metalnessFactor'}, gWear);`);
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n metalnessFactor = mix(metalnessFactor, ${metal ? '0.95' : 'metalnessFactor'}, gWear);`);
   };
-  mat.customProgramCacheKey = () => 'gunsurf2' + (metal ? 'M' : 'P');
+  mat.customProgramCacheKey = () => 'gunsurf6' + (metal ? 'M' : 'P');
 }
 
 const cache = new Map();
@@ -64,7 +85,7 @@ export function gmat(key, detailed, smooth) {
     else if (key === 'coat') {   // vergütete Optik-Linse: fast schwarz, spiegelt, mit grün-violettem Schimmer der Mehrschichtvergütung
       mat = new THREE.MeshPhysicalMaterial({ color: c, roughness: r, metalness: m, iridescence: 1, iridescenceIOR: 1.6, iridescenceThicknessRange: [260, 520], clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.25 });
     } else if (key === 'refl') mat.side = THREE.DoubleSide;   // Reflektor (Hohlspiegel, man blickt hinein)
-    else if (!['white', 'red', 'brass'].includes(key)) gunSurface(mat, m >= 0.3);
+    else if (!['white', 'red', 'brass'].includes(key)) gunSurface(mat, m >= 0.3, key);
     const tex = gunTexture(key);
     if (tex) { if (tex.map) mat.map = tex.map; if (tex.normal) { mat.normalMap = tex.normal; mat.normalScale.set(0.7, 0.7); } if (tex.rough) mat.roughnessMap = tex.rough; if (tex.bump) { mat.bumpMap = tex.bump; mat.bumpScale = tex.bumpScale || 0.4; } }
   } else mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(c).multiplyScalar(m > 0.5 ? 1.25 : 1), flatShading: !smooth });
@@ -72,9 +93,103 @@ export function gmat(key, detailed, smooth) {
   cache.set(id, mat);
   return mat;
 }
+const cl01 = (v) => Math.min(1, Math.max(0, v));
 const ccw = (pts) => { let a = 0; for (let i = 0; i < pts.length; i++) { const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length]; a += x0 * y1 - x1 * y0; } return a < 0 ? pts.slice().reverse() : pts; };
 const addHoles = (s, holes) => { if (holes) for (const h of holes) { const path = new THREE.Path(); ccw(h).forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y))); s.holes.push(path); } };
 export const basic = (color, hdr = 1) => { const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(hdr), toneMapped: false }); m.userData.key = 'glow'; return m; };
+
+/** Ecken eines Umrisses verrunden (Radius r, höchstens 40 % der anliegenden Kanten): gefräste und gegossene Teile haben keine Knicke */
+export function fillet(pts, r, min = 0.06) {
+  const n = pts.length, out = []; if (!(r > 0) || n < 3) return pts;
+  for (let i = 0; i < n; i++) {
+    const A = pts[(i + n - 1) % n], B = pts[i], C = pts[(i + 1) % n], ux = A[0] - B[0], uy = A[1] - B[1], vx = C[0] - B[0], vy = C[1] - B[1], lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (lu < 1e-6 || lv < 1e-6) { out.push(B); continue; }
+    const turn = Math.PI - Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv))));
+    const cut = Math.min(r * Math.tan(Math.min(turn, 2.6) / 2), 0.4 * Math.min(lu, lv));
+    if (turn < min || cut < 1.2e-4) { out.push(B); continue; }
+    const P0 = [B[0] + ux / lu * cut, B[1] + uy / lu * cut], P1 = [B[0] + vx / lv * cut, B[1] + vy / lv * cut], m = Math.max(1, Math.min(6, Math.round(turn / 0.36)));
+    for (let k = 0; k <= m; k++) { const t = k / m, q = 1 - t; out.push([P0[0] * q * q + 2 * B[0] * q * t + P1[0] * t * t, P0[1] * q * q + 2 * B[1] * q * t + P1[1] * t * t]); }
+  }
+  return out;
+}
+/** Konvexer Querschnitt (x,y) von z0 bis z1 mit schmal gefasten, weich schattierten Kanten ringsum. b = Fasenbreite; keep = Längskanten scharf lassen */
+function prismGeo(pts, z0, z1, b) {
+  pts = ccw(pts);
+  const n = pts.length, pos = [], nor = [], wear = [];
+  const E = pts.map((p, i) => { const q = pts[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return [(q[1] - p[1]) / l, -(q[0] - p[0]) / l, l]; });   // Kantennormalen (nach außen)
+  // Umriss mit gebrochenen Längskanten: je Ecke zwei Punkte (a = Ende der vorigen, c = Anfang der nächsten Kante)
+  const o = [], inn = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = E[(i + n - 1) % n], p1 = E[i], c = Math.min(b, 0.3 * p0[2], 0.3 * p1[2]), B = pts[i];
+    const a = [B[0] + p0[1] * c, B[1] - p0[0] * c], d = [B[0] - p1[1] * c, B[1] + p1[0] * c];   // Kantenrichtung = (-ny, nx)
+    o.push([a, p0], [d, p1]); inn.push([a[0] - p0[0] * b, a[1] - p0[1] * b], [d[0] - p1[0] * b, d[1] - p1[1] * b]);
+  }
+  const V = (x, y, z, nx, ny, nz, w) => { pos.push(x, y, z); nor.push(nx, ny, nz); wear.push(w); };
+  const quad = (A, B, C, D) => { V(...A); V(...B); V(...C); V(...A); V(...C); V(...D); };
+  const m = o.length, za = z0 + b, zb = z1 - b;
+  for (let i = 0; i < m; i++) {
+    const j = (i + 1) % m, [P, N0] = o[i], [Q, N1] = o[j], w = i % 2 === 0 ? 1 : 0;   // gerade Indizes = Fase zwischen a und d derselben Ecke
+    quad([P[0], P[1], zb, N0[0], N0[1], 0, w], [P[0], P[1], za, N0[0], N0[1], 0, w], [Q[0], Q[1], za, N1[0], N1[1], 0, w], [Q[0], Q[1], zb, N1[0], N1[1], 0, w]);
+    const p = inn[i], q = inn[j];
+    quad([p[0], p[1], z1, 0, 0, 1, 1], [P[0], P[1], zb, N0[0], N0[1], 0, 1], [Q[0], Q[1], zb, N1[0], N1[1], 0, 1], [q[0], q[1], z1, 0, 0, 1, 1]);
+    quad([P[0], P[1], za, N0[0], N0[1], 0, 1], [p[0], p[1], z0, 0, 0, -1, 1], [q[0], q[1], z0, 0, 0, -1, 1], [Q[0], Q[1], za, N1[0], N1[1], 0, 1]);
+  }
+  for (let i = 1; i < m - 1; i++) {
+    const A = inn[0], B = inn[i], C = inn[i + 1];
+    V(A[0], A[1], z1, 0, 0, 1, 0); V(B[0], B[1], z1, 0, 0, 1, 0); V(C[0], C[1], z1, 0, 0, 1, 0);
+    V(A[0], A[1], z0, 0, 0, -1, 0); V(C[0], C[1], z0, 0, 0, -1, 0); V(B[0], B[1], z0, 0, 0, -1, 0);
+  }
+  return bake3(pos, nor, wear);
+}
+function bake3(pos, nor, wear) {
+  const g = new THREE.BufferGeometry(), n = pos.length / 3, uv = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) { const ax = Math.abs(nor[i * 3]), ay = Math.abs(nor[i * 3 + 1]); uv[i * 2] = pos[i * 3 + 2]; uv[i * 2 + 1] = ax > ay ? pos[i * 3 + 1] : pos[i * 3]; }
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('wear', new THREE.Float32BufferAttribute(wear, 1));
+  return g;
+}
+/** Drehkörper um Z aus [[r, z], …] (Umlaufsinn: Außenseite bei fallendem z rechts): scharfe Ecken bekommen eigene Normalen und eine schmale Fase */
+function revolveGeo(pts, segs, cham) {
+  const P = [];   // Punkte mit Kennung Fase
+  const n = pts.length, closed = n > 3 && Math.hypot(pts[0][0] - pts[n - 1][0], pts[0][1] - pts[n - 1][1]) < 1e-6;
+  const core = closed ? pts.slice(0, -1) : pts, M = core.length;
+  for (let i = 0; i < M; i++) {
+    const B = core[i], A = closed ? core[(i + M - 1) % M] : core[i - 1], C = closed ? core[(i + 1) % M] : core[i + 1];
+    if (!A || !C || B[0] < 1e-4 || !(cham > 0)) { P.push([B[0], B[1], 0]); continue; }
+    const ux = A[0] - B[0], uy = A[1] - B[1], vx = C[0] - B[0], vy = C[1] - B[1], lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (lu < 1e-6 || lv < 1e-6) { P.push([B[0], B[1], 0]); continue; }
+    const turn = Math.PI - Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv)))), convex = ux * vy - uy * vx > 0;
+    const c = Math.min(cham, 0.3 * lu, 0.3 * lv);
+    if (turn < 0.6 || !convex || c < 6e-5) { P.push([B[0], B[1], 0]); continue; }
+    P.push([B[0] + ux / lu * c, B[1] + uy / lu * c, 1], [B[0] + vx / lv * c, B[1] + vy / lv * c, 2]);
+  }
+  if (closed) P.push(P[0].slice());
+  const S = []; for (let i = 0; i < P.length - 1; i++) { const dr = P[i + 1][0] - P[i][0], dz = P[i + 1][1] - P[i][1], l = Math.hypot(dr, dz); S.push(l < 1e-9 ? null : [-dz / l, dr / l, l, P[i][2] === 1 && P[i + 1][2] === 2]); }   // (nr, nz)
+  const cs = [], sn = []; for (let k = 0; k <= segs; k++) { const a = k / segs * Math.PI * 2; cs.push(Math.cos(a)); sn.push(Math.sin(a)); }
+  const pos = [], nor = [], uv = [], wear = [], idx = []; let L = 0;
+  const vn = (a, b) => { const x = a[0] * a[2] + b[0] * b[2], y = a[1] * a[2] + b[1] * b[2], l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+  const tot = S.reduce((q, v) => q + (v ? v[2] : 0), 0) || 1;
+  for (let i = 0; i < S.length; i++) {
+    const q = S[i]; if (!q) continue;
+    if (P[i][0] < 2e-5 && P[i + 1][0] < 2e-5) { L += q[2]; continue; }
+    const prev = S[i - 1] || (closed ? S[S.length - 1] : null), next = S[i + 1] || (closed ? S[0] : null), soft = (o) => o && (o[3] || q[3] || o[0] * q[0] + o[1] * q[1] > 0.83);
+    // Fase: Normalen der Nachbarflächen übernehmen (wirkt gerundet); sanfte Knicke mitteln, harte trennen
+    const at = (o) => (!soft(o) ? [q[0], q[1]] : q[3] ? [o[0], o[1]] : o[3] ? [q[0], q[1]] : vn(q, o));
+    const n0 = at(prev), n1 = at(next), base = pos.length / 3;
+    for (const [pt, nn, l] of [[P[i], n0, L], [P[i + 1], n1, L + q[2]]]) for (let k = 0; k <= segs; k++) { pos.push(pt[0] * cs[k], pt[0] * sn[k], pt[1]); nor.push(nn[0] * cs[k], nn[0] * sn[k], nn[1]); uv.push(k / segs, l / tot); wear.push(q[3] ? 1 : 0); }
+    L += q[2];
+    for (let k = 0; k < segs; k++) { const a = base + k, b = a + 1, c = a + segs + 1, d = c + 1; if (P[i][0] > 2e-5) idx.push(a, c, b); if (P[i + 1][0] > 2e-5) idx.push(b, c, d); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('wear', new THREE.Float32BufferAttribute(wear, 1)); g.setIndex(idx);
+  return g;
+}
+let MARK = null;
+function markMat() {
+  if (MARK) return MARK;
+  MARK = new THREE.MeshStandardMaterial({ map: markAtlas().texture, transparent: true, depthWrite: false, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  MARK.userData.key = 'mark'; return MARK;
+}
 
 export class Kit {
   constructor(root, detailed = true) {
@@ -99,13 +214,33 @@ export class Kit {
     const m = new THREE.Mesh(g, typeof key === 'string' ? gmat(key, this.d, smooth) : key);
     m.castShadow = this.lod; (p || this.root).add(m); return m;
   }
+  /** Verschmolzener Körper aus forms/<file>.bin; (x, y, z) = Lage der Mündungsmitte im Koordinatensystem von p */
+  form(p, key, file, part, x = 0, y = 0, z = 0) { const m = this.mesh(p, formGeo(file, part, this.lod), key, true); m.position.set(x, y, z); return m; }
   _rot(m, rx, ry, rz) { if (rx) m.rotation.x = rx; if (ry) m.rotation.y = ry; if (rz) m.rotation.z = rz; return m; }
 
   box(p, key, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) {
-    const m = this.mesh(p, new THREE.BoxGeometry(w, h, d), key); m.position.set(x, y, z); return this._rot(m, rx, ry, rz);
+    const b = Math.min(0.0005, 0.22 * Math.min(w, h, d)), cham = this.d && b > 1.6e-4 && key !== 'dark' && typeof key === 'string';
+    const g = cham ? prismGeo([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], -d / 2, d / 2, b) : new THREE.BoxGeometry(w, h, d);
+    const m = this.mesh(p, g, key, cham); m.position.set(x, y, z); return this._rot(m, rx, ry, rz);
+  }
+  /** Konvexer Querschnitt [[x, y], …] von z0 bis z1 mit gefasten Kanten (gefräste Klötze, Schienenfüße, Riegel) */
+  prism(p, key, pts, z0, z1, b = 0.0005) {
+    return this.mesh(p, prismGeo(pts, Math.min(z0, z1), Math.max(z0, z1), this.lod ? 1e-5 : Math.min(b, Math.abs(z1 - z0) * 0.3)), key, true);
+  }
+  /** Gravur oder aufgemaltes Zeichen: side 'r' (rechte Seite), 'l' (links), 'o' (oben); (x, y, z) = Mitte auf der Oberfläche, size = Versalhöhe in m
+   *  align 0 = mittig, -1 = Text beginnt bei z/x, 1 = endet dort; rot dreht in der Fläche */
+  mark(p, txt, side, x, y, z, size, paint = 'engrave', align = 0, rot = 0) {
+    if (this.lod || typeof document === 'undefined') return null;
+    const c = markCell(txt, paint); if (!c) return null;
+    const h = size / c.cap, w = h * c.asp, g = new THREE.PlaneGeometry(w, h), u = g.attributes.uv;
+    for (let i = 0; i < 4; i++) u.setXY(i, u.getX(i) ? c.u1 : c.u0, u.getY(i) ? c.v1 : c.v0);
+    g.translate(-align * w / 2, 0, 0.00006); if (rot) g.rotateZ(rot);
+    if (side === 'r') g.rotateY(Math.PI / 2); else if (side === 'l') g.rotateY(-Math.PI / 2); else if (side === 'o') g.rotateX(-Math.PI / 2);
+    g.translate(x, y, z); return this.mesh(p, g, markMat(), true);
   }
   /** Seitenprofil (z,y) als Polygon, entlang X auf Dicke t extrudiert, Kanten angefast */
   prof(p, key, pts, t, x = 0, b = 0.0016, holes = null) {
+    if (!this.lod && b > 0.0004 && pts.length < 14) pts = fillet(pts, Math.min(0.0016, t * 0.5), 0.35);
     const s = new THREE.Shape();
     pts.forEach(([z, y], i) => (i ? s.lineTo(z, y) : s.moveTo(z, y)));
     addHoles(s, holes);
@@ -131,7 +266,7 @@ export class Kit {
       if (this.d) {   // glatte Rundungen statt sichtbarer Facetten: Normalen bis 40° gemittelt, harte Kanten bleiben hart
         g.deleteAttribute('normal'); g.scale(1000, 1000, 1000); g = toCreasedNormals(g, 0.7); g.scale(0.001, 0.001, 0.001);
         const nr2 = g.attributes.normal, w2 = new Float32Array(nr2.count);
-        for (let i = 0; i < nr2.count; i++) { const ax = Math.abs(nr2.getX(i)); w2[i] = ax > 0.2 && ax < 0.975 ? 1 : 0; }
+        const ws = cl01((0.0048 - B) / 0.003); for (let i = 0; i < nr2.count; i++) w2[i] = ws * cl01(1.35 - Math.abs(Math.abs(nr2.getX(i)) - 0.7) / 0.28);   // schmale Linie in der Mitte der Rundung
         g.setAttribute('wear', new THREE.BufferAttribute(w2, 1));
         return this.mesh(p, g, key, true);
       }
@@ -146,8 +281,15 @@ export class Kit {
   }
   /** Zylinder entlang Z (rFront = Radius am vorderen, -Z Ende) */
   cyl(p, key, r, len, x, y, z, segs = 12, rFront = r, axis = 'z', open = false) {
-    const g = new THREE.CylinderGeometry(r, rFront, len, this.lod ? Math.min(segs, 7) : Math.max(segs * 2, 16), 1, open);
-    if (axis === 'z') g.rotateX(Math.PI / 2); else if (axis === 'x') g.rotateZ(Math.PI / 2);
+    let g;
+    if (this.lod || open) {
+      g = new THREE.CylinderGeometry(r, rFront, len, this.lod ? Math.min(segs, 7) : Math.max(segs * 2, 16), 1, open);
+      if (axis === 'z') g.rotateX(Math.PI / 2); else if (axis === 'x') g.rotateZ(Math.PI / 2);
+    } else {   // gefaste Stirnkanten
+      const b = key === 'dark' || key === 'white' ? 0 : Math.min(0.0005, Math.min(r, rFront) * 0.16, len * 0.28);
+      g = revolveGeo([[0, len / 2], [r, len / 2], [rFront, -len / 2], [0, -len / 2]], Math.min(44, Math.max(segs * 2, r < 0.0015 ? 10 : 16)), b);
+      if (axis === 'x') g.rotateY(-Math.PI / 2); else if (axis === 'y') g.rotateX(-Math.PI / 2);
+    }
     const m = this.mesh(p, g, key, true); m.position.set(x, y, z); return m;
   }
   ring(p, key, r, tube, x, y, z, axis = 'z') {
@@ -157,11 +299,12 @@ export class Kit {
   }
   /** Picatinny-Schiene mit Querrippen */
   rail(p, len, x, y, z, key = 'gun') {
-    this.box(p, key, 0.021, 0.005, len, x, y, z);
-    if (this.lod) return;
-    const n = Math.floor(len / 0.01), parts = [];
-    for (let i = 0; i < n; i++) { const g = new THREE.BoxGeometry(0.023, 0.0035, 0.0052); g.translate(x, y + 0.004, z - len / 2 + 0.005 + i * 0.01); parts.push(g); }
-    if (parts.length) this.mesh(p, mergeGeometries(parts), key);
+    // Maße nach MIL-STD-1913: 21,2 mm breit, 45°-Schwalbenschwanz, 10-mm-Teilung, Quernuten 5,2 mm breit und 3 mm tief
+    if (this.lod) { this.box(p, key, 0.021, 0.005, len, x, y, z); return; }
+    const W = 0.0106, T = 0.0078, F = 0.0084, yb = -0.0025, yg = 0.00275, yt = 0.00575, parts = [], n = Math.max(1, Math.floor((len + 0.0052) / 0.01)), off = (len - (n * 0.01 - 0.0052)) / 2;
+    parts.push(prismGeo([[-F, yb], [F, yb], [F, 0.00015], [W, 0.00235], [W, yg], [-W, yg], [-W, 0.00235], [-F, 0.00015]], -len / 2, len / 2, 0.0003));
+    for (let i = 0; i < n; i++) { const a = -len / 2 + off + i * 0.01; parts.push(prismGeo([[-W, yg - 0.0003], [W, yg - 0.0003], [W, 0.00305], [T, yt], [-T, yt], [-W, 0.00305]], a, a + 0.0048, 0.00032)); }
+    const g = mergeGeometries(parts); g.translate(x, y, z); this.mesh(p, g, key, true);
   }
   /** Reihe von Schlitzen (dunkle Vertiefungen) z. B. Lüftung, Riffelung */
   slots(p, n, x, y, z0, dz, w, h, d, key = 'dark') {
@@ -175,35 +318,52 @@ export class Kit {
    *  axis 'y': waagerechte Schnitte in (x,z), z von a0 (vorn) bis a1 (hinten), rt hinten, rb vorn. */
   loft(p, key, st, opt = {}) {
     const K = this.lod ? 1 : (opt.seg ?? 4), axis = opt.axis || 'z', flip = axis === 'y';
-    const pos = [], uv = [], idx = [];
+    const pos = [], uv = [], idx = [], wear = [];
     const ring = (S) => {
       const h = Math.max(1e-5, S.a1 - S.a0), w = Math.max(1e-5, S.w), c = S.c || 0;
       // Eckradien nie größer als halbe Höhe/Breite (sonst kreuzen sich die Bögen an spitzen Enden -> umgeklappte Splitter)
       const lim = Math.min(w, h / 2), rt = Math.min(lim, Math.max(2e-5, S.rt ?? 0.002)), rb = Math.min(lim, Math.max(2e-5, S.rb ?? S.rt ?? 0.002));
       const pts = [];
-      const arc = (cx, cy, r, b0, b1) => { for (let k = 0; k <= K; k++) { const a = b0 + (b1 - b0) * k / K; pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); } };
+      const arc = (cx, cy, r, b0, b1) => { const q = cl01((0.0055 - r) / 0.004); for (let k = 0; k <= K; k++) { const a = b0 + (b1 - b0) * k / K; pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r, q * (1 - Math.abs(2 * k / K - 1))]); } };
       arc(c + w - rt, S.a1 - rt, rt, 0, Math.PI / 2); arc(c - w + rt, S.a1 - rt, rt, Math.PI / 2, Math.PI);
       arc(c - w + rb, S.a0 + rb, rb, Math.PI, 1.5 * Math.PI); arc(c + w - rb, S.a0 + rb, rb, 1.5 * Math.PI, 2 * Math.PI);
       return pts;
     };
-    const P = (sv, u, v) => (axis === 'z' ? [u, v, sv] : [u, sv, v]);
-    const rings = st.map(ring), M = rings[0].length;
-    rings.forEach((R, i) => {
-      let L = 0;
-      R.forEach(([u, v], k) => { if (k) L += Math.hypot(u - R[k - 1][0], v - R[k - 1][1]); pos.push(...P(st[i].s, u, v)); uv.push(st[i].s, L); });
-      pos.push(...P(st[i].s, R[0][0], R[0][1])); uv.push(st[i].s, L + Math.hypot(R[0][0] - R[M - 1][0], R[0][1] - R[M - 1][1]));
-    });
-    const N = M + 1;
-    for (let i = 0; i < rings.length - 1; i++) for (let k = 0; k < M; k++) {
-      const a = i * N + k, b = a + 1, c2 = a + N, d = c2 + 1;
-      if (flip) idx.push(a, c2, d, a, d, b); else idx.push(a, b, d, a, d, c2);
+    // Stirnkanten fasen (e0 vorn/unten, e1 hinten/oben; 0 = nahtloser Anschluss an ein weiteres Stück desselben Bauteils)
+    const list = st.slice();
+    const chamf = (S, T, want) => { const e = this.lod ? 0 : Math.min(want, 0.22 * Math.min(S.a1 - S.a0, 2 * S.w), 0.25 * Math.abs(T.s - S.s)); return e > 6e-5 ? e : 0; };
+    const E0 = chamf(st[0], st[1], opt.e0 ?? opt.e ?? 0.00045), E1 = chamf(st[st.length - 1], st[st.length - 2], opt.e1 ?? opt.e ?? 0.00045);
+    const inset = (S, e) => ({ ...S, a0: S.a0 + e, a1: S.a1 - e, w: S.w - e, rt: Math.max(2e-5, (S.rt ?? 0.002) - e), rb: Math.max(2e-5, (S.rb ?? S.rt ?? 0.002) - e), edge: 1 });
+    if (E0) { const S = list.shift(); list.unshift(inset(S, E0), { ...S, s: S.s + E0, edge: 1 }); }
+    if (E1) { const S = list.pop(); list.push({ ...S, s: S.s - E1, edge: 1 }, inset(S, E1)); }
+    // opt.map: Verformung der fertigen Punkte (x, y, z) -> [x, y, z], z. B. schräg geschnittener Magazinschacht
+    const P0 = (sv, u, v) => (axis === 'z' ? [u, v, sv] : [u, sv, v]), P = opt.map ? (sv, u, v) => opt.map(...P0(sv, u, v)) : P0;
+    const rings = list.map(ring), M = rings[0].length, N = M + 1, n = rings.length;
+    const put = (i) => {   // einen Querschnitt als Eckpunktreihe ablegen
+      const R = rings[i], sv = list[i].s, e = list[i].edge ? 0.8 : 0; let L = 0; const base = pos.length / 3;
+      for (let k = 0; k <= M; k++) { const q = R[k % M], o = R[(k + M - 1) % M]; if (k) L += Math.hypot(q[0] - o[0], q[1] - o[1]); pos.push(...P(sv, q[0], q[1])); uv.push(sv, L); wear.push(Math.max(e, q[2])); }
+      return base;
+    };
+    // harter Knick im Längsverlauf (Stufe, Absatz): eigene Eckpunkte auf beiden Seiten, damit die Kante klar bleibt
+    const hard = (i) => {
+      if (this.lod || list[i].edge) return false;
+      const sa = list[i].s - list[i - 1].s, sb = list[i + 1].s - list[i].s; let mx = 0;
+      for (let k = 0; k < M; k += Math.max(1, K)) { const a = rings[i - 1][k], b = rings[i][k], c = rings[i + 1][k]; for (const q of [0, 1]) mx = Math.max(mx, Math.abs(Math.atan2(b[q] - a[q], sa) - Math.atan2(c[q] - b[q], sb))); }
+      return mx > 0.62;
+    };
+    let cur = put(0);
+    for (let i = 0; i < n - 1; i++) {
+      const nx = put(i + 1);
+      for (let k = 0; k < M; k++) { const a = cur + k, b = a + 1, c2 = nx + k, d = c2 + 1; if (flip) idx.push(a, c2, d, a, d, b); else idx.push(a, b, d, a, d, c2); }
+      cur = i + 1 < n - 1 && hard(i + 1) ? put(i + 1) : nx;
     }
+    const side = pos.length / 3;
     // Endkappen (eigene Eckpunkte, damit die Kanten nicht verschmiert schattiert werden)
-    for (const [i, dir] of [[0, -1], [rings.length - 1, 1]]) {
-      const R = rings[i], S = st[i], base = pos.length / 3;
+    for (const [i, dir] of [[0, -1], [n - 1, 1]]) {
+      const R = rings[i], S = list[i], base = pos.length / 3;
       const cu = R.reduce((q, v) => q + v[0], 0) / M, cv = R.reduce((q, v) => q + v[1], 0) / M;
-      pos.push(...P(S.s, cu, cv)); uv.push(S.s, 0);
-      R.forEach(([u, v]) => { pos.push(...P(S.s, u, v)); uv.push(u, v); });
+      pos.push(...P(S.s, cu, cv)); uv.push(S.s, 0); wear.push(0);
+      R.forEach(([u, v]) => { pos.push(...P(S.s, u, v)); uv.push(u, v); wear.push(0); });
       for (let k = 0; k < M; k++) {
         const a = base + 1 + k, b = base + 1 + (k + 1) % M;
         if ((dir > 0) !== flip) idx.push(base, a, b); else idx.push(base, b, a);
@@ -213,6 +373,10 @@ export class Kit {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx); g.computeVertexNormals();
+    // Umlaufnaht schließen: erster und letzter Punkt jeder Reihe bekommen dieselbe Normale (sonst eine sichtbare Linie längs der Seite)
+    const Nn = g.attributes.normal;
+    for (let b = 0; b < side; b += N) { const e = b + M, x = Nn.getX(b) + Nn.getX(e), y = Nn.getY(b) + Nn.getY(e), z = Nn.getZ(b) + Nn.getZ(e), l = Math.hypot(x, y, z) || 1; Nn.setXYZ(b, x / l, y / l, z / l); Nn.setXYZ(e, x / l, y / l, z / l); }
+    if (this.d) g.setAttribute('wear', new THREE.Float32BufferAttribute(wear, 1));
     if (opt.x) g.translate(opt.x, 0, 0);
     return this.mesh(p, g, key, true);
   }
@@ -223,6 +387,7 @@ export class Kit {
     // Detailstufe: sanfte Knicke im Umriss (< ~26°) nach Chaikin abrunden – gebogene Magazine, Griffe und Schäfte werden glatt statt facettiert,
     // echte Ecken bleiben scharf (und bekommen je zwei dicht liegende Schnitte)
     let corners = pts;
+    if (!this.lod && opt.fil) pts = corners = fillet(pts, opt.fil, 0.45);
     if (!this.lod && opt.smooth !== false && pts.length > 3) {
       corners = [];
       for (let it = 0; it < 3; it++) {
@@ -277,7 +442,7 @@ export class Kit {
   screw(p, x, y, z, r = 0.0022, sx = 1, key = 'steel') {
     if (this.lod) return;
     this.cyl(p, key, r, 0.0012, x + sx * 0.0004, y, z, 12, r, 'x');
-    this.box(p, 'dark', 0.0014, r * 1.7, r * 0.32, x + sx * 0.0008, y, z, 0.6);
+    this.box(p, 'dark', 0.0005, r * 1.72, r * 0.3, x + sx * 0.00088, y, z, 0.6);
   }
   /** Draufsicht-Profil (x,z) entlang Y auf Dicke t extrudiert (flache Hebel, Spannhebel, Abzugsbleche); Oberseite bei yTop */
   hprof(p, key, pts, t, yTop, r = 0.0006) {
@@ -314,10 +479,11 @@ export class Kit {
   /** Gerundetes Seitenprofil: Silhouette bleibt exakt (Rundung nach innen), glatte Normalen an den Rundungen.
    *  r = Kantenradius, opt.taper(z) skaliert die Breite entlang der Länge, opt.seg = Rundungssegmente */
   rprof(p, key, pts, t, x = 0, r = 0.003, opt = {}) {
+    if (this.lod) return this.prof(p, key, pts, t, x, 0, opt.holes);
+    if (opt.fil !== 0) pts = fillet(pts, opt.fil ?? 0.0022, 0.2);
     const s = new THREE.Shape();
     pts.forEach(([z, y], i) => (i ? s.lineTo(z, y) : s.moveTo(z, y)));
-    addHoles(s, opt.holes);
-    if (this.lod) return this.prof(p, key, pts, t, x, 0, opt.holes);
+    addHoles(s, opt.holes && opt.hfil !== 0 ? opt.holes.map((h) => fillet(h, opt.hfil ?? 0.0035, 0.2)) : opt.holes);
     // Kanten nur leicht gebrochen und NICHT nach innen versetzt: die Deckflächen bleiben exakt die Kontur (keine umgeklappten Dreiecke)
     r = Math.min(r, t * 0.3, 0.0012);
     const rt = Math.min(opt.rt ?? r, 0.0012), depth = Math.max(0.0004, t - 2 * rt);
@@ -325,7 +491,7 @@ export class Kit {
     g.translate(0, 0, -depth / 2); g.rotateY(-Math.PI / 2);
     if (opt.taper) { const a = g.attributes.position; for (let i = 0; i < a.count; i++) a.setX(i, a.getX(i) * opt.taper(a.getZ(i), a.getY(i))); }
     g.translate(x, 0, 0);
-    g.deleteAttribute('normal'); g.scale(1000, 1000, 1000); g = toCreasedNormals(g, opt.crease ?? 0.6); g.scale(0.001, 0.001, 0.001);
+    g.deleteAttribute('normal'); g.scale(1000, 1000, 1000); g = toCreasedNormals(g, opt.crease ?? 0.75); g.scale(0.001, 0.001, 0.001);
     return this.mesh(p, g, key, true);
   }
   /** Frontprofil (x,y), entlang Z auf Tiefe d extrudiert (Kimmen, Diopter, Ringe), mittig bei z */
@@ -369,13 +535,13 @@ export class Kit {
     return this.fprof(p, key, [...out, ...inn], d, z, 0);
   }
   /** Drehteil um die Z-Achse: pts = [[radius, z], ...] (z in Modellkoordinaten) */
-  lathe(p, key, pts, x = 0, y = 0, segs = 20) {
+  lathe(p, key, pts, x = 0, y = 0, segs = 20, caps = true) {   // caps = false: offene Enden bleiben offen (nahtloser Anschluss an ein weiteres Rohrstück)
     // Umlaufsinn prüfen: im (r, -z)-Schnitt gegen den Uhrzeigersinn = Normalen nach außen; sonst umdrehen (sonst ist das Teil "innen nach außen" und wirkt durchsichtig)
     // (über die Achse geschlossen, nach Volumen gewichtet: A = ∫ r² d(-z) – die Außenfläche überwiegt Innenwände/Bohrungen)
     // offene Enden (Radius > 0, kein geschlossener Umriss) mit einer Scheibe schließen, sonst sieht man durch das Teil hindurch
     // (Laufende im Mündungsfeuerdämpfer, Bohrungsboden, Rohrende im Gehäuse); reine Bänder aus zwei Punkten bleiben offen
     const f = pts[0], l = pts[pts.length - 1];
-    if (pts.length > 2 && !(Math.abs(f[0] - l[0]) < 1e-6 && Math.abs(f[1] - l[1]) < 1e-6)) {
+    if (caps && pts.length > 2 && !(Math.abs(f[0] - l[0]) < 1e-6 && Math.abs(f[1] - l[1]) < 1e-6)) {
       pts = pts.slice();
       if (f[0] > 1e-4) pts.unshift([0, f[1]]);
       if (l[0] > 1e-4) pts.push([0, l[1]]);
@@ -383,9 +549,42 @@ export class Kit {
     let A = 0;
     for (let i = 0; i < pts.length - 1; i++) { const [r0, z0] = pts[i], [r1, z1] = pts[i + 1]; A += (r0 * r0 + r0 * r1 + r1 * r1) * (z0 - z1); }
     if (A < 0) pts = pts.slice().reverse();
-    const g = new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(Math.max(r, 1e-5), -z)), this.lod ? 7 : Math.max(segs * 2, 24));
-    g.rotateX(-Math.PI / 2);
+    let g;
+    if (this.lod) { g = new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(Math.max(r, 1e-5), -z)), 7); g.rotateX(-Math.PI / 2); }
+    else g = revolveGeo(pts, Math.min(48, Math.max(segs * 2, 24)), key === 'dark' || key === 'coat' || key === 'lens' ? 0 : 0.00035);
     const m = this.mesh(p, g, key, true); m.position.set(x, y, 0); return m;
+  }
+  /** Gebogenes Blech bzw. Rohrwand um die Laufachse (cx, cy) mit echten Durchbrüchen: Mittelwinkel a (0 = rechts, π/2 = oben), halber Öffnungswinkel half,
+   *  Außenradius r, Wandstärke wall, von z0 bis z1. holes = Umrisse in [z, s] (s = Bogenlänge ab Mittelwinkel, m). outline ersetzt den rechteckigen Umriss. */
+  shell(p, key, o, holes = []) {
+    const { r, wall = 0.0015, z0, z1, a = 0, half = Math.PI, cx = 0, cy = 0 } = o, b = this.lod ? 0 : Math.min(o.b ?? 0.0004, wall * 0.3), S = half * r, full = half > 3.1;
+    const shape = new THREE.Shape(), edge = o.outline || [[z0, -S], [z1, -S], [z1, S], [z0, S]];
+    ccw(edge).forEach(([z, q], i) => (i ? shape.lineTo(z, q) : shape.moveTo(z, q)));
+    if (!this.lod) addHoles(shape, holes);
+    let g = new THREE.ExtrudeGeometry(shape, { depth: Math.max(1e-4, wall - 2 * b), bevelEnabled: b > 0, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 1, curveSegments: 4 });
+    for (const q of Object.keys(g.attributes)) if (q !== 'position') g.deleteAttribute(q);
+    if (full && b > 0) { const A = g.attributes.position; for (let i = 0; i < A.count; i++) if (Math.abs(Math.abs(A.getY(i)) - S) < b * 1.01) A.setY(i, Math.sign(A.getY(i)) * S); }   // Rohr: Stoßkante ohne Fase schließen
+    const step = this.lod ? 0.9 : o.step ?? 0.3;
+    if (S > r * step * 0.6) g = new TessellateModifier(r * step, 7).modify(g);
+    const A = g.attributes.position, n = A.count, lift = b;
+    for (let i = 0; i < n; i++) { const q = a + A.getY(i) / r, R = r - wall + A.getZ(i) + lift, z = A.getX(i); A.setXYZ(i, Math.cos(q) * R, Math.sin(q) * R, z); }
+    for (let i = 0; i < n; i += 3) { const x = A.getX(i + 1), y = A.getY(i + 1), z = A.getZ(i + 1); A.setXYZ(i + 1, A.getX(i + 2), A.getY(i + 2), A.getZ(i + 2)); A.setXYZ(i + 2, x, y, z); }   // Umlaufsinn (Abbildung spiegelt)
+    g.scale(1000, 1000, 1000); g = toCreasedNormals(g, 0.5); g.scale(0.001, 0.001, 0.001);
+    // Außen- und Innenwand: exakt radiale Normalen (kein sichtbares Dreiecksnetz, nahtloser Anschluss an Drehteile), Wear an den Lochkanten
+    const B = g.attributes.position, N = g.attributes.normal, w = new Float32Array(B.count), uv = new Float32Array(B.count * 2);
+    for (let i = 0; i < B.count; i++) {
+      const R = Math.hypot(B.getX(i), B.getY(i)) || 1, ex = B.getX(i) / R, ey = B.getY(i) / R, d = N.getX(i) * ex + N.getY(i) * ey;
+      if (d > 0.93 && R > r - b * 0.5) N.setXYZ(i, ex, ey, 0); else if (d < -0.93) N.setXYZ(i, -ex, -ey, 0); else if (d > 0.15) w[i] = 1;
+      uv[i * 2] = B.getZ(i); uv[i * 2 + 1] = Math.atan2(ey, ex) * r;
+    }
+    g.setAttribute('wear', new THREE.BufferAttribute(w, 1)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.translate(cx, cy, 0);
+    return this.mesh(p, g, key, true);
+  }
+  /** Rechteck mit runden Ecken als Punktliste in (u, v) */
+  rrect(u0, u1, v0, v1, r, n = 5) {
+    const out = [], R = Math.min(r, (u1 - u0) / 2, (v1 - v0) / 2);
+    for (const [cx, cy, a] of [[u1 - R, v1 - R, 0], [u0 + R, v1 - R, 1], [u0 + R, v0 + R, 2], [u1 - R, v0 + R, 3]]) for (let i = 0; i <= n; i++) { const q = (a + i / n) * Math.PI / 2; out.push([cx + Math.cos(q) * R, cy + Math.sin(q) * R]); }
+    return out;
   }
   /** Kleiner Stift/Niet quer zur Waffe (Achse X) */
   pin(p, r, x, y, z, key = 'steel', len = 0.002) {
@@ -410,7 +609,7 @@ export function mergeToVertexColors(group, smooth = 0) {
   group.traverse((o) => {
     if (!o.isMesh || !o.visible) return;
     const M = o.material, glass = M.transparent && M.opacity < 0.5;
-    if (glass && M.isMeshBasicMaterial) return;   // Glasscheiben/Leuchtpunkte aus der Ferne weglassen
+    if ((glass && M.isMeshBasicMaterial) || (M.transparent && M.map) || M.userData.key === 'mark') return;   // klare Scheiben (Rotpunkt, Holo) und Leuchtpunkte weglassen: man sieht hindurch
     let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
     const ao = g.attributes.ao;
     for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
@@ -418,10 +617,6 @@ export function mergeToVertexColors(group, smooth = 0) {
     if (smooth) g = toCreasedNormals(g, smooth);
     else if (!g.attributes.normal) g.computeVertexNormals();
     c.copy(M.color || c.set(0x888888));
-    // wie im Detail-Shader: sehr dunkle Oberflächen auf plausibles Dunkelgrau anheben
-    const lum = (c.r + c.g + c.b) / 3, t = Math.min(1, Math.max(0, (lum - 0.06) / 0.19)), lift = t * t * (3 - 2 * t);
-    const cr = c.r * 1.75 + 0.014, cg = c.g * 1.75 + 0.014, cb = c.b * 1.75 + 0.014;
-    c.setRGB(cr + (c.r - cr) * lift, cg + (c.g - cg) * lift, cb + (c.b - cb) * lift);
     const n = g.attributes.position.count, col = new Float32Array(n * 3), rm = new Float32Array(n * 2);
     const rough = M.roughness ?? 0.6, metal = M.metalness ?? 0;
     for (let i = 0; i < n; i++) {

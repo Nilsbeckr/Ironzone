@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { G } from '../core/context.js';
 import { buildGunModel } from '../combat/guns/index.js';
-import { camoTexture, clothNormal } from '../core/camo.js';
-import { Hand, gloveMaterials, rightFrame, leftFrame, frameQuat } from './hands.js';
+import { camoTexture } from '../core/camo.js';
+import { aermelstoff } from './handstoff.js';
+import { Hand, gloveMaterials, rightFrame, leftFrame, frameQuat, foreArm, layFore, haltung } from './hands.js';
+import { formPiece } from './body.js';
 import { HIP, ADS_Z, EYE_UP } from './viewmodel.js';
 
 // Killcam: nach dem eigenen Tod sieht man aus den Augen des Schützen – mit dessen Waffe und Armen im Bild,
@@ -42,7 +44,7 @@ export class Killcam {
     this.ads = killer.adsT > 0.5;
     this.scope = def.sight === 'scope' && this.ads;
     const g = buildGunModel(def.mesh || m, true, true, def.att), ud = g.userData;
-    if (this.ads) g.position.set(0, -(ud.sightY ?? 0.1) - (EYE_UP[m] || 0), ADS_Z[m] ?? -0.3);
+    if (this.ads) g.position.set(0, -(ud.sightY ?? 0.1) - (ud.reticle ? 0 : EYE_UP[m] || 0), ADS_Z[m] ?? -0.3);
     else { const h = HIP[m] || HIP.def; g.position.set(h[0], h[1], h[2]); g.rotation.set(0.02, 0.04, 0); }
     this.root.add(g);
     if (!this.scope) this._arms(g, killer);
@@ -73,21 +75,20 @@ export class Killcam {
   }
 
   _arms(g, k) {
-    const ud = g.userData, camo = camoTexture(k.look ?? k.team).clone(); camo.repeat.set(2, 3); camo.needsUpdate = true;
-    const sleeve = new THREE.MeshStandardMaterial({ map: camo, roughness: 0.95 });
-    if (!this.gloveM) this.gloveM = gloveMaterials(clothNormal());
+    const ud = g.userData, camo = camoTexture(k.look ?? k.team, false, 3, true).clone(); camo.repeat.set(1, 1); camo.needsUpdate = true;
+    const sleeve = aermelstoff(camo);
+    if (!this.gloveM) this.gloveM = gloveMaterials();
     const model = ud.model;
     // Hände mit Fingern an Griff und Handschutz (wie in der Ego-Ansicht), Arm vom Schulterpunkt zum Handgelenk
     const arm = (F, side, shoulder, opt) => {
       const h = new Hand(side, this.gloveM); h.pose(F.r, opt);
       h.setFrame(F.o.clone().applyQuaternion(g.quaternion).add(g.position), frameQuat(F.x.clone().applyQuaternion(g.quaternion), F.y.clone().applyQuaternion(g.quaternion)));
       this.root.add(h.root);
-      const A = h.wrist(new THREE.Vector3()), S = new THREE.Vector3(...shoulder), d = _w.subVectors(A, S), L = d.length();
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.05, L, 18), sleeve);
-      cyl.position.addVectors(A, S).multiplyScalar(0.5); cyl.quaternion.setFromUnitVectors(UP, d.normalize()); this.root.add(cyl);
+      const A = h.wrist(new THREE.Vector3()), f = new THREE.Vector3(...shoulder).sub(A).normalize(), F0 = foreArm(side, sleeve, this.gloveM); layFore(F0, A, f, new THREE.Vector3(side * 0.7, -1, 0.2)); h.bend(f);
+      const up = new THREE.Mesh(formPiece('glieder', 'aermel', false, { uv: 'zyl', mir: side < 0 }), sleeve); up.quaternion.setFromUnitVectors(UP, f); up.position.copy(A).addScaledVector(f, 0.258 + 0.29); this.root.add(F0, up);
     };
-    if (ud.grip) { const R = rightFrame(ud, model); arm(R, 1, [0.3, -0.55, 0.12], { index: 0.9, thumb: R.thumb, thumbUp: R.thumbUp, palmDrop: R.drop }); }
-    if (ud.fore) { const F = leftFrame(ud, model); arm(F, -1, [-0.22, -0.52, 0.0], { thumb: F.thumb, curl: F.curl, palmDrop: F.drop, thumbUp: F.thumbUp, palmBend: F.palmBend }); }
+    if (ud.grip) { const R = rightFrame(ud, model); arm(R, 1, [0.3, -0.55, 0.12], haltung(R)); }
+    if (ud.fore) { const F = leftFrame(ud, model); arm(F, -1, [-0.22, -0.52, 0.0], haltung(F)); }
   }
 
   /** pro Bild: Kamera in die Augen des Schützen, Blick auf den Einschlag/Gefallenen; danach normal weiter */

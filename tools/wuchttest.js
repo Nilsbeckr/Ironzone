@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import * as S from './trefferstudio.js';
 const G = window.G;
 const rnd = (a, b) => a + Math.random() * (b - a);
-export const SPEED = { '9mm': 360, '357': 430, '50ae': 450, '556': 880, '762x39': 700, '762': 800, '338': 850, '127': 850, 'buck': 380 };
+export const SPEED = { '9mm': 360, '357': 430, '50ae': 450, '556': 880, '762x39': 700, '762': 800, '338': 850, '127': 850, 'buck': 380, 'slug': 490 };
 
 export function one(ak, zone, hp = 1, secs = 2.5) {
   const b = S.bots[0], v = SPEED[ak] || 800;

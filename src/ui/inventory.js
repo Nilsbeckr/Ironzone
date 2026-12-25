@@ -3,7 +3,7 @@ import { Input } from '../core/input.js';
 import { WEAPONS, PRIMARIES, SECONDARIES, HEAVIES } from '../combat/weapons.js';
 import { AMMO, ballisticTable, tableLookup } from '../combat/ballistics.js';
 import { RANGE } from '../ai/bot.js';
-import { ICONS, iconFor } from './icons.js';
+import { ICONS, attIcon, iconFor } from './icons.js';
 import { ATT, FITS, SLOTS, SLOT_NAMES, effDef, normAtt, hasAtt } from '../combat/attachments.js';
 
 const $ = (id) => document.getElementById(id);
@@ -46,16 +46,16 @@ function card(id, on, small = false, att = null) {
     <div class="bars">${bars(st)}</div></div></div>`;
 }
 
-/** Aufsatz-Auswahl für eine Waffe: je Montageplatz eine Reihe Schalter („ohne“ + was passt) */
+const OHNE = { optic: ['Kimme und Korn', '<path d="M8 30h32M24 30V14M14 30v-8h4M34 30v-8h-4"/>'], muzzle: ['ohne', ''], under: ['ohne', ''], side: ['ohne', ''], mag: ['Standardmagazin', '<path d="M18 7h13l-2 24-12 2z"/><path d="M18 12h12"/>'] };
+/** Aufsatz-Auswahl für eine Waffe: links die Waffe mit allem, was dran ist, rechts je Montageplatz die passenden Teile als Bilder */
 function attEditor(id, state) {
-  const f = FITS[id] || {}, cur = normAtt(id, state.att && state.att[id]);
-  const slots = SLOTS.filter((x) => f[x] && f[x].length);
-  if (!slots.length) return `<p class="att-none">${WEAPONS[id].name}: keine Montagemöglichkeit – nur Kimme und Korn.</p>`;
-  return `<div class="att" data-id="${id}"><div class="att-h">${WEAPONS[id].name}</div>` + slots.map((x) =>
-    `<div class="att-row"><span>${SLOT_NAMES[x]}</span><div class="chips">` +
-    `<button class="chip ${cur[x] ? '' : 'on'}" data-slot="${x}" data-v="">ohne</button>` +
-    f[x].map((v) => `<button class="chip ${cur[x] === v ? 'on' : ''}" data-slot="${x}" data-v="${v}" title="${ATT[x][v].desc} · ${ATT[x][v].mass} kg">${ATT[x][v].name}</button>`).join('') +
-    '</div></div>').join('') + '</div>';
+  const f = FITS[id] || {}, cur = normAtt(id, state.att && state.att[id]), W = WEAPONS[id];
+  const slots = SLOTS.filter((x) => f[x] && f[x].length), bild = `<div class="att-w"><img src="${iconFor(id, cur)}" alt=""><b>${W.name}</b>`;
+  if (!slots.length) return `<div class="att leer">${bild}<small>keine Montagemöglichkeit</small></div></div>`;
+  const teil = (x, v) => { const on = (cur[x] || '') === v, a = v && ATT[x][v], o = OHNE[x] || ['ohne', ''];
+    return `<button class="at ${on ? 'on' : ''}" data-slot="${x}" data-v="${v}" aria-pressed="${on}" title="${a ? `${a.desc} · ${a.mass} kg` : 'nichts angebaut'}"><i>${a ? `<img src="${attIcon(x, v)}" alt="">` : `<svg viewBox="0 0 48 40">${o[1] || '<path d="M14 10 34 30M34 10 14 30"/>'}</svg>`}</i><b>${a ? a.name : o[0]}</b></button>`; };
+  return `<div class="att" data-id="${id}">${bild}<small>${SLOTS.filter((x) => cur[x]).map((x) => ATT[x][cur[x]].desc).join('<br>') || 'ohne Aufsätze'}</small></div><div class="att-s">` + slots.map((x) =>
+    `<div class="att-row"><span>${SLOT_NAMES[x]}</span><div class="ats">${['', ...f[x]].map((v) => teil(x, v)).join('')}</div></div>`).join('') + '</div></div>';
 }
 
 /** Ausrüstungsauswahl im Einsatz-Bildschirm (Primär, Sekundär, Ausrüstung) mit Bildern */
@@ -65,7 +65,7 @@ export function renderLoadout(el, state, onChange) {
   el.innerHTML = `<h3 class="lo-h">Primärwaffe</h3><div class="wgrid">${PRIMARIES.map((id) => card(id, id === state.loadout, false, A(id))).join('')}</div>
     <h3 class="lo-h">Aufsätze</h3><div class="atts">${attEditor(state.loadout, state)}${attEditor(state.secondary, state)}</div>
     <h3 class="lo-h">Sekundärwaffe</h3><div class="wgrid two">${SECONDARIES.map((id) => card(id, id === state.secondary, true, A(id))).join('')}</div>
-    <h3 class="lo-h">Raketenwerfer</h3><div class="wgrid three">${HEAVIES.map((id) => card(id, id === state.heavy, true, null)).join('')}<button class="wcard none ${state.heavy ? '' : 'on'}" data-id="">ohne Werfer<small>leichter, schneller</small></button></div>
+    <h3 class="lo-h">Raketenwerfer und Minigun</h3><div class="wgrid three">${HEAVIES.map((id) => card(id, id === state.heavy, true, null)).join('')}<button class="wcard none ${state.heavy ? '' : 'on'}" data-id="">ohne schwere Waffe<small>leichter, schneller</small></button></div>
     <h3 class="lo-h">Ausrüstung</h3><div class="eqrow">${eq('frag', 2)}${eq('smoke', 1)}<div class="eq"><img src="${ICONS.messer || ''}" alt=""><span>Kampfmesser <small>Taste ${Input.label('w4')}</small></span></div></div>`;
   el.querySelectorAll('.wcard').forEach((c) => {
     c.onclick = () => {
@@ -74,7 +74,7 @@ export function renderLoadout(el, state, onChange) {
       onChange && onChange(id);
     };
   });
-  el.querySelectorAll('.att .chip').forEach((c) => {
+  el.querySelectorAll('.att .at').forEach((c) => {
     c.onclick = () => {
       const id = c.closest('.att').dataset.id;
       state.att = state.att || {};
@@ -92,17 +92,17 @@ export class Hotbar {
   update() {
     const P = G.player; if (!P || !P.s.alive) { this.el.style.opacity = 0; return; }
     const s = P.s;
-    const key = s.weapons.map((w) => (w ? w.id + (w.def.attKey || '') + w.mag + '/' + w.reserve : '-')).join('|') + s.wi + s.grenades.frag + s.grenades.smoke;
+    const key = s.weapons.map((w) => (w ? w.id + (w.def.attKey || '') + w.mag + '/' + w.reserve : '-')).join('|') + s.wi + s.grenades.frag + s.grenades.smoke + (G.match ? G.match.mode : '');
     this.el.style.opacity = 1;
     if (key === this.key) return;
     this.key = key;
     let html = '';
     s.weapons.forEach((w, i) => {
-      if (!w) { html += `<div class="slot empty"><em>${i + 1}</em><span class="none">leer</span></div>`; return; }
-      html += `<div class="slot ${i === s.wi ? 'on' : ''}"><em>${i + 1}</em><img src="${iconFor(w.id, w.att)}" alt="">${w.def.melee ? '<span>—</span>' : `<span>${w.mag}<small>/${w.reserve}</small></span>`}</div>`;
+      if (!w) { html += `<div class="slot empty"><em>${i + 1}</em></div>`; return; }
+      html += `<div class="slot ${i === s.wi ? 'on' : ''}"><em>${i + 1}</em><img src="${iconFor(w.id, w.att)}" alt=""></div>`;
     });
-    html += `<div class="slot nade"><em>G</em><img src="${ICONS.frag || ''}" alt=""><span>${s.grenades.frag}</span></div>`;
-    html += `<div class="slot nade"><em>H</em><img src="${ICONS.smoke || ''}" alt=""><span>${s.grenades.smoke}</span></div>`;
+    if (!(G.match && G.match.mode === 'br')) { html += `<div class="slot nade"><em>G</em><img src="${ICONS.frag || ''}" alt=""><span>${s.grenades.frag}</span></div>`;
+    html += `<div class="slot nade"><em>H</em><img src="${ICONS.smoke || ''}" alt=""><span>${s.grenades.smoke}</span></div>`; }   // Battle Royale: keine Granaten, also auch keine Plätze dafür
     this.el.innerHTML = html;
   }
 }
@@ -129,10 +129,11 @@ export class InventoryScreen {
         <span>V₀ ${d.v0} m/s</span><span>${st.e0} J Mündungsenergie</span><span>${d.mass} kg</span></div>
         <div class="bars">${bars(st)}</div></div>`;
     });
-    html += `<div class="inv-item eqbox"><div class="inv-slot">Ausrüstung</div>
+    if (!(G.match && G.match.mode === 'br')) html += `<div class="inv-item eqbox"><div class="inv-slot">Ausrüstung</div>
       <div class="eqrow"><div class="eq"><img src="${ICONS.frag || ''}" alt=""><span>${s.grenades.frag}× Handgranate <small>Taste ${Input.label('frag')}</small></span></div>
       <div class="eq"><img src="${ICONS.smoke || ''}" alt=""><span>${s.grenades.smoke}× Rauchgranate <small>Taste ${Input.label('smoke')}</small></span></div></div>
       <p class="hint">Splittergranate: ~70 Splitter, Wirkradius ca. 7 m · Rauch blockiert die Sicht der Bots</p></div>`;
+    if (s.tasche && s.tasche.length) html += `<div class="inv-item eqbox"><div class="inv-slot">Eingesteckte Aufsätze</div><div class="ats">${s.tasche.map((e, i) => `<div class="at"><kbd>${i + 5}</kbd><i><img src="${attIcon(e.slot, e.id)}" alt=""></i><b>${ATT[e.slot][e.id].name}</b></div>`).join('')}</div><p class="hint">Tasten 5–9: anbringen oder tauschen</p></div>`;
     html += '</div><p class="hint">I schließen · 1/2 Waffe wechseln</p>';
     this.el.innerHTML = html;
   }

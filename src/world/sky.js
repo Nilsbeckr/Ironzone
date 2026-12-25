@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { makeNoise } from '../core/utils.js';
 
 // Atmosphäre: Himmel mit Rayleigh-ähnlichem Verlauf, Sonnenscheibe und Mie-Schein, zwei Wolkenschichten (Haufen- und
 // Schleierwolken, von der Sonne beleuchtet), Dunst mit Höhenabnahme und Aufhellung zur Sonne hin (Luftperspektive),
@@ -67,7 +66,7 @@ function packSun(d) {
 // Foto-Himmel (Poly Haven, CC0 – siehe assets/sky/QUELLEN.md): obere Hälfte eines Panoramas. Fehlt das Bild, bleibt der berechnete Himmel.
 const SKY_IMGS = {};
 export function preloadSkies(base = 'assets/sky/') {
-  return Promise.all(['kloofendal_48d_partly_cloudy', 'kloofendal_38d_partly_cloudy', 'kloofendal_43d_clear', 'sunflowers'].map((n) => new Promise((res) => { const im = new Image(); im.onload = () => { SKY_IMGS[n] = im; res(); }; im.onerror = () => res(); im.src = base + n + '.jpg'; })));
+  return Promise.all([preloadBerge(), ...['kloofendal_48d_partly_cloudy', 'kloofendal_38d_partly_cloudy', 'kloofendal_43d_clear', 'sunflowers'].map((n) => new Promise((res) => { const im = new Image(); im.onload = () => { SKY_IMGS[n] = im; res(); }; im.onerror = () => res(); im.src = base + n + '.jpg'; }))]);
 }
 let skyTex = null, skyName = null;
 function skyTexture(name) {
@@ -101,7 +100,7 @@ void main(){
   if (h >= 0.0) {
     float el = asin(clamp(h, 0.0, 1.0)) / 1.5707963;
     vec3 ph = texture2D(uPhoto, vec2(atan(d.z, d.x) / 6.2831853 + uRot, clamp(el, 0.002, 0.998))).rgb;
-    float pl = dot(ph, vec3(0.3, 0.59, 0.11)); ph = mix(vec3(pl), ph, 0.9) * (1.0 + uSpread * pl * pl * pl) * uGain;   // Lichter des Fotos wieder aufspreizen
+    float pl = dot(ph, vec3(0.3, 0.59, 0.11)); ph = mix(vec3(pl), ph, 0.80) * (1.0 + uSpread * pl * pl * pl) * uGain;   // Lichter des Fotos wieder aufspreizen
     col = mix(hz, ph, smoothstep(0.0, 0.14, h));
     col += uSunCol * (0.10 * pow(sa, 90.0) + 0.5 * pow(sa, 1200.0)) + uSunCol * uDisc * 40.0 * smoothstep(0.99990, 0.99997, sa);
   } else col = mix(hz, uGround, smoothstep(0.0, -0.25, h));
@@ -175,19 +174,32 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
-const MOUNT_VERT = `attribute float haze; varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vHaze;
-void main(){ vCol = color; vN = normal; vHaze = haze; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }`;
-const MOUNT_FRAG = `uniform vec3 uSun, uSunCol, uFog, uZenith; varying vec3 vCol; varying vec3 vN; varying vec3 vW; varying float vHaze;
+// Ferne Berge: Rundbild eines abgetragenen Gebirges mit Wald (tools/blender/berge.py). Farbe und Licht liegen getrennt vor, damit Tageszeit, Dunst und Mond der Karte darauf wirken.
+const BERG_VERT = `varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const BERG_FRAG = `uniform sampler2D uFarbe, uLicht; uniform vec3 uSun, uSunCol, uFog, uZenith; uniform float uDreh, uWeit, uSchnee; varying vec2 vUv; varying vec3 vW;
 ${ATMO_GLSL}
 void main(){
-  vec3 n = normalize(vN);
-  vec3 lit = vCol * (uSunCol * max(dot(n, uSun), 0.0) * 0.3183 + uZenith * 0.5 + uFog * 0.18);
-  vec3 d = normalize(vW);
-  vec3 hz = atmoHaze(uFog, normalize(vec3(d.x, 0.0, d.z)), uSun);
-  gl_FragColor = vec4(mix(lit, hz * vec3(0.80, 0.90, 1.05), vHaze), 1.0);
+  vec2 p = vec2(vUv.x - uDreh + 0.5, clamp(vUv.y, 0.065, 0.998)); vec4 f = texture2D(uFarbe, p); if (f.a < 0.004) discard;
+  float v = p.y / 3.0, sonne = texture2D(uLicht, vec2(p.x, v + 2.0 / 3.0)).r / f.a, himmel = texture2D(uLicht, vec2(p.x, v + 1.0 / 3.0)).r / f.a, w = texture2D(uLicht, vec2(p.x, v)).r / f.a;
+  vec3 alb = f.rgb / f.a; float weiss = smoothstep(0.42, 0.62, min(alb.r, alb.b)); alb = mix(alb, vec3(0.2, 0.19, 0.18), weiss * (1.0 - uSchnee));
+  vec3 lit = alb * (uSunCol * sonne * sonne * 0.3183 * 1.25 + (uZenith * 0.42 + uFog * 0.3) * himmel * himmel * 1.2);
+  vec3 d = normalize(vW), hz = atmoHaze(uFog, normalize(vec3(d.x, 0.0, d.z)), uSun); float weit = w * w * 8000.0;
+  float dunst = 1.0 - exp(-weit / uWeit * (0.75 + 0.9 * exp(-max(vUv.y - 0.075, 0.0) * 16.0)));   // Dunst wächst mit der Entfernung und sammelt sich in den Tälern
+  gl_FragColor = vec4(mix(lit, hz * vec3(0.93, 0.975, 1.03), dunst), 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  gl_FragColor *= f.a;
 }`;
+const BERGE = {};
+function preloadBerge(base = 'assets/berge/') {
+  const lade = async (n) => { try { const r = await fetch(base + n + '.webp'); if (r.ok) BERGE[n] = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'premultiply' }); } catch { /* ohne Bild: Horizont ohne Berge */ } };
+  return Promise.all(['alpen_farbe', 'alpen_licht', 'wueste_farbe', 'wueste_licht'].map(lade));
+}
+const bergTex = {};
+function bergTextur(n) {
+  if (bergTex[n] || !BERGE[n]) return bergTex[n] || null; const l = n.endsWith('licht'), t = bergTex[n] = new THREE.Texture(BERGE[n]);
+  t.format = l ? THREE.RedFormat : THREE.RGBAFormat; t.colorSpace = l ? THREE.NoColorSpace : THREE.SRGBColorSpace; t.flipY = false; t.wrapS = THREE.RepeatWrapping; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+}
 
 export class Atmosphere {
   /** env: Kartenwerte (sunDir, fog, fogFar, ...); renderer für die Umgebungskarte */
@@ -201,12 +213,12 @@ export class Atmosphere {
     this.night = !!env.night;
     const fogCol = this.fogCol = new THREE.Color(env.fog).multiplyScalar(env.hazeI ?? 0.86);
     const photo = !env.night && env.skyImg && SKY_IMGS[env.skyImg] ? skyTexture(env.skyImg) : null, gain = env.skyGain ?? 1.4;
-    if (photo) fogCol.copy(photo.userData.hz).multiplyScalar(gain * 0.95);
+    if (photo) fogCol.copy(photo.userData.hz).multiplyScalar(gain * 0.84);
     const zen = this.zenith = env.night ? new THREE.Color(env.zenith ?? 0x03060d) : new THREE.Color().setRGB(0.06, 0.21, 0.66).multiplyScalar(env.zenithI ?? 1.25);
     // Boden im Umgebungslicht: von Sonne und Himmel beschienene Erde wirft Licht zurück (hellt Schattenseiten und Unterseiten auf)
-    const ground = new THREE.Color(env.hemiGround).multiplyScalar(1.15);
+    const ground = new THREE.Color(env.hemiGround).multiplyScalar(1.15); { const l = ground.r * 0.3 + ground.g * 0.59 + ground.b * 0.11; ground.lerp(new THREE.Color(l, l, l), 0.62); }   // Rücklicht ist blasser als der Boden selbst (sonst werden Zimmerdecken grün oder orange)
     // Nebel: linear gemeinte Sichtweite -> Dichte (95 % bei fogFar)
-    this.k = 1.73 / env.fogFar;
+    this.k = (env.night ? 1.5 : 1.0) / env.fogFar;   // am Tag klarere Luft: Bäume am Rand sind nie heller als die Berge dahinter
     scene.fog = new THREE.Fog(0x000000, this.k, packSun(sunDir));
     scene.fog.color.copy(fogCol);
     scene.background = null;
@@ -227,6 +239,7 @@ export class Atmosphere {
     if (renderer) {
       const pm = new THREE.PMREMGenerator(renderer), s2 = new THREE.Scene();
       const m2 = this.skyMat.clone(); m2.uniforms = { ...U, uDisc: { value: 0 } };
+      if (!env.night) m2.fragmentShader = m2.fragmentShader.replace(/\}\s*$/, ' gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722))), gl_FragColor.rgb, 0.62); }');   // Weißabgleich: Schatten sind auf Fotos nur leicht bläulich
       s2.add(new THREE.Mesh(this.sky.geometry, m2));
       this.envMap = pm.fromScene(s2, 0, 1, 3000).texture; pm.dispose(); m2.dispose();
       scene.environment = this.envMap; scene.environmentIntensity = env.envI ?? 1.0;
@@ -235,49 +248,22 @@ export class Atmosphere {
     const sun = this.sun = new THREE.DirectionalLight(sunCol, 1);
     sun.userData.dir = sunDir;
     sun.castShadow = true; sun.shadow.camera.near = 1; sun.shadow.camera.far = 600;
-    sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.035;
+    sun.shadow.bias = -0.00005; sun.shadow.normalBias = 0.04;   // der Versatz gilt je Einheit der 600 m tiefen Schattenkamera: 0,0004 waren 24 cm, die Schatten lösten sich vom Boden
     scene.add(sun); scene.add(sun.target);
-    if (opts.mountains !== false) this._mountains(env);
+    if (opts.mountains !== false) this._mountains(env, opts.bergY ?? 6);
     this._plain(env, opts.plainY ?? -2, opts.plainColor);
   }
 
-  /** Fernes Gebirge: Ring aus drei Bergketten, je weiter desto dunstiger */
-  _mountains(env) {
-    const noise = makeNoise(77), SEG = 720, ROWS = 22;
-    const pos = [], col = [], haze = [], idx = [];
-    const kH = env.mountainH ?? 1, kD = env.mountainD ?? 1;
-    const layers = [{ r0: 520, r1: 760, h: 95, hz: 0.5 }, { r0: 760, r1: 1010, h: 190, hz: 0.66 }, { r0: 1000, r1: 1180, h: 300, hz: 0.79 }];
-    const c = new THREE.Color(), cTree = new THREE.Color(0x2c3a25), cRock = new THREE.Color(0x6a6860), cSnow = new THREE.Color(0xd8dce0);
-    layers.forEach((L, li) => {
-      const base = pos.length / 3;
-      for (let j = 0; j <= ROWS; j++) for (let i = 0; i <= SEG; i++) {
-        const a = i / SEG * Math.PI * 2, t = j / ROWS, r = (L.r0 + (L.r1 - L.r0) * t) * kD;
-        const cx = Math.cos(a), sz = Math.sin(a);
-        // kammartiges Rauschen, periodisch im Winkel
-        const rr = 2.2 + t * 0.85, u = cx * rr + li * 9, v = sz * rr + li * 5;
-        let n = 1 - Math.abs(noise.fbm(u * 1.7, v * 1.7, 5)); n = n * n * 0.86 + 0.14 * (1 - Math.abs(noise.fbm(u * 4.3 + 4, v * 4.3, 3)));
-        const big = noise.fbm(u * 0.6 + 3, v * 0.6, 2) * 0.5 + 0.5;
-        const prof = Math.sin(Math.min(1, t * 1.25) * Math.PI) ** 0.8;   // vorn ansteigend, hinten wieder abfallend
-        const y = (n * 0.7 + big * 0.5 + noise.fbm(u * 8, v * 8, 3) * 0.07) * L.h * kH * prof - 12;
-        pos.push(cx * r, y, sz * r);
-        const hh = y / (L.h * kH + 1);
-        c.copy(cTree).lerp(cRock, THREE.MathUtils.smoothstep(hh, 0.38, 0.7));
-        if (li === 2) c.lerp(cSnow, THREE.MathUtils.smoothstep(hh, 0.72, 0.95) * (env.snow ?? 0.6));
-        col.push(c.r, c.g, c.b); haze.push(L.hz);
-      }
-      for (let j = 0; j < ROWS; j++) for (let i = 0; i < SEG; i++) {
-        const a = base + j * (SEG + 1) + i, b = a + 1, d = a + SEG + 1, e = d + 1;
-        idx.push(a, b, d, b, e, d);
-      }
-    });
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setAttribute('haze', new THREE.Float32BufferAttribute(haze, 1));
-    g.setIndex(idx); g.computeVertexNormals();
-    const U = this.uniforms;
-    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { uSun: U.uSun, uSunCol: U.uSunCol, uFog: U.uFog, uZenith: U.uZenith }, vertexShader: MOUNT_VERT, fragmentShader: MOUNT_FRAG, vertexColors: true, fog: false }));
-    m.frustumCulled = false; m.renderOrder = 8; m.userData.noAO = true;
+  /** Fernes Gebirge: Rundbild auf einem Zylinder; die Sonnenseite des Bildes wird zur Sonne der Karte gedreht. y0 = Höhe des Horizonts */
+  _mountains(env, y0) {
+    const art = env.berge || 'alpen', farbe = bergTextur(art + '_farbe'), licht = bergTextur(art + '_licht'); if (!farbe || !licht) return;
+    const R = 1140, SEG = 96, H = env.mountainH ?? 1, U = this.uniforms, pos = [], uv = [], idx = [], grad = [-14, -1.5, 0, 3, 6, 9, 12, 15, 18.5], n = grad.length;
+    for (let i = 0; i <= SEG; i++) for (const e of grad) { const a = i / SEG * Math.PI * 2; pos.push(Math.cos(a) * R, y0 + Math.tan(e * Math.PI / 180) * R * (e > 0 ? H : 1), Math.sin(a) * R); uv.push(i / SEG, (e + 1.5) / 20); }
+    for (let i = 0; i < SEG; i++) for (let j = 0; j < n - 1; j++) { const a = i * n + j, b = a + n; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { uSun: U.uSun, uSunCol: U.uSunCol, uFog: U.uFog, uZenith: U.uZenith, uFarbe: { value: farbe }, uLicht: { value: licht }, uDreh: { value: Math.atan2(this.sunDir.z, this.sunDir.x) / (Math.PI * 2) }, uWeit: { value: env.bergSicht ?? 7500 }, uSchnee: { value: env.snow ?? 1 } },
+      vertexShader: BERG_VERT, fragmentShader: BERG_FRAG, side: THREE.DoubleSide, fog: false, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
+    m.renderOrder = -5; m.frustumCulled = false; m.userData.noAO = true; m.name = 'berge';   // vor allen anderen durchscheinenden Dingen, aber nach dem Himmel
     this.mountains = m; this.scene.add(m);
   }
 

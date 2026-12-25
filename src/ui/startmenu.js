@@ -1,6 +1,5 @@
 // Startbildschirm und Menüführung: Titel → Hauptmenü → Gefecht einrichten / Waffenkammer, dazu Einstellungen und Steuerung als Blatt,
 // das auch das Pausenmenü benutzt. Bedienbar mit Maus, Pfeiltasten + Eingabe und Esc (zurück). Die Hintergründe sind Aufnahmen aus dem Spiel.
-import { G } from '../core/context.js';
 
 const $ = (id) => document.getElementById(id), vis = (id) => !$(id).classList.contains('hidden');
 const PIC = (n) => `assets/menu/${n}.webp`;
@@ -32,7 +31,7 @@ export class StartMenu {
   enter() { this.on.click(); this.go('home'); }
   go(p) {
     this.page = p; this.el.dataset.page = p; this.on.page(p); if (p === 'title' || p === 'home') this.setPic('titel');
-    const f = this.el.querySelector(`.pg-${p} [data-first]`) || this.el.querySelector(`.pg-${p} button`); if (f && p !== 'title') f.focus({ preventScroll: true });
+    if (p === 'kampagne') return; const f = this.el.querySelector(`.pg-${p} [data-first]`) || this.el.querySelector(`.pg-${p} button`); if (f && p !== 'title') f.focus({ preventScroll: true });
   }
   /** Hintergrundbild weich überblenden */
   setPic(n) {
@@ -44,8 +43,9 @@ export class StartMenu {
     for (const p of ['settings', 'keys']) { $('tab-' + p).classList.toggle('hidden', p !== name); }
     document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   }
-  loading(map, mode) {
-    const L = $('loading'); L.style.backgroundImage = `linear-gradient(0deg,rgba(6,8,10,.92),rgba(6,8,10,.25) 55%,rgba(6,8,10,.55)),url(${PIC(map ? map.id : 'titel')})`;
+  loading(map, mode, mis = null) {
+    const L = $('loading'); L.style.backgroundImage = `linear-gradient(0deg,rgba(6,8,10,.92),rgba(6,8,10,.25) 55%,rgba(6,8,10,.55)),${mis ? `url(${PIC('m-' + mis.id)}),` : ''}url(${PIC(map ? map.id : 'titel')})`;
+    if (mis) { $('load-map').textContent = mis.n; $('load-mode').textContent = `Kampagne · ${map.name}`; $('load-tip').textContent = mis.text; return; }
     $('load-map').textContent = map ? map.name : 'IRONZONE'; $('load-mode').textContent = mode || ''; $('load-tip').textContent = TIPS[Math.floor(Math.random() * TIPS.length)];
   }
   key(e) {
@@ -53,6 +53,7 @@ export class StartMenu {
     if (e.target.tagName === 'SELECT') return;
     if (this.open && !sh && this.page === 'title') { if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key !== 'Tab') { e.preventDefault(); this.enter(); } return; }
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (sh) this.sheet(null); else if (pause) return; else if (this.page !== 'home') { this.on.click(); this.go('home'); } else this.go('title'); return; }
+    if (this.open && !sh && this.page === 'play' && (e.key === 'q' || e.key === 'e' || e.key === 'Q' || e.key === 'E') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); this.on.tab(e.key.toLowerCase() === 'q' ? -1 : 1); return; }
     const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d || (e.target.type === 'range' && e.key.match(/Left|Right/))) return;
     const root = sh ? $('sheet') : pause ? $('pause') : this.el.querySelector('.pg-' + this.page), all = [...root.querySelectorAll('button,input,select,[tabindex="0"]')].filter((b) => !b.disabled && b.offsetParent);
     if (!all.length) return; e.preventDefault(); const i = all.indexOf(document.activeElement); all[(i + d + all.length) % all.length].focus();

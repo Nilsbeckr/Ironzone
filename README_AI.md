@@ -208,7 +208,8 @@ A bot is always in one of four states:
 
 - **Conquest:** to a point worth taking or defending. Points where many team mates are already heading are less attractive. With little ammunition, it goes to its own point to resupply.
 - **Team Deathmatch and Free for All:** to the last reported contact of its team, if that is less than 20 s old. Otherwise the map is searched in sections of 36 m, starting with those that nobody has visited for a while.
-- **Battle Royale:** into the zone, to crates, then from place to place. 60 % of the bots are cautious and avoid distant fights.
+- **Campaign:** guards follow a patrol route or stand at a post. They do not know about you until they see or hear something, or find a body. After more than about a second of clear sight, or a loud shot nearby, the alarm goes off; suppressed weapons and the knife do not trigger it. If they lose you for about 45 s, they calm down again.
+- **Battle Royale:** into the zone, to weapons lying around, then from place to place. 60 % of the bots are cautious and avoid distant fights.
 
 **Weapons:** It reloads in quiet moments. If the rifle is empty it takes the pistol, and if everything is empty, the knife. If a hit to the arm makes it lose its weapon, it picks up the next one it finds.
 
@@ -275,6 +276,7 @@ Code: `follow()` and `update()` in `src/ai/bot.js`, path search in `src/ai/navgr
 - **Looking around:** they look left and right while walking, and straight ahead while running. Every 10–24 s they stop briefly and listen, sometimes crouched.
 - **Map grid:** the map is divided into squares of 1 m. A square is walkable if the ground is solid, not too steep, not under water and not blocked by anything higher than 45 cm.
 - **Path search:** the A\* algorithm finds the shortest way, which is then smoothed so that bots do not walk in a zigzag. Squares next to walls cost a little more, so they keep some distance. At most three searches run per frame, which keeps the game smooth.
+- **Doors:** a door is narrower than the grid, so each door gets its own cell whose centre lies on the axis of the door. Bots walk through the middle of it and therefore reach the inside of houses. They stay on the ground floor.
 - **Destruction:** if a wall or crate is destroyed, the grid is updated there.
 - **Stuck?** First a step to the side, then a jump, then a new route.
 - **Team mates** keep some distance from each other.

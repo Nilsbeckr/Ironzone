@@ -1,4 +1,6 @@
 import { G } from './context.js';
+import { Knall, KNALL, Aufnahmen } from './knall.js';
+import { mitAufnahmen } from './geraeusche.js';
 import { SHOT_PROFILES, SOUND_TO_PROFILE, synthShot, synthMech, synthIR, ENVIRONMENTS, MAP_ENV } from './sfx.js';
 
 // Synthetisierte Geräusche (WebAudio) mit Entfernungsdämpfung, Stereo-Panorama
@@ -25,14 +27,16 @@ export class Audio {
     this.ctx = null; this.budget = 0;
   }
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); return; }
     const C = window.AudioContext || window.webkitAudioContext;
     if (!C) return;
-    const ctx = this.ctx = new C();
+    const ctx = this.ctx = new C({ latencyHint: 0.02 });   // 20 ms Puffer: unter Last kein Knacken und kein Abreißen, zu hören ist die Verzögerung nicht
+    this.stimmen = 0; this.motoren = null; this.wT = 0; this.wZeit = -1; this.wStill = 0;
     this.master = ctx.createGain(); this.master.gain.value = G.settings.vol;
     // Begrenzer: schnelle Kompression, damit Feuerstöße laut, aber nicht übersteuert klingen
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -12; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.0015; comp.release.value = 0.18;
     this.master.connect(comp); comp.connect(ctx.destination);
+    this.pruef = ctx.createAnalyser(); this.pruef.fftSize = 1024; comp.connect(this.pruef); this.pruefD = new Float32Array(1024);   // Überwachung, siehe wache()
     // Faltungshall: Außen (je Karte) und Innenraum; Schüsse schicken einen Anteil hinein
     this.revOut = ctx.createConvolver(); this.revIn = ctx.createConvolver();
     this.sendOut = ctx.createGain(); this.sendIn = ctx.createGain(); this.sendIn.gain.value = 0;
@@ -41,7 +45,7 @@ export class Audio {
     this.revIn.buffer = this._ir('indoor');
     this.setEnvironment(this.envName || 'open');
     this.indoorK = 0; this.indoorT = 0;
-    this.shotBank = {}; this.mechBank = {};
+    this.shotBank = {}; this.mechBank = {}; if (!this.knall || this.knall.sr !== ctx.sampleRate) { this.knall = new Knall(ctx); this.aufnahmen = new Aufnahmen(ctx); }
     const len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     this.noise = buf;
@@ -51,6 +55,23 @@ export class Audio {
     this.windGain = ctx.createGain(); this.windGain.gain.value = 0.05;
     src.connect(lp); lp.connect(this.windGain); this.windGain.connect(this.master); src.start();
     this.windLP = lp;
+  }
+  /** Überwachung (zweimal je Sekunde): Hält der Browser den Ton an (anderes Ausgabegerät, Überlast) oder kommt trotz Wind nur noch Stille
+   *  oder ein ungültiges Signal heraus, wird er fortgesetzt bzw. neu aufgebaut. Ohne das bliebe es bis zum nächsten Menüklick still. */
+  wache() {
+    const ctx = this.ctx, jetzt = performance.now(); if (!ctx || jetzt - this.wT < 500) return; this.wT = jetzt;
+    if (document.hidden) { this.wZeit = -1; this.wStill = 0; return; }
+    if (ctx.state !== 'running') { ctx.resume().catch(() => {}); if (++this.wStill > 5) this.neu(); return; }
+    const steht = ctx.currentTime === this.wZeit; this.wZeit = ctx.currentTime;
+    let tot = steht; if (!tot && G.settings.vol > 0.01 && this.windGain.gain.value > 0.01) { const d = this.pruefD; this.pruef.getFloatTimeDomainData(d); let m = 0; for (const v of d) { if (!Number.isFinite(v)) { m = -1; break; } if (v > m) m = v; else if (-v > m) m = -v; } tot = m <= 0; }
+    this.wStill = tot ? this.wStill + 1 : 0; if (this.wStill > 2) this.neu();
+  }
+  /** Ton von Grund auf neu aufbauen (Klangbänke werden bei Bedarf neu erzeugt) */
+  neu() { const a = this.ctx; this.ctx = null; this.neustarts = (this.neustarts || 0) + 1; try { a.close(); } catch (e) { /* schon zu */ } console.warn('Ton neu gestartet'); this.init(); }
+  /** Quelle an einen Signalweg hängen: Ist die letzte Quelle verklungen, wird der ganze Weg getrennt. dazu = eigene Knoten der Quelle */
+  _bis(src, dest, dazu = []) {
+    this.stimmen++; if (dest._weg) dest._n = (dest._n || 0) + 1;
+    src.onended = () => { this.stimmen--; for (const k of dazu) k.disconnect(); if (dest._weg && --dest._n === 0) for (const k of dest._weg) k.disconnect(); };
   }
   setVolume(v) { if (this.master) this.master.gain.value = v; }
 
@@ -86,12 +107,12 @@ export class Audio {
     if (wet > 0) {
       const ko = ctx.createGain(), ki = ctx.createGain(), k = this.indoorK || 0;
       ko.gain.value = wet * (1 - k); ki.gain.value = wet * k * 1.6;
-      lp.connect(ko); ko.connect(this.sendOut); lp.connect(ki); ki.connect(this.sendIn);
+      lp.connect(ko); ko.connect(this.sendOut); lp.connect(ki); ki.connect(this.sendIn); inp._weg = [inp, lp, dry, pan, ko, ki]; return inp;
     }
-    return inp;
+    inp._weg = [inp, lp, dry, pan]; return inp;
   }
   _play(buf, dest, t, rate = 1) {
-    const s = this.ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate; s.connect(dest); s.start(t);
+    const s = this.ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate; s.connect(dest); s.start(t); this._bis(s, dest, [s]);
     return s;
   }
   /** Mechanisches Geräusch nahe am Spieler (oder an einer Position) */
@@ -102,7 +123,8 @@ export class Audio {
     this._play(bank[(Math.random() * bank.length) | 0], out, t + (sp ? sp.delay : 0), 0.96 + Math.random() * 0.08);
   }
   frame() {
-    this.budget = 14;
+    this.budget = this.stimmen > 110 ? 2 : this.stimmen > 70 ? 7 : 14;   // sehr viele Klänge gleichzeitig: leise Nebengeräusche weglassen statt den Ton zu überlasten
+    this.wache();
     // Hörer im Gebäude? (Dach über dem Kopf und Wände ringsum) -> Innenraumhall
     if (this.ctx && G.running && G.world && G.camera && (this.indoorT -= G.dt || 0.016) <= 0) {
       this.indoorT = 0.35;
@@ -142,7 +164,7 @@ export class Audio {
     const g = ctx.createGain(); g.gain.value = sp ? sp.g : 1;
     const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = sp ? sp.lp : 20000;
     const p = ctx.createStereoPanner(); p.pan.value = sp ? sp.pan : 0;
-    g.connect(f); f.connect(p); p.connect(this.master);
+    g.connect(f); f.connect(p); p.connect(this.master); g._weg = [g, f, p];
     return g;
   }
 
@@ -155,14 +177,14 @@ export class Audio {
     g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(gain, t0 + 0.003);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
     src.connect(f); f.connect(g); g.connect(dest);
-    src.start(t0, Math.random() * 1.5); src.stop(t0 + decay + 0.05);
+    src.start(t0, Math.random() * 1.5); src.stop(t0 + decay + 0.05); this._bis(src, dest, [src, f, g]);
   }
   _tone(dest, t0, f0, f1, gain, decay, type = 'sine') {
     const ctx = this.ctx;
     const o = ctx.createOscillator(); o.type = type;
     o.frequency.setValueAtTime(f0, t0); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + decay);
     const g = ctx.createGain(); g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
-    o.connect(g); g.connect(dest); o.start(t0); o.stop(t0 + decay + 0.05);
+    o.connect(g); g.connect(dest); o.start(t0); o.stop(t0 + decay + 0.05); this._bis(o, dest, [o, g]);
   }
   _ok(cost = 1) { if (!this.ctx || this.budget <= 0) return false; this.budget -= cost; return true; }
 
@@ -171,16 +193,30 @@ export class Audio {
   shot(type, x, y, z, isPlayer, def = null) {
     if (!this.ctx) return;
     if (!isPlayer && !this._ok()) return;
-    const prof = def && SHOT_PROFILES[def.model] ? def.model : (SOUND_TO_PROFILE[type] || 'rifle'), P = SHOT_PROFILES[prof];
-    const sp = isPlayer ? null : this._spatial(x, y, z, 1400);
+    const prof = def && def.suppressed ? (def.v0 < 340 ? 'sdu' : 'sd') : def && def.klang ? def.klang : def && SHOT_PROFILES[def.model] ? def.model : (SOUND_TO_PROFILE[type] || 'rifle'), P = SHOT_PROFILES[prof];
+    const sp = isPlayer ? null : this._spatial(x, y, z, def && def.suppressed ? 170 : 1400);
     if (!isPlayer && !sp) return;
     if (sp) { sp.g = 1 / (1 + sp.d * 0.045) ** 1.15; sp.lp = Math.max(320, 16000 / (1 + sp.d * 0.035)); }   // ferne Schüsse: dumpf, aber noch hörbar
     const t = this.ctx.currentTime + (sp ? sp.delay : 0);
+    if (G.settings.schuss !== 'alt' && this._neuerSchuss(prof, P, sp, t, isPlayer, def)) { if (isPlayer && def) this._mechanik(def); return; }   // neuer Klang (knall.js)
     const out = this._route(sp, P.gain * 0.85, 0);   // Schüsse trocken, ohne Hall (Wunsch des Spielers)   // kurzer Impuls: höherer Pegel, Spitzen fängt der Begrenzer
     const bank = this._shots(prof);
     this._play(bank[(Math.random() * bank.length) | 0], out, t, 0.97 + Math.random() * 0.06);
-    if (!isPlayer || !def) return;
-    // Mechanik des eigenen Gewehrs kurz nach dem Knall
+    if (isPlayer && def) this._mechanik(def);
+  }
+  /** Neuer Schussklang (knall.js): eigene Schüsse stereo; der Nachklang des vorigen Schusses weicht dem nächsten, so rollt erst der letzte eines Feuerstoßes ganz aus.
+   *  Fremde Schüsse gehen mit der Entfernung vom harten Knall in fernes Grollen über. Einstellung „hall“: dazu das Echo der Umgebung */
+  _neuerSchuss(prof, P, sp, t, eigen, def) {
+    if (def && def.mesh === 'heavypistol' && prof === 'pistol' && this._echt('schwer')) prof = 'schwer'; const K = this._echt(prof) || this.knall, nah = K && K.hol(prof); if (!nah) return false; const nass = G.settings.schuss === 'hall' ? 0.3 : 0, g = (prof === 'schwer' ? 1.15 : KNALL[prof].gain || P.gain) * 0.7, r = 0.975 + Math.random() * 0.05;
+    if (eigen) { const v = this.vorher; if (v && t - v.t < 0.35) v.g.gain.setTargetAtTime(0, t, 0.03); const o = this._route(null, g, nass); this._play(nah, o, t, r); this.vorher = { g: o, t }; return true; }
+    const d = sp.d || 0, u = Math.min(1, Math.max(0, (d - 35) / 130)), f = u > 0 && K.hol(prof, true);
+    if (u < 1 || !f) this._play(nah, this._route(sp, g * (f ? Math.cos(u * 1.5708) : 1), nass), t, r); if (f) this._play(f, this._route({ ...sp, lp: Math.max(700, sp.lp) }, g * 1.15 * Math.sin(u * 1.5708), nass), t, r);
+    return true;
+  }
+  /** Aufnahmen, wenn eingestellt, geladen und für diesen Klang vorhanden (Schalldämpferwaffen werden gerechnet) */
+  _echt(prof) { const A = this.aufnahmen; return G.settings.schuss !== 'neu' && A && A.nah[prof] ? A : null; }
+  /** Mechanik des eigenen Gewehrs kurz nach dem Knall */
+  _mechanik(def) {
     const m = def.model, T = this.ctx.currentTime;
     if (m === 'pistol') this.mech('clack', T + 0.012, 0.22, 1.5);
     else if (m === 'revolver') this.mech('click', T + 0.004, 0.12, 0.8);
@@ -191,6 +227,44 @@ export class Audio {
     else if (m === 'dmr') { this.mech('clack', T + 0.02, 0.32, 1.0); this.mech('spring', T + 0.025, 0.12, 1.0); }
     else if (m === 'rifle' || m === 'bullpup') { this.mech('clack', T + 0.016, 0.22, 1.15); this.mech('spring', T + 0.022, 0.07, 1.0); }
     else if (m === 'amr') this.mech('thunk', T + 0.03, 0.35, 0.8);
+  }
+
+  /** Elektromotor der drehenden Läufe: Dauerton, dessen Höhe der Drehzahl folgt (key je Quelle, pos = null: eigene Waffe) */
+  motor(key, pos, k) {
+    if (!this.ctx) return; const M = this.motoren || (this.motoren = new Map()), ctx = this.ctx, t = ctx.currentTime; let m = M.get(key);
+    if (k <= 0.004) { if (m && !m.aus) { m.aus = true; m.g.gain.setTargetAtTime(0, t, 0.05); for (const o of m.src) o.stop(t + 0.4); M.delete(key); } return; }
+    const sp = pos ? this._spatial(pos.x, pos.y, pos.z, 90) : null; if (pos && !sp) return;
+    if (!m) {
+      const g = ctx.createGain(), lp = ctx.createBiquadFilter(), src = []; g.gain.value = 0; lp.type = 'lowpass'; lp.frequency.value = 2600; lp.connect(g); g.connect(this.master); m = { g, src, osc: [] };
+      for (const [type, f, a] of [['sawtooth', 1, 0.10], ['triangle', 2.01, 0.16], ['sine', 6.03, 0.05], ['square', 0.25, 0.05]]) { const o = ctx.createOscillator(), h = ctx.createGain(); o.type = type; h.gain.value = a; o.connect(h); h.connect(lp); o.start(t); src.push(o); m.osc.push([o, f]); }
+      const n = ctx.createBufferSource(), nf = ctx.createBiquadFilter(), ng = ctx.createGain(); n.buffer = this.noise; n.loop = true; nf.type = 'bandpass'; nf.Q.value = 1.1; ng.gain.value = 0.34; n.connect(nf); nf.connect(ng); ng.connect(lp); n.start(t); src.push(n); m.nf = nf; M.set(key, m);
+    }
+    const f = 55 + 265 * k; for (const [o, q] of m.osc) o.frequency.setTargetAtTime(f * q, t, 0.03); m.nf.frequency.setTargetAtTime(500 + 1900 * k, t, 0.03);
+    m.g.gain.setTargetAtTime((0.05 + 0.2 * k * k) * (sp ? sp.g : 1), t, 0.04);
+  }
+
+  /** Dauergeräusch (Rotor, Fahrtwind): g = Lautstärke (0 = aus), lp = Tiefpass. Muss jedes Bild gerufen werden; verklingt sonst von selbst */
+  schleife(key, g, lp = 4000) {
+    if (!this.ctx) return; const ctx = this.ctx, t = ctx.currentTime, L = this.schleifen && this.schleifen.ctx === ctx ? this.schleifen : (this.schleifen = { ctx }); let s = L[key];
+    if (g <= 0.0005) { if (s) { s.g.gain.cancelScheduledValues(t); s.g.gain.setTargetAtTime(0, t, 0.25); s.src.stop(t + 1.6); s.src.onended = () => { s.src.disconnect(); s.f.disconnect(); s.g.disconnect(); }; delete L[key]; } return; }
+    if (!s) { const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), v = ctx.createGain(); src.buffer = this._schleifenKlang(key); src.loop = true; f.type = 'lowpass'; f.frequency.value = lp; v.gain.value = 0; src.connect(f); f.connect(v); v.connect(this.master); src.start(t); s = L[key] = { src, f, g: v }; }
+    s.f.frequency.setTargetAtTime(Math.min(16000, lp), t, 0.08); s.g.gain.cancelScheduledValues(t); s.g.gain.setTargetAtTime(g, t, 0.07); s.g.gain.setTargetAtTime(0, t + 0.6, 0.3);
+  }
+  _schleifenKlang(key) {
+    const K = this.klangSchleifen || (this.klangSchleifen = {}); if (K[key] && K[key].sampleRate === this.ctx.sampleRate) return K[key];
+    const sr = this.ctx.sampleRate, n = sr * 2, d = new Float32Array(n); let a = 0, b = 0, c = 0; const TAU = Math.PI * 2;
+    for (let i = 0; i < n + 4000; i++) {
+      const j = i % n, t = j / sr, w = Math.random() * 2 - 1; let v; a += (w - a) * 0.02; b += (w - b) * 0.16; c += (w - c) * 0.5;
+      if (key === 'rotor') { const p = t * 17 % 1, blatt = Math.exp(-p * 7) * (1 - Math.exp(-p * 60)), k = Math.floor(t * 17) % 4; v = blatt * (0.9 + 0.1 * (k & 1)) * (Math.sin(TAU * 34 * p / 17 * 1.6) * 0.75 + a * 3.2 + b * 0.75) + b * 0.14 + (Math.sin(TAU * 412 * t) * 0.5 + Math.sin(TAU * 826 * t) * 0.3 + Math.sin(TAU * 1243 * t) * 0.22) * 0.035 + (w - c) * 0.05; }   // 17 Blattschläge je Sekunde, Turbinen, Luftrauschen
+      else { const boe = 0.75 + 0.25 * Math.sin(TAU * t * 1.5) * Math.sin(TAU * t * 0.5 + 1); v = (a * 2.1 + b * 0.62 + (w - c) * 0.10) * boe; }
+      if (i >= n) { const u = j / 4000; d[j] = d[j] * u + v * (1 - u); } else d[j] = v;   // Anfang und Ende überblenden: kein Knacken
+    }
+    let m = 0; for (const v of d) m = Math.max(m, Math.abs(v)); for (let i = 0; i < n; i++) d[i] *= 0.7 / m; return (K[key] = this._buf(d));
+  }
+  /** Gleitschirm geht auf: Rauschen des Tuchs, dann der Schlag, mit dem sich die Kammern füllen */
+  schirmAuf() {
+    if (!this.ctx) return; const t = this.ctx.currentTime, o = this._route(null, 1, 0.12);
+    this._noise(o, t, 0.5, 'bandpass', 700, 0.7, 0.5, 0.55, 2600); this._noise(o, t + 0.42, 0.25, 'lowpass', 900, 0.8, 1.1, 0.24, 160); this._tone(o, t + 0.42, 92, 38, 0.7, 0.26); this._noise(o, t + 0.5, 0.6, 'bandpass', 2400, 0.8, 0.22, 0.6, 1200);
   }
 
   /** Repetieren (Kammerstängel) bzw. Pumpen – Zeitpunkte passend zur Animation */
@@ -226,7 +300,7 @@ export class Audio {
     const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.setValueAtTime(f0 * 0.9, t); bp.frequency.exponentialRampToValueAtTime(f1 * 1.2, t + dur); bp.Q.value = 2.2;
     const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.13, t + 0.03); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     o.connect(bp); bp.connect(g); g.connect(out);
-    o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+    o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05); this._bis(o, out, [o, lfo, lg, bp, g]);
   }
   whiz(supersonic, dist, pos) {
     if (!this._ok()) return;
@@ -240,13 +314,41 @@ export class Audio {
     if (byPlayer && this.ctx) { const out = this._out(null), t = this.ctx.currentTime; this._tone(out, t, 1600, 900, 0.12, 0.06, 'square'); }
     this.impact('flesh', x, y, z, 1500);
   }
-  explosion(x, y, z) {
-    const sp = this._spatial(x, y, z, 1200); if (!sp || !this.ctx) return;
+  explosion(x, y, z, gross = 1) {
+    if (gross > 1.8) { this.grossexplosion(x, y, z, gross); return; }
+    const sp = this._spatial(x, y, z, 1200); if (!sp || !this.ctx) return; if (this._neueExplosion('ex1', sp, 2.2)) return;
     const out = this._out({ ...sp, g: Math.min(1.6, sp.g * 2.2), lp: Math.max(300, sp.lp * 0.4) }), t = this.ctx.currentTime + sp.delay;
     { const w = this._route({ ...sp, lp: Math.max(300, sp.lp * 0.5) }, 0.8, 0.9); this._noise(w, t, 0.6, 'lowpass', 900, 0.7, 0.9, 0.7, 150); }
     this._noise(out, t, 1.6, 'lowpass', 1400, 0.7, 1.4, 1.8, 120);
     this._tone(out, t, 75, 25, 1.4, 1.2);
     this._noise(out, t + 0.05, 0.05, 'highpass', 2000, 0.5, 0.6, 0.08);
+  }
+  _neueExplosion(prof, sp, laut) {
+    if (G.settings.schuss === 'alt') return false; const K = this._echt(prof) || this.knall, a = K && K.hol(prof), f = K && K.hol(prof, true); if (!a || !f) return false;
+    const d = sp.d || 0, u = Math.min(1, Math.max(0, (d - 40) / 180)), g = Math.min(2.2, sp.g * laut), t = this.ctx.currentTime + sp.delay, nass = G.settings.schuss === 'hall' ? 0.45 : 0.18, r = 0.94 + Math.random() * 0.12;
+    if (u < 1) this._play(a, this._route({ ...sp, g, lp: Math.max(1500, sp.lp) }, Math.cos(u * 1.5708), nass), t, r); if (u > 0) this._play(f, this._route({ ...sp, g, lp: Math.max(600, sp.lp * 0.7) }, 1.2 * Math.sin(u * 1.5708), nass), t, r); return true;
+  }
+  /** Berstender Tank: harter Knall, sehr tiefer Druckstoß, langes Rollen mit Widerhall, danach fallen Blechteile */
+  grossexplosion(x, y, z, k = 2.5) {
+    const sp = this._spatial(x, y, z, 2500); if (!sp || !this.ctx) return; const d = sp.d || 0, g = Math.min(2.4, sp.g * 4.2), t = this.ctx.currentTime + sp.delay, nah = Math.max(0, 1 - d / 60); if (this._neueExplosion('ex2', sp, 4.2)) return;
+    const out = this._out({ ...sp, g, lp: Math.max(420, sp.lp * 0.6) }), weit = this._route({ ...sp, g, lp: Math.max(260, sp.lp * 0.4) }, 0.9, 1);
+    this._noise(out, t, 0.09, 'highpass', 1400, 0.5, 1.1 * nah + 0.1, 0.12); this._noise(out, t, 0.5, 'lowpass', 2600, 0.7, 1.9, 0.55, 180);
+    this._tone(out, t, 62, 21, 2.1, 1.9); this._tone(out, t + 0.03, 96, 30, 1.3, 0.8, 'triangle'); this._noise(out, t + 0.05, 3.2, 'lowpass', 420, 0.8, 1.7, 3.4, 60);
+    this._noise(weit, t + 0.02, 1.4, 'lowpass', 800, 0.7, 1.5, 1.8, 90); this._noise(weit, t + 0.55, 2.6, 'lowpass', 260, 0.7, 0.9, 3.2, 70);
+    if (d < 120) for (let i = 0; i < 9; i++) { const q = t + 1.1 + Math.random() * 2.4; this._noise(out, q, 0.05, 'bandpass', 900 + Math.random() * 2600, 6, 0.16, 0.16 + Math.random() * 0.2); }
+  }
+  /** Ohrenpfeifen nach naher Druckwelle: alles andere klingt kurz dumpf */
+  pfeifen(k = 1) {
+    if (!this.ctx) return; const t = this.ctx.currentTime, g = this.ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.05 * k, t + 0.12); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4 + 2.2 * k); g.connect(this.ctx.destination);
+    for (const f of [4150, 4183]) { const o = this.ctx.createOscillator(); o.frequency.value = f; o.connect(g); o.start(t); o.stop(t + 5); }
+  }
+  /** Baum bricht: Reißen der Fasern, Knarren beim Kippen (dauer), Aufschlag mit brechenden Ästen */
+  baumBricht(x, y, z) { const sp = this._spatial(x, y, z, 260); if (!sp || !this._ok(0.5)) return; const out = this._out({ ...sp, g: Math.min(1.4, sp.g * 1.8) }), t = this.ctx.currentTime + sp.delay; for (let i = 0; i < 9; i++) this._noise(out, t + i * i * 0.012 + Math.random() * 0.03, 0.03, 'bandpass', 700 + Math.random() * 1500, 2.5, 0.5 * (1 - i / 12), 0.06); this._tone(out, t + 0.1, 150, 70, 0.12, 1.1, 'sawtooth'); }
+  baumFaellt(x, y, z, k = 1) { const sp = this._spatial(x, y, z, 320); if (!sp || !this._ok(0.6)) return; const out = this._out({ ...sp, g: Math.min(1.5, sp.g * 2) }), t = this.ctx.currentTime + sp.delay; this._noise(out, t, 0.35, 'lowpass', 500, 0.8, 1.1 * k, 0.5, 90); this._tone(out, t, 70, 32, 0.9 * k, 0.5); this._noise(out, t, 0.7, 'highpass', 1800, 0.6, 0.3 * k, 0.9); for (let i = 0; i < 8; i++) this._noise(out, t + Math.random() * 0.4, 0.03, 'bandpass', 900 + Math.random() * 1800, 3, 0.3 * k, 0.05); }
+  /** Gas schießt brennend aus einem Einschussloch: scharfes Zischen mit tiefem Fauchen */
+  gasStrahl(x, y, z, k = 1) {
+    const sp = this._spatial(x, y, z, 120); if (!sp || !this._ok(0.4)) return; const out = this._out(sp), t = this.ctx.currentTime + sp.delay;
+    this._noise(out, t, 0.5, 'highpass', 2600, 0.7, 0.4 * k, 0.5); this._noise(out, t, 0.5, 'bandpass', 420, 0.8, 0.5 * k, 0.5);
   }
   /** Abschuss eines Raketenwerfers: trockener, tiefer Ausstoßknall, Rückstrahl-Fauchen und (beim Werfer mit Marschtriebwerk) das Zischen der Treibladung */
   launcher(x, y, z, isPlayer, kind) {
@@ -283,9 +385,11 @@ export class Audio {
     this._noise(out, t, 0.025, 'bandpass', 7000, 3, 0.05, 0.03);
   }
   breakSound(kind, x, y, z) {
+    if (kind === 'ton') kind = 'glass';
     const sp = this._spatial(x, y, z, 90); if (!sp || !this.ctx) return;
     const out = this._out(sp), t = this.ctx.currentTime + sp.delay;
     if (kind === 'crack') { this._noise(out, t, 0.08, 'bandpass', 3500, 3, 0.4, 0.1); this._tone(out, t, 2600, 1800, 0.05, 0.15, 'triangle'); return; }
+    if (kind === 'brocken') { this._noise(out, t, 0.35, 'lowpass', 1100, 0.7, 0.5, 0.4, 260); this._noise(out, t + 0.06, 0.18, 'bandpass', 2200, 1.6, 0.3, 0.2); this._tone(out, t, 120, 60, 0.18, 0.18); return; }
     if (kind === 'wall') { this._noise(out, t, 0.9, 'lowpass', 900, 0.6, 0.9, 1.0, 200); this._noise(out, t + 0.05, 0.3, 'bandpass', 1800, 1.5, 0.45, 0.35); this._tone(out, t, 90, 40, 0.5, 0.5); return; }
     if (kind === 'glass') { for (let i = 0; i < 5; i++) this._noise(out, t + i * 0.035 + Math.random() * 0.02, 0.12, 'bandpass', 4500 + Math.random() * 3000, 4, 0.35, 0.18); this._tone(out, t, 3800, 2600, 0.08, 0.4, 'triangle'); }
     else { this._noise(out, t, 0.25, 'bandpass', 600, 1.5, 0.7, 0.3, 250); this._noise(out, t + 0.04, 0.1, 'bandpass', 1400, 3, 0.4, 0.12); this._tone(out, t, 180, 80, 0.3, 0.2); }
@@ -319,7 +423,7 @@ export class Audio {
       if (dt === 0 && o.detune === undefined && false) continue;
       const osc = ctx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.setValueAtTime(o.f0 * (1 + dt), t); osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.f1 * (1 + dt)), end);
       const vib = ctx.createOscillator(), vg = ctx.createGain(); vib.frequency.value = 4 + Math.random() * 3; vg.gain.value = o.f0 * 0.025; vib.connect(vg); vg.connect(osc.frequency); vib.start(t); vib.stop(end + 0.05);
-      const g = ctx.createGain(); g.gain.value = dt === 0 ? 0.5 : 0.35; osc.connect(g); g.connect(am); osc.start(t); osc.stop(end + 0.05);
+      const g = ctx.createGain(); g.gain.value = dt === 0 ? 0.5 : 0.35; osc.connect(g); g.connect(am); osc.start(t); osc.stop(end + 0.05); if (dt === 0) this._bis(osc, dest, [mix, outG, am]);
       if (!o.detune) break;
     }
     if (o.rough) { const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.type = 'square'; lfo.frequency.setValueAtTime(o.rate || 28, t); lfo.frequency.linearRampToValueAtTime((o.rate || 28) * (0.7 + Math.random() * 0.5), end); lg.gain.value = o.rough * 0.5; lfo.connect(lg); lg.connect(am.gain); lfo.start(t); lfo.stop(end + 0.05); }
@@ -391,7 +495,7 @@ export class Audio {
   click() { if (!this.ctx) return; this.mech('click', this.ctx.currentTime, 0.28, 0.9); }
   dryFire(s) { if (s.isPlayer) this.click(); }
   /** Nachladegeräusche passend zum Ablauf der Animation (Anteile der Nachladezeit) */
-  reload(def, total = def.reload, empty = false) {
+  reload(def, total = def.reload, empty = false, takt = null) {
     if (!this.ctx) return;
     const T = this.ctx.currentTime, d = total, m = def.model, at = (f) => T + d * f;
     if (def.shellReload) { this.mech('slide', T + 0.05, 0.12, 0.8); return; }
@@ -403,12 +507,17 @@ export class Audio {
       this.mech('slide', at(0.55), 0.16, 1.2); this.mech('clack', at(0.62), 0.22, 1.2); this.mech('clack', at(0.77), 0.3, 1.0);
       return;
     }
+    if (m === 'minigun') { this.mech('click', at(0.14), 0.24, 0.8); this.mech('thunk', at(0.2), 0.36, 0.6); this.mech('slide', at(0.5), 0.24, 0.7); this.mech('thunk', at(0.58), 0.44, 0.55); this.mech('slide', at(0.7), 0.24, 1.2); this.mech('clack', at(0.78), 0.36, 0.7); return; }
     if (m === 'lmg') {
       this.mech('click', at(0.1), 0.2); this.mech('clack', at(0.16), 0.28, 0.8); this.mech('thunk', at(0.3), 0.3, 0.8);
       this.mech('thunk', at(0.56), 0.32, 0.85); this.mech('slide', at(0.66), 0.2, 1.3); this.mech('clack', at(0.82), 0.34, 0.85);
       return;
     }
     const pol = m === 'pistol' ? 1.4 : m === 'smg' ? 1.2 : 1;
+    if (takt) {   // auf die Kontakte der Handanimation gelegt (actors/nachladen.js)
+      this.mech('click', at(takt.halter), 0.22, pol); this.mech('slide', at(takt.raus), 0.2, pol); this.mech('slide', at(takt.rein), 0.2, pol * 1.1); this.mech('thunk', at(takt.ein) - 0.012, 0.36, pol);
+      if (takt.zug) this.mech('slide', at(takt.zug), 0.22, pol); if (takt.vor) this.mech('clack', at(takt.vor), 0.36, m === 'pistol' ? 1.5 : pol * 0.95); return;
+    }
     this.mech('click', at(0.13), 0.22, pol);                  // Magazinhalter
     this.mech('slide', at(0.17), 0.2, pol);                   // Magazin gleitet heraus
     this.mech('slide', at(0.55), 0.18, pol * 1.1);            // neues Magazin in den Schacht
@@ -427,3 +536,4 @@ export class Audio {
     else this._tone(out, t, 700, 700, 0.08, 0.06, 'triangle');
   }
 }
+mitAufnahmen(Audio);   // echte Aufnahmen für Hülsen, Treffer, Schritte … (geraeusche.js)

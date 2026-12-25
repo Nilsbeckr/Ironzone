@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildGunModel, buildGrenadeModel } from '../combat/guns/index.js';
+import { buildAttachment, buildGunModel, buildGrenadeModel } from '../combat/guns/index.js';
 import { WEAPONS } from '../combat/weapons.js';
 import { attKey, hasAtt } from '../combat/attachments.js';
 
@@ -29,13 +29,13 @@ function studio() {
   return (S = { W, H, canvas, r, scene, cam });
 }
 
-function shoot(id, g) {
-  const { W, H, canvas, r, scene, cam } = studio();
+function shoot(id, g, sicht = null) {   // sicht: [Drehung, Neigung, Breite, Höhe] für Aufsätze
+  const { canvas, r, scene, cam } = studio(), [W, H] = sicht ? sicht.slice(2) : [S.W, S.H]; if (canvas.width !== W || canvas.height !== H) r.setSize(W, H, false);
   const box = new THREE.Box3(), size = new THREE.Vector3(), ctr = new THREE.Vector3();
   const pivot = new THREE.Group();
   const nade = id === 'frag' || id === 'smoke';
-  g.rotation.y = nade ? -0.6 : -Math.PI / 2 + 0.1;
-  pivot.rotation.x = nade ? 0.25 : 0.14;
+  g.rotation.y = sicht ? sicht[0] : nade ? -0.6 : -Math.PI / 2 + 0.1;
+  pivot.rotation.x = sicht ? sicht[1] : nade ? 0.25 : 0.14;
   pivot.add(g); scene.add(pivot);
   pivot.updateMatrixWorld(true);
   box.setFromObject(pivot); box.getSize(size); box.getCenter(ctr);
@@ -63,5 +63,13 @@ export function iconFor(id, att) {
   if (!hasAtt(att)) return ICONS[id] || '';
   const k = id + ':' + attKey(att);
   if (!ICONS[k]) { try { ICONS[k] = shoot(id, buildGunModel(WEAPONS[id].mesh || WEAPONS[id].model, true, true, att)); } catch (e) { return ICONS[id] || ''; } }
+  return ICONS[k];
+}
+
+const AUF = { optic: [-Math.PI / 2 + 0.62, 0.24], muzzle: [-Math.PI / 2 + 0.45, 0.2], under: [-Math.PI / 2 + 0.55, 0.16], side: [-Math.PI / 2 + 0.7, 0.26], mag: [Math.PI / 2 - 0.75, 0.2] };
+/** Bild eines einzelnen Aufsatzes (einmal gerendert, dann zwischengespeichert) */
+export function attIcon(slot, id) {
+  const k = 'att:' + slot + ':' + id;
+  if (!ICONS[k]) { try { ICONS[k] = shoot(k, buildAttachment(slot, id), [...AUF[slot], 300, 190]); } catch (e) { console.error(e); return ''; } }
   return ICONS[k];
 }

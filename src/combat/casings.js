@@ -13,10 +13,13 @@ export const CAL = {
   '762': { L: 0.0512, rim: 0.00601, rimH: 0.00137, groove: 0.00513, base: 0.00597, sh: 0.00577, shY: 0.0396, neckY: 0.0435, neck: 0.00436, wall: 0.00035, mat: 'brass', primer: 0.00265 },
   '338': { L: 0.0693, rim: 0.00747, rimH: 0.00152, groove: 0.00640, base: 0.00746, sh: 0.00691, shY: 0.0549, neckY: 0.0610, neck: 0.00470, wall: 0.00038, mat: 'brass', primer: 0.00265 },
   '762x39': { L: 0.0386, rim: 0.00567, rimH: 0.00150, groove: 0.00478, base: 0.00561, sh: 0.00503, shY: 0.0303, neckY: 0.0321, neck: 0.00432, wall: 0.00035, mat: 'steel', primer: 0.00270 },
+  '9x39': { L: 0.0385, rim: 0.00567, rimH: 0.00150, groove: 0.00478, base: 0.00561, sh: 0.00520, shY: 0.0305, neckY: 0.0318, neck: 0.00513, wall: 0.00035, mat: 'steel', primer: 0.00270 },
   '127': { L: 0.0991, rim: 0.01020, rimH: 0.00210, groove: 0.00850, base: 0.01004, sh: 0.00902, shY: 0.0764, neckY: 0.0838, neck: 0.00700, wall: 0.00055, mat: 'brass', primer: 0.00440 },
   '9mm': { L: 0.01915, rim: 0.00498, rimH: 0.00127, groove: 0.00420, base: 0.00496, sh: 0.00483, shY: 0.0190, neckY: 0.0190, neck: 0.00483, wall: 0.00030, mat: 'brass', primer: 0.00220 },
   '50ae': { L: 0.0326, rim: 0.00653, rimH: 0.0013, groove: 0.0057, base: 0.00694, sh: 0.00686, shY: 0.0326, neckY: 0.0326, neck: 0.00686, wall: 0.0004, mat: 'brass', primer: 0.0026 },
+  '57': { L: 0.0289, rim: 0.0039, rimH: 0.0011, groove: 0.00335, base: 0.00397, sh: 0.0039, shY: 0.0221, neckY: 0.0236, neck: 0.00316, wall: 0.0003, mat: 'brass', primer: 0.0022 },
   '357': { L: 0.0330, rim: 0.00559, rimH: 0.00152, groove: 0, base: 0.00481, sh: 0.00479, shY: 0.0329, neckY: 0.0329, neck: 0.00479, wall: 0.00030, mat: 'nickel', primer: 0.00220 },
+  'slug': { L: 0.0700, rim: 0.01135, rimH: 0.00150, groove: 0, base: 0.01015, sh: 0.01010, shY: 0.0698, neckY: 0.0698, neck: 0.01030, wall: 0.00070, mat: 'brass', primer: 0.00310, hull: 0.0125 },
   'buck': { L: 0.0700, rim: 0.01135, rimH: 0.00150, groove: 0, base: 0.01015, sh: 0.01010, shY: 0.0698, neckY: 0.0698, neck: 0.01030, wall: 0.00070, mat: 'brass', primer: 0.00310, hull: 0.0125 },
 };
 const calOf = (ammo) => CAL[ammo] ? ammo : '556';
@@ -100,6 +103,8 @@ export const EJECT = {
   pistol: { dir: [1, 0.95, 0.35], v: [2.6, 3.6], spin: [120, 190] },   // Schlitten: hoch und nach hinten rechts über die Schulter
   sniper: { dir: [1, 0.35, 0.3], v: [1.2, 2.0], spin: [25, 50] },      // von Hand repetiert: fällt langsam heraus
   amr: { dir: [1, 0.35, 0], v: [4.0, 5.5], spin: [60, 100] },
+  minigun: { dir: [0.35, -1, 0.1], v: [2.2, 3.4], spin: [50, 100] },
+  unten: { dir: [0.06, -1, 0.1], v: [1.8, 2.8], spin: [60, 110] },    // Auswurf nach unten durch den Schaft
   shotgun: { dir: [1, 0.5, 0.1], v: [1.8, 2.7], spin: [30, 60] },
 };
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _a = new THREE.Vector3();
@@ -169,13 +174,13 @@ export class WorldCasings {
         // Aufprall auf Boden oder Kante: Drehung bricht ab und wechselt die Achse
         c.w.multiplyScalar(0.45).add(_w.set(gauss(), gauss(), gauss()).multiplyScalar(6 + sp * 8));
         c.bounced++;
-        if (c.bounced === 1 && G.audio) G.audio.casing(c.p.x, c.p.y, c.p.z);
+        if (c.bounced === 1 && G.audio) G.audio.casing(c.p.x, c.p.y, c.p.z, c.ammo);
         if (c.bounced >= 3 || c.v.y < 0.25) {
           // liegt auf der Seite: Achse waagerecht, behält ihre Richtung
           const ax = _a.set(0, 1, 0).applyQuaternion(c.q); ax.y *= 0.05; ax.normalize();
           c.q.setFromUnitVectors(Y, ax); spin(c.q, _w.copy(ax).multiplyScalar(1), rand(0, 6.28));
           c.rest = true; c.roll = Math.min(1.2, sp * 0.5 + 0.1); c.rollDir = Math.random() < 0.5 ? -1 : 1; c.p.y = g + c.r;
-          if (G.audio && c.bounced > 1) G.audio.casing(c.p.x, c.p.y, c.p.z);
+          if (G.audio && c.bounced > 1) G.audio.casing(c.p.x, c.p.y, c.p.z, c.ammo, c.bounced);
         }
       }
     }

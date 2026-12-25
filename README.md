@@ -38,10 +38,12 @@ Am besten in Chrome, Edge oder Firefox spielen – dort funktioniert das Maus-Ei
 | Z | Zeitlupe an/aus (25 %, nicht im Pausenmenü) |
 | B | Feuermodus (Auto / Einzel) |
 | G / H | Handgranate / Rauchgranate |
-| F | Waffe vom Boden aufheben / Kiste öffnen (Battle Royale) |
+| F | Aufheben, was man ansieht (Waffe, Aufsatz, Verbandtasche, Weste, Munition); Geiseln befreien, Bomben entschärfen, Monitor im Schießstand bedienen |
+| Leertaste (Anflug) | Absetz-Animation im Battle Royale überspringen |
 | V | Verbandskasten anlegen (Battle Royale) |
 | L | Waffenlampe an/aus (Monster-Modus) |
-| 1 / 2 / Mausrad | Waffe wechseln |
+| 1 / 2 / 3 / Mausrad | Waffe wechseln (3 = schwere Waffe) |
+| 5–9 (Inventar) | Aufsatz aus der Tasche anbringen (Battle Royale) |
 | I | Inventar (Waffen mit Bild und Kennwerten) |
 | Tab | Punktestand |
 | Esc | Pausenmenü (Weiterspielen, Einstellungen, Steuerung, Neu starten, Zum Hauptmenü) |
@@ -50,12 +52,15 @@ Am besten in Chrome, Edge oder Firefox spielen – dort funktioniert das Maus-Ei
 
 ## Spielmodi
 
+- **Kampagne** – zehn Missionen: Kommandeur ausschalten, Gaslager sprengen, Geiseln befreien, zwei Scharfschützen-Einsätze, Bomben an der Staumauer entschärfen, Etage 12 im Hochhaus, Sturm auf die Burg. Die Wachen gehen Streife und wissen nichts von dir, bis sie dich sehen oder hören. Je Mission bis zu drei Sterne (geschafft, ohne Alarm, ohne Neuversuch), Kontrollpunkte nach jedem Ziel.
 - **Eroberung** – 5 Punkte pro Karte einnehmen. Jeder Tod kostet ein Ticket, wer mehr Punkte hält, lässt die Tickets des Gegners zusätzlich schrumpfen. Einsetzen an der Basis oder an eigenen Punkten. **Auf eigenen Flaggenpunkten füllt sich die Munition** nach und nach auf (alle 12 s auch eine Granate); Bots mit wenig Munition laufen dafür eigene Punkte an.
 - **Team-Deathmatch** – Abschusslimit oder 15 Minuten.
 - **Alle gegen alle** – keine Teams, 4–24 Spieler; wer zuerst das Abschusslimit erreicht oder nach 10 Minuten vorn liegt, gewinnt.
-- **Battle Royale** – nur auf der eigens gebauten **Insel Sturmhaken**. Jeder gegen jeden, **keine Teams** (jeder Spieler trägt ein eigenes Tarnmuster, keine Armbinden, keine Teamfarben im Killfeed). Kein Flugzeug: Man wählt auf der Inselkarte (mit Ortsnamen) den Punkt, an dem man **aufwacht** – nur mit einer Pistole und einem Magazin; Klicks ins Wasser rasten am Ufer ein. **Waffen liegen in Munitionskisten** (in Häusern und an den Orten der Insel, öffnen mit **F**), dazu Verbandskästen (**V**, +45 Leben in 3 s), Schutzwesten und Granaten. Eine **Zone** zieht sich in sechs Phasen zusammen (auf der Insel mit längeren Phasen), außerhalb gibt es steigenden Schaden. **Bis zu 100 Spieler** (Regler im Menü). In der Nähe deines Startpunkts wacht kein Gegner auf (70–130 m je nach Spielerzahl), und die ersten **10 Sekunden sind eine Schutzphase**: Niemand kann verletzt werden, niemand schießt. Bots reservieren Kisten (nicht alle laufen zur selben) und kämpfen in der Plünderphase nur auf kurze Distanz. **Oben rechts steht nur die Zahl der übrigen Spieler** – wo sie sind, zeigt niemand an (Gegner erscheinen in keinem Modus auf der Minikarte). Bots wachen verteilt an Land auf, plündern, ziehen zu Orten im nächsten Kreis und halten dort Stellung; sie kennen keine Positionen, sondern reagieren nur auf das, was sie sehen und hören (Schüsse), Wald verdeckt sie; wer nur eine Pistole hat, weicht Gewehrschützen aus. Kein Wiedereinstieg – am Ende steht die Platzierung.
+- **Battle Royale** – auf drei eigens gebauten großen Karten: **Insel Sturmhaken**, **Wüstenprovinz** und **Herbsttal**. Jeder gegen jeden, **keine Teams** (jeder Spieler trägt ein eigenes Tarnmuster, keine Armbinden, keine Teamfarben im Killfeed). Man wählt auf der Karte (mit Ortsnamen) den Zielpunkt und springt dort aus dem Hubschrauber ab (kurze Animation) – nur mit dem Messer, ohne Schusswaffe und ohne Granaten; Klicks ins Wasser rasten am Ufer ein. **Waffen und Aufsätze liegen offen herum** (in Häusern und an den Orten der Karte; ansehen und mit **F** aufheben), dazu Verbandtaschen (**V**, +45 Leben in 3 s), Schutzwesten und Munition. Ein Aufsatz kommt sofort an die passende Waffe; was nirgends passt oder ausgetauscht wird, landet in der Tasche (bis zu fünf Teile, im Inventar mit **5–9** anbringen) und wird bei der nächsten passenden Waffe automatisch angebaut. Eine **Zone** zieht sich in sechs Phasen zusammen (mit längeren Phasen als auf kleinen Karten), außerhalb gibt es steigenden Schaden. **Bis zu 100 Spieler** (Regler im Menü). In der Nähe deines Startpunkts landet kein Gegner (70–130 m je nach Spielerzahl), und die ersten **10 Sekunden sind eine Schutzphase**: Niemand kann verletzt werden, niemand schießt. Bots reservieren Fundstellen (nicht alle laufen zur selben) und kämpfen in der Plünderphase nur auf kurze Distanz. **Oben rechts steht nur die Zahl der übrigen Spieler** – wo sie sind, zeigt niemand an (Gegner erscheinen in keinem Modus auf der Minikarte). Bots landen verteilt an Land, plündern, ziehen zu Orten im nächsten Kreis und halten dort Stellung; sie kennen keine Positionen, sondern reagieren nur auf das, was sie sehen und hören (Schüsse), Wald verdeckt sie; wer noch keine Waffe hat, sucht erst eine und weicht Bewaffneten aus. Kein Wiedereinstieg – am Ende steht die Platzierung.
 - **Monster-Modus** – auf allen Gefechtskarten und im eigens gebauten **Horrorwald**, immer bei Nacht und nur mit der Lampe an der Waffe. In der Kartenmitte brennt ein **Lagerfeuer, das du beschützen musst**: Zombies versuchen, es auszutreten; ist es aus, hast du verloren. Die Gegner kommen in Wellen: Schlurfer, schnelle Geher, Kriecher, ab Welle 3 Renner und ab Welle 2 vereinzelt große, mehrbeinige Monster. Zwischen den Wellen gibt es 14 s Pause, neue Munition und volles Feuer. Leben (1, 3, 5 oder unbegrenzt) und Wellenzahl (5, 10, 20 oder endlos) stellst du im Menü ein.
-- **Schießstand** – Stahlziele auf 25–500 m, Durchschuss-Station (Holz, Blech, Beton, Erde), sichtbare Flugbahnen und Messwerte für jeden Schuss.
+- **Schießstand** – eine Schießhalle mit elf Bahnen bis 300 m, Fallplatten und Durchschuss-Station (Holz, Blech, Beton, Erde). Ein Monitor an jeder Bahn zeigt, wo die Scheibe getroffen wurde; mit **F** wird umgeschaltet und geleert.
+
+**Leben je Soldat** (Regeln im Menü): unbegrenzt, ein Leben (wer zuletzt steht, gewinnt), drei Leben oder „Best of 3“ (drei Runden mit einem Leben). Wählt man für ein Team keine Waffen aus, hat es nur Messer. Man kann auch allein gegen ein ganzes Team antreten.
 
 ### Gegner (Bots)
 
@@ -124,7 +129,7 @@ Ein Hinweis verrät ihm nur **ungefähr**, wo jemand ist. Er schaut hin, geht in
 
 **Im Gefecht:** Näher als 14 m schießt er in Bewegung. Weiter weg verhält er sich wie ein geübter Schütze: anhalten, 1,6–3,4 s schießen, ein paar Schritte wechseln, wieder anhalten. Er sucht Deckung im Umkreis von 16 m und lädt möglichst dahinter nach. Schwer verletzt (unter 35) bleibt er 3–6 s unten. Granaten wirft er nur dorthin, wo er dich sieht oder zuletzt gesehen hat, und nie in die Nähe eines Kameraden. Sieht er einen Schützen, der für seine Waffe zu weit weg ist, verlässt er die Schusslinie, statt sinnlos zurückzuschießen.
 
-**Battle Royale:** Jeder kämpft für sich. 60 % der Bots sind zurückhaltend, in den ersten 100 s gibt es nur Nahbegegnungen. Wer nur eine Pistole hat, weicht Gewehrschützen aus.
+**Battle Royale:** Jeder kämpft für sich. 60 % der Bots sind zurückhaltend, in den ersten 100 s gibt es nur Nahbegegnungen. Wer noch keine Waffe hat, sucht zuerst eine, weicht Bewaffneten aus und sticht nur aus nächster Nähe zu.
 
 ### 4. Wann er schießen darf
 
@@ -162,7 +167,7 @@ Für Vorhalt und Höherhalten nutzt er dieselbe Ballistik-Tabelle wie das Spiel,
 
 ### 6. Laufen und Wege finden
 
-Ohne Gefahr wechseln Bots zwischen Laufen und Gehen, halten ab und zu kurz an und sehen sich um. Nach Feindkontakt gehen sie mit schussbereiter Waffe. `src/ai/navgrid.js` legt ein Raster aus 1-m-Feldern über die Karte und sucht Wege mit **A\***; danach werden sie geglättet und Ecken ausgerundet. Wird eine Wand zerstört, rechnet das Raster dort neu. Höchstens drei Wegsuchen pro Bild halten das Spiel flüssig. Wer hängen bleibt, macht erst einen Schritt zur Seite, springt dann und plant zuletzt neu.
+Ohne Gefahr wechseln Bots zwischen Laufen und Gehen, halten ab und zu kurz an und sehen sich um. Nach Feindkontakt gehen sie mit schussbereiter Waffe. `src/ai/navgrid.js` legt ein Raster aus 1-m-Feldern über die Karte und sucht Wege mit **A\***; danach werden sie geglättet und Ecken ausgerundet. Jede Tür bekommt ein eigenes Feld auf der Türachse, so kommen Bots auch durch schmale Türen in die Häuser. Wird eine Wand zerstört, rechnet das Raster dort neu. Höchstens drei Wegsuchen pro Bild halten das Spiel flüssig. Wer hängen bleibt, macht erst einen Schritt zur Seite, springt dann und plant zuletzt neu.
 
 ### 7. So lernen die Bots
 
@@ -205,7 +210,11 @@ Was Bots **nie** haben: Blick durch Wände, mehr Leben, Extraschaden oder Rakete
 
 ## Karten
 
-Hügeldorf · Waldfront · Hafen · Wüstenstadt · Industriepark · Gebirgspass · **Insel Sturmhaken** (Battle Royale) · **Horrorwald** (Monster-Modus) · Schießstand
+Hügeldorf · Waldfront · Hafen · Wüstenstadt · Industriepark · Gebirgspass · **Bürohochhaus** · Battle Royale: **Insel Sturmhaken**, **Wüstenprovinz**, **Herbsttal** · Monster-Modus: **Horrorwald** (und alle Gefechtskarten außer dem Bürohochhaus) · **Schießhalle**
+
+Alle Karten sind aus denselben Bausteinen gebaut (`world/builder.js`, `aufbauten.js`, `grossbauten.js`, `leben.js`, `moebel.js`): zweistöckige, eingerichtete Häuser mit Fenstern, Treppen und Balkonen, Hallen, Kräne, Fahrzeuge, Marktstände. Türen bleiben beim Bau frei, die Wegfindung führt Bots durch jede Tür (Bots bleiben im Erdgeschoss).
+
+**Bürohochhaus** (84 × 54 m, zwölfte Etage): zwei Großraumbüros, Konferenz- und Schulungsraum, Serverraum, Küche, Chefbüros, zwei Lobbys mit Aufzügen, ein Atrium mit Glasdach und eine Dachterrasse über der Stadt. Glaswände zerspringen und geben die Sicht frei. Das Raumlicht ist vorausberechnet (siehe Grafik).
 
 **Insel Sturmhaken** (800 × 800 m Gelände, Insel ca. 680 m): Küste mit Stränden, Kaps und Palmen, ein 50 m hoher Funkberg, Waldsee, große Wälder, Asphalt- und Schotterstraßen mit Strommasten und liegengebliebenen Autos. 14 Orte: **Neustadt** (Straßenraster, Markt mit Brunnen, Kirche mit Turm, Rathaus), **Kaserne** (Mauer mit drei Toren, Baracken, Fahrzeughalle, Wachtürme, Landeplatz), **Flugfeld** (Rollbahn mit Markierungen, Hangars, Kontrollturm, Tanks, Windsack), **Hafen** (Kaimauer, Piers, Fischerboot, Lagerhallen, Containerstapel, Portalkran), **Fabrik** (Halle, Schornstein, Silos), Altdorf, drei Bauernhöfe, Tankstelle, Sägewerk, Funkberg mit Sendemast, Burgruine, Leuchtturm sowie verstreute Hütten und Hochsitze. Gras wird auf der großen Karte nur in Spielernähe erzeugt, weit entfernte Kacheln im Dunst werden nicht gezeichnet.
 
@@ -226,7 +235,7 @@ Hügeldorf · Waldfront · Hafen · Wüstenstadt · Industriepark · Gebirgspass
 
 ## Waffen und Inventar
 
-Die Modelle sind realen Waffen nachgebaut – Maße aus den technischen Daten, Form im direkten Bildvergleich mit Referenzfotos angeglichen (im Spiel mit neutralen Namen):
+Die Modelle sind realen Waffen von Hand nachgebaut – Maße aus technischen Daten und Fotos, Einzelheiten nach 3D-Modellen, die nur angesehen wurden (im Spiel mit neutralen Namen; Vorlagen, Urheber und Lizenzen: `tools/formen/QUELLEN.md`):
 
 | Im Spiel | Vorbild | Original-Maße |
 |---|---|---|
@@ -240,22 +249,32 @@ Die Modelle sind realen Waffen nachgebaut – Maße aus den technischen Daten, F
 | Scharfschützengewehr | Accuracy International AWM | 1270 mm, Lauf 686 mm, .338 |
 | Anti-Material-Gewehr | Barrett M82A1 | 1448 mm, Lauf 737 mm, 12,7×99 mm |
 | Schrotflinte | Remington 870 | Lauf 18,5", 12/70 |
-| Pistole | Glock 17 | 202 × 139 mm, Griffwinkel 22° |
-| Revolver | S&W 686 (4") | ca. 241 mm, .357 Magnum |
-| Modulgewehr 7,62 | eigener Entwurf (Kurzhub-Gaskolben, Aluminium-Obergehäuse) | Schienen rundum, Spannhebel vorn links, Klapp-Skelettschaft, 20 Schuss 7,62×51 mm |
-| Schwere Pistole .50 | eigener Entwurf (Gasdrucklader, fester Laufblock) | 267 mm, Edelstahl, Schiene auf dem Lauf, Hahn, 7 Schuss .50 AE – ein Treffer in den Oberkörper ist tödlich (ab 900 J Restenergie, also nicht nach Durchschuss durch Deckung) |
-| Reihenfeuerpistole | eigener Entwurf (Pistole mit Dauerfeuer) | Kompensator im Schlitten, Feuerwahlhebel, sandfarbener Rahmen, 33er-Magazin, 1100 Schuss/min |
+| Automatische Flinte | AA-12 | Kaliber 12, Trommelmagazin |
+| Pistole | SIG P320/M17 | 9 mm, 17 Schuss |
+| Revolver | Colt Python (4") | .357 Magnum, 6 Schuss |
+| Modulgewehr 7,62 | SCAR | Schienen rundum, Spannhebel vorn links, Klappschaft, 20 Schuss 7,62×51 mm |
+| Polymergewehr | G36C | 5,56 mm, durchsichtiges Magazin, Klappschaft |
+| Schalldämpfergewehr | AS Val | 9×39 mm, Unterschall, fester Dämpfer |
+| Kompakte PDW | P90 | 5,7 mm, 50 Schuss im liegenden Magazin |
+| Schwere Pistole .50 | Desert Eagle | 267 mm, Edelstahl, 7 Schuss .50 AE – ein Treffer in den Oberkörper ist tödlich (ab 900 J Restenergie, also nicht nach Durchschuss durch Deckung) |
+| Reihenfeuerpistole | Glock 18C | Kompensator im Schlitten, Feuerwahlhebel, 33er-Magazin, 1100 Schuss/min |
+| Minigun (schwer) | M134 | sechs Läufe, muss erst anlaufen |
+| Raketenwerfer 40, Einwegwerfer 84, Vierfachwerfer 66 (schwer) | RPG-7, AT4, M202 | gegen Fahrzeuge, Wände und Bäume; der Vierfachwerfer schießt einzeln oder alle vier |
+| Kampfmesser | Ka-Bar | immer dabei, wenn keine Schusswaffe gewählt ist |
+
+Die Schrotflinten verschießen **Flintenlaufgeschosse** (Slugs): ein schweres Geschoss mit viel Wucht statt vieler kleiner Kugeln.
 
 Alle Waffen kommen **ohne Optik** – nur mit Kimme und Korn bzw. Klappvisieren, die sich beim Aufsetzen einer Optik umlegen. Beim Zielen zoomt die Ansicht auch über Kimme und Korn heran (Gewehre ca. 1,6–1,8-fach, Kurzwaffen etwas weniger).
 
-**Aufsätze** (`combat/attachments.js`, Modelle in `combat/guns/attach.js`) werden in der **Waffenkammer** und im Einsatzbildschirm je Waffe ausgewählt und gespeichert. Was passt, folgt dem Vorbild: Picatinny-Schienen (M4, M110, AWM, M82, AUG A3, M249-Deckel), HK-Klauenmontage (G3, MP5), Seitenmontage (AK), Sattelschiene (870), Schlitten (Glock); der Revolver nimmt nichts auf.
+**Aufsätze** (`combat/attachments.js`, Modelle in `combat/guns/attach.js`) werden in der **Waffenkammer** und im Einsatzbildschirm je Waffe als Bild ausgewählt und gespeichert. Was passt, folgt dem Vorbild: Picatinny-Schienen (M4, M110, AWM, M82, AUG A3, M249-Deckel), HK-Klauenmontage (G3, MP5), Seitenmontage (AK), Sattelschiene (870), Schlitten (Pistolen); der Revolver nimmt nichts auf.
 
 | Platz | Aufsätze | Wirkung |
 |---|---|---|
-| Visier | Rotpunkt, Holo, Mikro-Rotpunkt, Kompaktoptik 4× (Winkel mit Fallmarken), Zielfernrohr 3,5–10× (Mil-Dot), 5–25× (Mil-Teilung), Pistolen-Rotpunkt | Zoom, Absehen maßstabsgetreu in Milliradiant |
+| Visier | Rotpunkt, Holo, Mikro-Rotpunkt, Reflexvisier, Kompaktoptik 4× (Winkel mit Fallmarken), Zielfernrohr 3,5–10× (Mil-Dot), 5–25× (Mil-Teilung), Pistolen-Rotpunkt | Zoom, Absehen maßstabsgetreu in Milliradiant |
 | Mündung | Schalldämpfer, Mündungsbremse | Dämpfer: leiser, kein Mündungsfeuer, schwerer zu orten · Bremse: weniger Hochschlag |
 | Unterlauf | Senkrechtgriff, Winkelgriff, Zweibein | weniger Rückstoß / schneller im Anschlag / im Liegen kaum Rückstoß |
 | Seite | Laser-Licht-Modul (kompakt, ca. 17 × 21 × 70 mm) | präziser aus der Hüfte |
+| Magazin | verlängertes Magazin, Trommel | mehr Schuss; die Trommel ist schwer und wechselt sich etwas langsamer (Bots bekommen keine) |
 
 Jeder Aufsatz bringt sein Gewicht mit (Anschlagzeit, Bewegung, Rückstoß ändern sich). Bots tragen je Waffe eine von wenigen festen Ausstattungen, Scharfschützen fast immer ein Zielfernrohr; deren Modelle werden beim Laden gebaut, damit im Spiel nichts ruckelt.
 
@@ -264,13 +283,13 @@ Jeder Aufsatz bringt sein Gewicht mit (Anschlagzeit, Bewegung, Rückstoß änder
 - **Visiermodelle überarbeitet:** Holo mit offener Haube aus Front- und Heckrahmen, querliegendem Batteriefach, Tastenfeld, Justierschrauben und Rändelmutter. Röhren-Rotpunkt mit echter Wandstärke (man blickt hindurch), Turmsattel, Helligkeitsschalter, Batteriefach, Ringmontage und aufgeklappter Gummikappe. Mikro-Rotpunkt und Pistolen-Rotpunkt mit Rändeln, Rastmarken, Tasten, LED-Sender und Befestigungsschrauben. Kompaktoptik mit schmalem Lichtleiter in einer Rinne mit Haltern. Linsen der Vergrößerungsoptiken sind gewölbt und mehrschichtvergütet (grün-violetter Schimmer).
 - **Laser-Licht-Modul:** Klemmplatte, angefastes Gehäuse mit Kühlrippen, Lampenkopf mit Rändelring, Hohlspiegel, LED und Schutzglas, zwei Laseröffnungen (rot und IR) mit Schutzlippe, Justierschrauben für Höhe und Seite, Wahlschalter, Wipptaster, Kabelanschluss und gelber Warnaufkleber.
 - **Klappvisiere (Kimme und Korn):** Hinten mit Schutzohren, erhabener Lochscheibe (Ghost-Ring), Rillen und Erleichterungsfenster; vorn mit Schutzohren, Rasttrommel und schlankem Kornpfosten.
-- **Aufsatzmodelle:** Die Zweibeine von Aufsatz und 12,7-mm-Gewehr klappen nach vorn, mit Rastringen und Gummifüßen; das MG-Zweibein klappt wie beim Vorbild nach hinten. Der Winkelgriff sitzt so, dass die Hand ihn am Handschutz greift. Zielfernrohre haben einen Klemmring am Objektiv und eine aufgeklappte Schutzkappe.
+- **Aufsatzmodelle:** Die Zweibeine von Aufsatz und 12,7-mm-Gewehr klappen nach vorn, mit Rastringen und Gummifüßen; das MG-Zweibein klappt wie beim Vorbild nach hinten. Im Liegen stehen die Füße auf dem Boden. Der Winkelgriff sitzt so, dass die Hand ihn am Handschutz greift. Zielfernrohre haben einen Klemmring am Objektiv und eine aufgeklappte Schutzkappe.
 **Ausrüstung:** 2 Handgranaten, 1 Rauchgranate
 
-- **Glatte, detaillierte Modelle:** Große Teile (Gehäuse, Schäfte, Griffe, Handschutz, Magazine) sind **Lofts** mit echten Querschnitten – gerundete Kanten, Verjüngungen, waagerecht geschnittene Griffe, gebogene Magazine mit Sicken. Dazu Details wie Schrauben, Stifte, Nieten- und Schweißpunktreihen, Rändel an Türmen und Kappen, Lüftungs-Langlöcher, Bedienelemente (Schließhilfe, Magazinhalter mit Schutzwulst, Verschlussfang, T-Spannhebel, Sicherungsmarkierungen), sichtbarer Verschluss im Auswurffenster (läuft beim Schuss zurück), kannelierte Revolvertrommel, Glock-Schlitten mit Fase, AUG mit undurchsichtigem Rauchglas-Magazin.
+- **Verschmolzene Körper statt Bauklötze** (`tools/formen/*.mjs` → `combat/guns/forms/*.bin`): Gehäuse, Griffe, Schäfte und Magazine werden als Abstandsfelder modelliert, mit weichen Übergängen und gerundeten Kanten verschmolzen und einmal zu Netzen gerechnet. Kleinteile (Schrauben, Hebel, Schienen, Verschluss im Auswurffenster) entstehen beim Laden.
 - **Keine durchsichtigen Stellen mehr:** Drehteile (Mündungsfeuerdämpfer, Schalldämpfer, Zielfernrohre) werden automatisch richtig herum orientiert, Profilkanten nur noch nach außen gerundet; `tools/vergleich.js` enthält `flipCheck()`, das alle Waffen auf umgedrehte Flächen prüft. **Geschlossene Modelle:** Offene Drehteile bekommen automatisch Deckel (`kit.js`); `tools/geschlossen.js` rendert jede Waffe und jeden Aufsatz aus 26 Richtungen einmal einseitig und einmal doppelseitig und meldet jede durchsichtige Stelle mit Datei und Zeile. Gefunden und geschlossen: Mikro-Rotpunkt, Kompaktoptik, Schalldämpfer, Mündungsbremsen, Abzugsbügel des 12,7-mm-Gewehrs. Die festen Teile jeder Waffe werden pro Material zusammengefasst (wenige Draw-Calls).
-- **Modelle nach Fotos vermessen:** Alle 12 Waffen wurden aus freien Fotos/Silhouetten (Wikimedia Commons) vermessen – Umriss je 2,5 mm Länge relativ zur Laufachse, schräg fotografierte Waffen automatisch waagerecht gedreht, Schlagschatten herausgefiltert – und danach in Weltmaßen gebaut (gerundete Kanten, Holzmaserung, Bakelit, Brünierung, Polymer). Das Werkzeug liegt in `tools/vergleich.js` (Foto mit Messkontur, Modell mit Fotokontur, Studioansicht).
-- **Visiere im Spiel geprüft:** Kimme und Korn liegen exakt auf der Visierlinie – U-Kimme mit Korn und Schutzohren (AK), Trommel-Diopter mit Ringkorn (G3, MP5), Perlkorn (870), Punkt-in-U mit weißer Umrandung (Glock), rote Rampe (Revolver), Rotpunkt mit Kimme/Korn im unteren Drittel (M4), Holosight (M249).
+- **Modelle nach Fotos vermessen:** Die Waffen wurden aus freien Fotos/Silhouetten (Wikimedia Commons) vermessen – Umriss je 2,5 mm Länge relativ zur Laufachse, schräg fotografierte Waffen automatisch waagerecht gedreht, Schlagschatten herausgefiltert – und danach in Weltmaßen gebaut (gerundete Kanten, Holzmaserung, Bakelit, Brünierung, Polymer). Das Werkzeug liegt in `tools/vergleich.js` (Foto mit Messkontur, Modell mit Fotokontur, Studioansicht).
+- **Visiere im Spiel geprüft:** Kimme und Korn liegen exakt auf der Visierlinie – U-Kimme mit Korn und Schutzohren (AK), Trommel-Diopter mit Ringkorn (G3, MP5), Perlkorn (870), Punkte auf Kimme und Korn (Pistolen), rote Rampe (Revolver), Klappvisiere (M4, M110, AUG).
 - **Waffenbilder:** Werden beim Start aus den detaillierten 3D-Modellen gerendert, ausgerüstete Waffen bei Bedarf mit ihren Aufsätzen.
 - **Gebackene Umgebungsverdeckung** (`combat/guns/bake.js`): Für jedes Modell wird einmal auf der Grafikkarte aus 72 Richtungen berechnet, wie verdeckt jeder Eckpunkt ist. Fugen, Ritzen und Innenecken werden dunkler und sammeln Schmutz; gebogene Teile werden mit eckerhaltender Glättung (Chaikin) rund statt facettiert.
 - **Soldaten in der 3. Person:** In der Nähe (unter 9 m) tragen sie das volle Detailmodell mit Aufsätzen, weiter weg eine geglättete grobe Stufe – beides als ein einziges Mesh mit Farbe, Rauheit und Metall je Eckpunkt.
@@ -283,17 +302,21 @@ Jeder Aufsatz bringt sein Gewicht mit (Anschlagzeit, Bewegung, Rückstoß änder
 - Rumpftreffer: Schaden aus der Auftreffenergie – 5,56 mm braucht 2–3 Treffer, 7,62 mm meist 2, .338 und 12,7 mm einen.
 - **Armtreffer (nur Bots):** Die Waffe fällt aus der Hand (die letzte Waffe wird festgehalten), danach streut der Bot stärker.
 - **Beintreffer (nur Bots):** Der Soldat stürzt als echte Ragdoll: Das getroffene Bein gibt nach, der Körper fällt je nach Laufrichtung und Wucht. Er bleibt 1–3 Sekunden liegen und kämpft sich aus genau dieser Lage über Knie und Halbkniestand wieder hoch (Wahrscheinlichkeit steigt mit der Energieabgabe). Am Boden kann er schießen, trifft aber schlechter; beim Fallen und Aufstehen nicht. Danach Humpeln, kein Sprinten. Du selbst verlierst nie die Waffe, stürzt und humpelst nicht – Schaden nimmst du aber ganz normal.
-- **Zerreißen:** Eine Handgranate dicht am Körper (unter ca. 2,3 m) reißt Glieder ab; 12,7 mm trennt das getroffene Glied ab, .338 am Oberschenkel und sehr viele Treffer an derselben Stelle ebenfalls. Arme und Beine können brechen (das Gelenk verliert seinen Halt). Abgetrennte Teile behalten Kleidung und Wunden.
+- **Zerreißen:** Eine Handgranate dicht am Körper (unter ca. 2,3 m) reißt Glieder ab; 12,7 mm trennt das getroffene Glied ab, .338 am Oberschenkel und sehr viele Treffer an derselben Stelle ebenfalls. Der Stumpf zeigt Knochen, Muskel, Fett und Haut mit ausgefranstem Rand (`actors/stumpf.js`). Arme und Beine können brechen. Abgetrennte Teile behalten Kleidung und Wunden. Köpfe verschwinden bei Kopftreffern nicht.
 - Nur leichte Erholung (bis 65 %), schwere Treffer bleiben.
 - Gefallene und verletzte Soldaten lassen ihre Waffe fallen – mit **F** aufheben. Bots ohne Hauptwaffe holen sich selbst eine.
 - **Schaden nach Kaliber** (`actors/wounds.js`): Für jede Munition ist hinterlegt, wie viel Energie sie pro Zentimeter Gewebe abgibt (Wundprofile nach Fackler) und ab welcher Geschwindigkeit das Geschoss kippt oder sich zerlegt. Daraus folgen Einschuss, Ausschuss, Durchschuss mit Restenergie, Blutmenge und Wucht. 9 mm macht kleine Löcher, 5,56 mm aus der Nähe große Ausschüsse, aus der Ferne kleine. **Kopf in vier Stufen:** 1 Durchschuss (9 mm), 2 Knochenbruch (.357, 7,62×39), 3 aufgerissen (5,56 nah, 7,62×51, .338), 4 zerstört (12,7 mm). Der Helm bekommt eigene Löcher, löst sich und kullert davon.
 - **Wunden am Körper:** Je nach Oberfläche verschieden: Stoff saugt sich mit einem dunklen, langsam wachsenden Fleck voll (ca. 30 s) und hat einen dunkleren Saugrand, Haut zeigt kleine Löcher mit kurzen Rinnsalen, Weste, Rucksack und Helm bekommen ausgefranste Löcher mit Fasern und kaum Fleck. Einschüsse sind klein, Spritzer gibt es nur am Ausschuss, große Ausschüsse am Körper sind echte Öffnungen. Blut färbt den Stoff dunkel statt rot ein. Sie sitzen schon am lebenden Soldaten, wandern beim Tod mit und entstehen auch beim Beschuss Liegender. In der Schutzphase und bei eigenen Leuten gibt es weder Schaden noch Blut.
 - **Ragdolls** (`actors/ragdoll.js`): 21 Massepunkte mit echten Gelenkgrenzen (Knie und Ellbogen knicken nur in eine Richtung; Hals, Hüfte, Wirbelsäule und Knöchel begrenzt), Rucksack und Weste stoßen an den Boden, einknickende Beine bremsen den Fall. **Kopf:** alle Muskeln sofort schlaff, selten kurze Streckstarre. **Wirbelsäule:** Beine fallen sofort aus. **Rumpf:** Taumeln, Krümmen, Hand zur Wunde, dann geben die Knie nach; hohe Energie verkürzt das. Manchmal letzte Bewegungen. Ruhende Körper werden zu wenigen Objekten zusammengefasst.
 - **Treffer an Lebenden:** Der Körper wird an der getroffenen Stelle weggestoßen (Schulter dreht, Rumpf zuckt und krümmt sich, Bein sackt ein), Bots kommen kurz aus dem Tritt.
-- **Blut** (`combat/blood.js`): einzelne Tropfen mit Flugbahn – wo einer auftrifft, entsteht sein eigener Fleck (rund bei senkrechtem, länglich bei flachem Aufprall). Menge, Tempo und Feinheit folgen der Energie: Pistole tropft, ein schnelles Gewehr sprüht einen Nebelkegel aus dem Austritt. Zusammenhängendes Muster und Rinnsale an der Wand dahinter, pulsierende Blutungen, Lachen, die wachsen und sich Boden und Gefälle anpassen. Frisches Blut ist fast schwarzrot und glänzt, altes wird braun und matt; Bodenflecken sind runder, mit wenigen kurzen Ausläufern.
+- **Blut** (`combat/blood.js`, Bilder aus `tools/blut/`): einzelne Tropfen mit Flugbahn – wo einer auftrifft, entsteht sein eigener Fleck (rund bei senkrechtem, länglich bei flachem Aufprall). Menge, Tempo und Feinheit folgen der Energie. Dazu Rinnsale an der Wand, pulsierende Blutungen und Lachen, die wachsen und dem Gefälle folgen. Flecken werden auf die tatsächliche Oberfläche zugeschnitten (`combat/halt.js`), damit nichts über Kanten hinaus in der Luft hängt.
 
 ## Einschläge und Zerstörung
 
+- **Mauern:** Geschosse reißen einzelne, unregelmäßig ausgebrochene Löcher (`world/mauerloch.js`), erst schwere Explosionen nehmen ganze Wandstücke mit. Hauspfeiler tragen das Dach, bis auch sie fallen.
+- **Bäume** (`world/baumfall.js`): Granaten und Raketen fällen sie bei direkten Treffern.
+- **Gas und Treibstoff:** Gasflaschen, kleine Flüssiggastanks, Kesselwagen und rote Benzinfässer explodieren; die Druckwelle der größeren wirft auch dich um. Die großen weißen Lagertanks bekommen nur Löcher.
+- **Explosionen und Feuer** (`combat/feuer.js`): Bilder aus einer Strömungsrechnung, kurz und ohne grellen Blitz. Zündet etwas in der Luft, entsteht ein grauschwarzer, zerfasernder Rauchballen statt einer Erdgarbe.
 - **Trefferformen wie sichtbar** (`world/physics.js`): Geschosse prüfen bei Felsen, Baumstämmen, Sandsäcken, Autos und liegendem Holz die sichtbaren Dreiecke statt grober Hüllen; zum Laufen bleiben die einfachen Formen. Zäune halten Geschosse jetzt auf. Anteil der Testschüsse, die etwas Unsichtbares treffen: vorher bis 64 % (Felsen), jetzt 0 %, bei Sandsäcken 1–2 % (gemessen auf allen fünf Gefechtskarten mit `tools/trefferformen.js`).
 - **Wände sind zerstörbar:** Haus- und Hofmauern bestehen aus Paneelen (ca. 1,2 × 1,45 m) mit Festigkeit je Material – Holz gibt unter Gewehrfeuer nach (~20 Treffer 5,56 mm), Lehm und Ziegel brauchen viele Treffer, Granaten oder das 12,7-mm-Gewehr (~6 Treffer), Beton hält fast alles aus. Zerstörte Paneele brechen mit Brocken, Brettern und Staubwolke heraus, das Paneel darüber stürzt nach, Bots finden neue Wege.
 - **Einschlagseffekte je Material:** Erdfontäne mit Staubwolke, die abtreibt (Boden), Staubstoß mit Schwebstaub (Mauerwerk), Funkenregen mit Lichtblitz, der am Boden abprallt (Stahl), Splitter (Holz), Wasserfontäne; Abpraller hinterlassen Schleifspuren.
@@ -308,7 +331,7 @@ Jeder Aufsatz bringt sein Gewicht mit (Anschlagzeit, Bewegung, Rückstoß änder
 
 - **Killcam:** Wenn du fällst, siehst du dich aus den Augen des Schützen – mit seiner Waffe und seinen Armen im Bild (beim Zielfernrohr durch die Optik), der Leuchtspur des tödlichen Schusses und eineinhalb Sekunden Zeitlupe. Unten stehen Name, Waffe, Trefferzone, Entfernung und seine Restgesundheit. Danach folgt der Einsatzbildschirm bzw. im Battle Royale die Auswertung. Du kannst sofort wieder einsetzen, ohne Wartezeit; die Bots warten weiterhin einige Sekunden.
 - **Nach dem Sieg weiterspielen:** Gewinnst du (oder dein Team), erscheint ein Sieg-Banner und du kannst dich frei weiterbewegen; **Enter** öffnet die Auswertung, **Esc** das Menü.
-- **Startbildschirm** (`ui/startmenu.js`): Titelbild, dann das Hauptmenü mit **Schnellstart** (letzte Auswahl), **Gefecht** (Modus, Karte, Gegner), **Waffenkammer** (Waffe auf dem Drehteller mit Kennwerten), Einstellungen und Steuerung. Maus oder Tastatur. Beim Laden erscheinen Kartenbild und Tipps. 3D wird im Menü nur in der Waffenkammer gerechnet.
+- **Startbildschirm** (`ui/startmenu.js`, `gefecht.js`, `feldzug.js`): Titelbild, dann das Hauptmenü mit **Schnellstart** (letzte Auswahl), **Kampagne**, **Gefecht** (Modus, Karte, Teams, Waffen, Regeln), **Battle Royale**, **Monster**, **Schießstand**, **Waffenkammer** (Waffe auf dem Drehteller mit Kennwerten), Einstellungen und Steuerung. Ruhige Farben: Weiß und Grau, Bernstein nur als Signal. Maus oder Tastatur. Beim Laden erscheinen Kartenbild und Tipps. 3D wird im Menü nur in der Waffenkammer gerechnet.
 - **Pausenmenü** (Esc): „Zum Hauptmenü“ braucht einen zweiten Klick zur Bestätigung. Weiter geht es per Klick, weil der Browser die Maus nur nach einem Klick wieder einfängt.
 
 ## Animationen
@@ -317,12 +340,12 @@ Alles prozedural (keine vorgefertigten Animationen): Federsystem für Rückstoß
 
 - **Rückstoß in der Hand:** drei Anteile mit eigenen Federn. Ein harter, kurzer Stoß nach hinten und oben (klingt in etwa 60 ms ab), eine langsamere Körperbewegung, mit der Schulter oder Handgelenk den Schuss auffangen, und ein feines Nachzittern je Waffe. Die Waffe dreht dabei um Schulter (Gewehre) bzw. Handgelenk (Pistole, Revolver), nicht um ihre Mitte. Im Anschlag ist der Stoß kleiner.
 - **Hülsen je Kaliber** (`combat/casings.js`): Drehkörper nach den echten Maßen mit Zündhütchen (mit Schlagbolzeneindruck), Rand, Auszieherrille, Schulter und Hals; innen hohl, an der Mündung angerußt. 5,56, 7,62×51, .338, 12,7, 9 mm und .357 (vernickelt, mit Rand) sind aus Messing, 7,62×39 aus lackiertem Stahl, die Schrotpatrone hat einen roten Kunststoffmantel auf Messingboden. Jede Waffe wirft in ihre Richtung und mit ihrer Wucht aus: das MG nach unten, das AK steil nach vorn rechts, die Pistole hoch nach rechts, der Repetierer schwach. Die Hülse taumelt um ihre Querachse, springt am Boden zwei-, dreimal auf, rollt quer zu ihrer Achse aus und bleibt 20 s liegen (bis zu 220, ein InstancedMesh je Kaliber). Bots werfen dieselben Hülsen aus ihrem Auswurffenster aus (bis 45 m Entfernung zur Kamera).
-- **Mündungsfeuer** (`combat/muzzle.js`): Stern zur Kamera und gekreuzte Flammenkegel entlang der Laufachse, die man von der Seite voll und von hinten kaum sieht. Die Form hängt von der Mündung ab: Feuerdämpfer (schlank), Mündungsbremse (AK, 12,7 mm und Kompensator: kurze Flamme, Seitenstrahlen), Kurzwaffe (Feuerball), Schrotflinte (großer runder Feuerball), Schalldämpfer (nur Gas). Die Länge passt zur Waffe. Bots haben dasselbe Mündungsfeuer bis 160 m, weiter weg einen Lichtpunkt.
+- **Mündungsfeuer** (`combat/muzzle.js`): kleine Flamme an der Mündung und eine kurze, helle Gaswolke davor, je nach Mündung verschieden (Feuerdämpfer, Bremse mit Seitenstrahlen, Kurzwaffe, Flinte, Schalldämpfer nur mit Gas). Kein Schuss gleicht dem anderen. Bots haben dasselbe Mündungsfeuer.
 - **Rauch:** Pulvergas schießt nach vorn (bei der Bremse zur Seite), bremst ab und bleibt als hellgraue Wolke stehen. Nach langen Feuerstößen steigt ein dünner Rauchfaden vom heißen Lauf auf. Rauch- und Staubteilchen haben eine Wolkentextur aus Rauschen mit ausgefranstem Rand und werden von der Sonne seitlich beleuchtet (hell zur Sonne, dunkler auf der abgewandten Seite, Gegenlicht scheint durch).
-Eigene Nachlade-Abläufe nach dem echten Handgriff: M4/M110 Magazin fallen lassen, neues festklopfen, bei leerer Waffe Daumen auf den Verschlussfang · AK altes Magazin mit dem neuen herausdrücken, neues vorn einhaken und einrocken, Spannhebel rechts unter der Waffe durch · G3/MP5 Spannhebel zurück und einrasten, Magazin wechseln, „HK-Slap“ · AUG Spannhebel links · M82 Spannhebel rechts · Glock Überhandgriff am Schlitten · Zuführdeckel und Gurtkasten (MG), Patrone für Patrone (Flinte), Trommel ausschwenken mit Schnelllader (Revolver), Kammerstengel (Scharfschützengewehr).
+**Nachladen** (`actors/nachladen.js`): je Bauart ein eigener Ablauf nach dem echten Handgriff, in kurzer Zeit (die Dauern sind bewusst halbiert). Die linke Hand verlässt den Handschutz, holt das Magazin, setzt es an, schlägt es fest und bedient Verschlussfang, Spannhebel, Zuführdeckel, Trommel oder Kammerstängel. Bei leerer Waffe kommt der Verschluss dazu.
 Dazu: Waffe wegstecken/ziehen, Granatwurf mit der Hand, Sprinthaltung, Waffe vor Wänden hochnehmen, Zweibein klappt im Liegen aus. Die Arme folgen der Waffe per Gelenk-Berechnung (IK).
 
-**Hände mit Fingern** (`actors/hands.js`): Handschuhe mit drei Gliedern je Finger, Daumen, Mittelhand, Knöchel- und Fingerprotektoren und Wildleder-Handfläche. Die Finger schließen sich um das, was die Hand gerade hält: Pistolengriff (Zeigefinger am Abzug, krümmt sich beim Abziehen), Handschutz von unten (Daumen links, Finger rechts hoch), Senkrechtgriff, Magazin beim Wechsel, Kammerstängel, Granate. Bei Kurzwaffen umschließt die Stützhand die Schießhand; der Handballen sitzt tiefer, damit das Visier im Anschlag frei bleibt. Arme laufen per IK zum Handgelenk, mit Ärmelbündchen und Klettband (links mit Uhr). Dieselben Hände zeigt die Killcam. Kosten: etwa 25 Draw-Calls und 11 000 Dreiecke je Hand.
+**Hände mit Fingern** (`actors/griff.js`, `griffe.js`, `handstoff.js`): Handschuhhände mit allen Fingergliedern. Zu jeder Waffe ist hinterlegt, wo Griff, Handschutz und Abzug liegen; Finger und Daumen legen sich an die gemessene Oberfläche. Die Stützhand greift von unten, damit die Visierlinie frei bleibt. Dieselben Hände sieht man bei den Figuren und in der Killcam.
 
 **Schritte in der Ego-Ansicht** (`actors/player.js`, `_gait`): Ein gemeinsamer Schritttakt steuert Geräusch, Kamera und Waffe. Der Blick sinkt bei jedem Auftritt ein und verlagert sich auf das Standbein, die Waffe folgt mit leichter Verzögerung, beim Sprint deutlich kräftiger. Im Anschlag ist das fast ganz gedämpft, Kimme und Korn bleiben zentriert.
 
@@ -332,10 +355,11 @@ Dazu: Waffe wegstecken/ziehen, Granatwurf mit der Hand, Sprinthaltung, Waffe vor
 
 ## Sound
 
-- **Schüsse nach Messdaten aufgebaut** (Routh & Maher, Montana State University, AES 2016; Maher, IEEE SAFE 2007): Der Mündungsknall ist ein einzelner Druckstoß (Friedlander-Welle: Anstieg in Mikrosekunden, Über- und Unterdruckphase), nur ca. 0,6–3 ms lang, Pistolen am kürzesten, Gewehre, Schrotflinte und Barrett (Mündungsbremse) länger. Er hat keine Tonhöhe. Dazu kommen Gasturbulenz-Rauschen, ein tiefes Rauschband um das gemessene Energiemaximum (5,56 mm um 250–360 Hz, große Kaliber tiefer, Pistolen höher), der Überschallknall (N-Welle) bei Gewehren, die Bodenreflexion nach rund 8 ms und ein kurzes Metallklacken des Verschlusses. Es gibt keine Sinustöne und kein Glockenklingeln. Jede der 12 Waffen hat ihr eigenes Profil in 4 Varianten. Das „Bumm" danach entsteht wie in echt erst durch die Umgebung.
-- **Kein Hall auf Waffen:** Schüsse, Verschlussgeräusche und Hülsen klingen trocken (nur die Bodenreflexion wenige Millisekunden nach dem Knall). Raumhall je Karte gibt es nur noch für Granatexplosionen.
+- **Schüsse aus echten Aufnahmen** (The Free Firearm Sound Library, CC0), je Kaliber mehrere Fassungen, trocken geschnitten. Unter **Einstellungen → Klang** umschaltbar: *Echte Aufnahmen*, *mit Echo der Umgebung*, *Gerechnet* und *Klassisch* (alle Geräusche wie früher). „Anhören“ spielt eine Probe.
+- **Schalldämpfer:** rund 15 dB leiser, dumpfer Gasstoß und Mechanik; bei Überschallmunition bleibt der Geschossknall. Das 9×39-Gewehr ist Unterschall und deshalb am leisesten.
+- **Hülsen, Abpraller, Vorbeiflüge, Glas, Einschläge, Schritte, Mechanik** (`core/geraeusche.js`): aus freien Aufnahmen geschnitten (CC0 und ein Paket CC BY 4.0). Hülsen klingen je nach Boden (Beton, Blech, Holz, Gras). Für Abpraller, knappe Vorbeischüsse und gedämpfte Schüsse gab es keine freien Aufnahmen; sie sind aus anderen Aufnahmen und eigener Rechnung zusammengesetzt. Quellen und Lizenzen: `assets/klang/QUELLEN.md`, Werkzeuge: `tools/klang/`.
 - **Entfernung:** Schalllaufzeit (343 m/s) und Luftdämpfung – ferne Schüsse kommen verzögert, leiser und dumpfer an.
-- **Mechanik** (Rauschimpulse durch breite Resonanzen – klackt, klingelt nicht): Verschluss und Schlitten nach jedem eigenen Schuss, Repetieren und Pumpen im Takt der Animation, Nachladen in Etappen (Magazinhalter, Magazin raus/rein, Einrasten, Verschluss vor), Patronen einzeln in die Flinte, Revolvertrommel mit auswerfenden Hülsen, klingelnde Hülsen am Boden, Überschallknall vorbeifliegender Geschosse.
+- **Wächter** (`core/audio.js`): Friert die Tonausgabe des Browsers ein, wird sie von selbst neu aufgebaut.
 
 ## Grafik
 
@@ -344,10 +368,13 @@ Das Spiel zielt auf ein möglichst fotorealistisches Bild statt Low-Poly-Optik:
 - **Licht und Himmel** (`world/sky.js`): vier **Himmelsfotos von Poly Haven (CC0)** aus `assets/sky/` (Quellen: `assets/sky/QUELLEN.md`), passend zum Sonnenstand der Karte ausgerichtet, dazu ferne Bergketten mit Relief in Dunstschichten. Der Dunst wird mit der Entfernung dichter, nimmt mit der Höhe ab und hellt zur Sonne hin auf – ferne Geländeteile gehen nahtlos in den Horizont über. Aus dem Himmel entsteht das Umgebungslicht (IBL) für alle Materialien; die Sonne ist deutlich heller als der Himmel (harte Schatten wie an einem klaren Tag).
 - **Materialien** (`world/surface.js`): alle Oberflächen sind physikalisch basiert (Farbe, Normal-Map, Rauheit, Metall). Putz, Ziegel, Holz, Lehm, Beton, Dachziegel, Wellblech, Fels, Gras, Erde, Sand, Rinde, Kies, Pflaster, Asphalt und Waldboden nutzen **Foto-Texturen von Poly Haven (CC0)** aus `assets/textures/` (Quellen: `assets/textures/QUELLEN.md`); Lack, Stahl und Sackleinen werden berechnet. Die Texturen werden in Weltkoordinaten projiziert (bei gedrehten Gebäuden im Gebäude-Koordinatensystem), die gemalte Grundfarbe der Karte tönt sie. Fehlt der Ordner, fällt das Spiel auf berechnete Oberflächen zurück.
 - **Vegetation** (`world/flora.js`, `world/grass.js`): Fichten mit Astquirlen und hängenden Zweigen, Laubbäume mit Ästen und Blattwerk, Palmen, Büsche – jeweils aus texturierten Blattflächen mit Kronen-Schattierung, Durchlicht und Windbewegung, in zwei Detailstufen. Dichte Wiese aus Grasbüscheln mit Rispen und Blüten in Bodenfarbe.
-- **Soldaten** (`actors/body.js`): runde Körper statt Quadern – Gliedmaßen, geformter Rumpf, Helm mit Tarnbezug, Plattenträger, Taschen, Rucksack, Stiefel; Tarnstoffe als organische Fleckenmuster mit Gewebe- und Faltenrelief (Team Blau blaugrau, Team Rot rotbraun, dazu eine farbige Armbinde). Ragdolls und abgetrennte Teile nutzen dieselben Formen.
+- **Figuren** (`actors/body.js`, `haut.js`, `gesicht.js`, Kleidung in `actors/forms/`): ein durchgehender Körper, der sich über Gelenke weich verformt, mit in Blender gerechnetem Stoff (Falten aus einer Stoffsimulation). Gesichter und Haare gehen auf die Human Base Meshes (Blender Studio, CC0) zurück. Wunden und abtrennbare Glieder bleiben möglich, weil Schnittflächen erst beim Abtrennen eingesetzt werden.
+- **Zombies und Monster** (`actors/zombiekoerper.js`, `monster.js`, Köpfe aus `tools/blender/zombiekopf.py`): vier Köpfe mit offenen Wunden, Zähnen und verfilztem Haar, zerrissene Kleidung.
+- **Innenräume** (`world/lichtraum.js`): Schießhalle und Hochhaus haben ein vorausberechnetes Lichtgitter (`assets/licht/`, erzeugt mit `tools/lichtbacken.js`): Lampen, Himmel und Rückstrahlung der Wände, im Spiel fast ohne Kosten. Im Hochhaus kommt die echte Sonne durch die Fenster dazu.
+- **Berge, Felsen, Pflanzen** (`tools/blender/`): Gebirgspanorama, Felsen, Fichten, Gras, Farn und Blumen sind in Blender erzeugt und als kleine Netze und Bilder gespeichert.
 - **Wasser**: spiegelt den Himmel, laufende Wellen, am Ufer flach und durchsichtig mit Schaumsaum, zur Tiefe dunkel.
 - **Ego-Ansicht**: Waffe und Arme werden vom Himmel der Karte beleuchtet und sind im Schatten von Häusern, Bäumen und Hängen dunkler.
-- **Waffenoberflächen** (`combat/guns/kit.js`, `gtex.js`): Holzteile tragen eine Foto-Holzmaserung mit Relief (Poly Haven, CC0). Metall und Kunststoff haben Gebrauchsspuren – fleckige Brünierung, Griff- und Ölspuren, feine Kratzer, an gefasten Kanten blankes Metall –, im Koordinatensystem der Waffe projiziert, sodass alle zwölf Modelle sie ohne eigene Texturkoordinaten bekommen. Die Formen der Modelle sind weiterhin berechnet und an Referenzfotos vermessen; alle extrudierten Teile (Gehäuse, Griffe, Abzugsbügel, Visierträger) haben gerundete statt nur angefaste Kanten – nach innen gerundet, sodass die vermessene Seitenkontur unverändert bleibt.
+- **Waffenoberflächen** (`combat/guns/kit.js`, `gtex.js`): Holzteile tragen eine Foto-Holzmaserung mit Relief (Poly Haven, CC0). Metall und Kunststoff haben Gebrauchsspuren – fleckige Brünierung, Griff- und Ölspuren, feine Kratzer, an gefasten Kanten blankes Metall –, im Koordinatensystem der Waffe projiziert, sodass alle Modelle sie ohne eigene Texturkoordinaten bekommen.
 - **Nachbearbeitung** (`core/post.js`): Umgebungsverdeckung (GTAO), Bloom mit weicher Schwelle, filmische Abbildung (AgX) und Farbkorrektur in einem Durchgang, angepasste Schärfung, minimale Farbquerfehler zum Bildrand, Filmkorn, Vignette. An Wänden zusätzlich Schmutz und Regenspuren.
 
 Einstellbar unter **Esc → Einstellungen → Grafikqualität**:
@@ -366,9 +393,15 @@ Einstellbar unter **Esc → Einstellungen → Grafikqualität**:
 - **Vorwärmen** (`prewarm`): Blut, Wunden, Ragdolls, Explosionen und Detailstufen werden hinter dem Ladebildschirm einmal gezeichnet, damit kein Shader mitten im Gefecht übersetzt wird (vorher bis zu 565 ms Standbild).
 - Ruhende Gefallene werden zu wenigen Netzen verschmolzen, Soldaten und Bäume haben mehrere Detailstufen, Himmel und Berge werden zuletzt gezeichnet.
 
-Messung (Apple M4, sichtbares Vorschaufenster mit 1512 × 982 Punkten bei 2× Pixeldichte, 60 Hz, „Hoch“, 24 Soldaten bzw. 100 Spieler auf der Insel): nach dem Einpendeln 60 FPS auf allen fünf Karten, interne Auflösung je nach Karte 70–100 % der Stufe. Beim Einpendeln einzelne Bilder bis etwa 70 ms, danach meist unter 35 ms. Die Simulation kostet ca. 0,5 ms (24 Soldaten) bzw. 1,4 ms (100 Spieler) pro Bild. Ein verdecktes Vorschaufenster wird vom System gedrosselt und taugt nicht zum Messen.
+Messung vom 25.12.2026 (MacBook Air M4 ohne Lüfter, 1600 × 900 Punkte bei 2× Pixeldichte, Stufe „Hoch“):
 
-Diese 60-FPS-Messung stammt von vor der Grafiküberarbeitung. Danach nachgemessen: Hügeldorf 60 FPS (Auflösung 91 %), Hafen 60 FPS (87 %). Für den Vergleich alt gegen neu zählt die Grafikzeit je Bild bei fester Auflösung (`tools/gpuzeit.js`, Mittel über vier Ansichten): Wald 14,2 → 14,1 ms, Wüste 10,7 → 10,1 ms, Insel 22,6 → 16,5 ms, Dorf 11,8 → 11,4 ms.
+- **Live, 24 Soldaten, automatische Auflösung** (sichtbares Fenster, 60-Hz-Takt): Wald 59 FPS und Bürohochhaus 60 FPS bei 78 % der Stufe, Hügeldorf 55 FPS bei 101 % (während der Messung wurde im Fenster geklickt).
+- **Zeichenzeit je Bild bei fester Auflösung** (intern 2000 × 1125, Ausgabe 3200 × 1800, kühles Gerät, ohne Simulation und Waffe, Mittel über 5–6 Blicke, `tools/bildzeit.js` `rund()`): Büro 9,2 ms · Industrie 9,9 · Wüstenprovinz 10,3 · Hafen 10,3 · Wüste 12,1 · Dorf 12,3 · Insel 12,8 · Herbsttal 13,5 · Horrorwald mit Zombies am Lager 14,0 · Wald 14,6 · Pass 14,7.
+- Der Boden wird seitdem nach Gras, Laub und Häusern gezeichnet (`world/sicht.js`): 0,6–1,5 ms weniger je Bild bei gleichem Bild. Außer beim Wald stammen die Werte von vor dieser Änderung.
+- Simulation: rund 1–1,5 ms je Bild mit 24 Soldaten oder 40 Spielern, im Bürohochhaus mit 48 Soldaten rund 5 ms.
+
+Unter Dauerlast wird das Gerät warm und langsamer; dann senkt die automatische Auflösung die Schärfe etwas, statt das Bild ruckeln zu lassen. Ein verdecktes Vorschaufenster wird gedrosselt und taugt nicht zum Messen.
+
 Weitere Effekte: weicher Rauch und Feuerbälle, Druckwelle und Brandflecken, Einschusslöcher je Material, leuchtende Leuchtspur, Treffer- und Unterdrückungseffekt.
 
 ## Projektstruktur
@@ -378,32 +411,34 @@ Stahlregen/
 ├── README_AI.md              Die Gegner-KI im Detail (Englisch)
 ├── index.html, style.css     Seite, HUD und Menüs
 ├── start.py                  Lokaler Webserver + Browserstart
-├── assets/textures/          Foto-Texturen (Poly Haven, CC0) mit Quellenliste
-├── assets/sky/               Himmelsfotos (Poly Haven, CC0) mit Quellenliste
-├── assets/menu/              Menübilder (eigene Aufnahmen aus dem Spiel)
-├── tools/                    Entwickler-Werkzeuge: vergleich.js (Waffe gegen Foto), trefferstudio.js (Treffer und Laufzyklen),
-│                             trefferformen.js (Trefferform gegen sichtbare Form), geschlossen.js (Modelle auf Löcher prüfen), aufsatzstudio.js (Nahaufnahmen von Aufsätzen und Visierbild), gpuzeit.js, gpuprofil.js und fpsmessung.js (Leistung),
-│                             rundblick.js (Kartenansichten), menubilder.js (Menübilder aufnehmen), duell.js und sichttest.js (Gegner-KI prüfen),
-│                             visiertest.js (verdeckt die Hand das Visier?), spielbogen.js (Waffen und Figuren im laufenden Spiel)
+├── assets/                   textures, sky (Poly Haven, CC0), klang (Klangbänke), licht (Innenlicht), figur, menu – Quellen jeweils in QUELLEN.md
+├── tools/                    Entwickler-Werkzeuge, im Browser per import() benutzt; jede Datei erklärt sich im Kopf
+│   ├── formen/, formen.py    Formen der Waffen, Figuren und Kartenteile (Abstandsfelder → .bin), Vorlagen in formen/QUELLEN.md
+│   ├── blender/              Stoff, Köpfe, Haare, Zombieköpfe, Berge, Felsen, Pflanzen, Feuer – immer nur über rechne.sh (Prozessor, ein Auftrag zur Zeit)
+│   ├── klang/, blut/         Klangbänke und Blutbilder erzeugen
+│   ├── *bild.js, *studio.js  Aufnahmen aus dem Spiel (Karte, Figur, Waffe, Mission, Menü); bildempfang.py nimmt sie entgegen
+│   ├── *test.js              Prüfungen: Missionen, Türen, Treppen, Schweben von Löchern, Gegnersicht, Zweibein, Bäume, Gas …
+│   ├── bildzeit.js           Bildzeiten messen (abwechselnd alt/neu)
+│   ├── lichtbacken.js        Lichtgitter der Innenräume rechnen
+│   └── pruefen.sh            Schreibfehler in allen Modulen finden
 └── src/
     ├── main.js               Spielschleife, Menüs, Rendering
-    ├── core/                 Eingabe, Sound, Hilfsfunktionen
-    ├── world/                Kollisionswelt, Terrain, Baukasten, Karten, zerstörbare Objekte, Oberflächen (surface.js),
-    │                         Himmel/Dunst (sky.js), Bäume und Büsche (flora.js), Gras (grass.js)
-    ├── combat/               Ballistik, Waffen, Granaten, Effekte, Partikel
-    │   └── guns/             Waffenmodelle: kit.js (Baukasten), gtex.js (Holz/Metall), ar.js (M4, M110),
-    │                         hk.js (G3, MP5), long.js (M249, AWM, M82, AUG), extra.js (AK), others.js (870, Glock, 686)
-    ├── actors/               Soldat, Körper und Gesichter (body.js), Wunden (wounds.js), Spieler, Ego-Waffe (Animationen), Hände (hands.js), Ragdoll,
-    │                         Zombies (zombie.js), großes Monster (monster.js)
-    ├── ai/                   Gegner-KI: Verhalten (bot.js), Sehen (vision.js), Lernen (learn.js), Wegfindung mit A* (navgrid.js)
-    ├── game/                 Spielmodi (match.js), Battle Royale: Kisten & Zone (br.js), Monster-Modus: Wellen (horde.js), Lagerfeuer (campfire.js),
-    │                         Nacht und Lampe (night.js); Inselkarte: world/maps/island.js
-    └── ui/                   HUD, Minimap, Punktestand, Inventar, Waffenbilder
+    ├── core/                 Eingabe, Netze (netz.js), Bildkette (post.js), Klang (audio, sfx, knall, geraeusche)
+    ├── world/                Kollision, Gelände, Baukasten (builder, aufbauten, grossbauten, anlagen, leben, haus, modelle, moebel),
+    │                         Oberflächen, Himmel, Pflanzen, Wasser, Zerstörung (mauerloch, baumfall, destructibles), Innenlicht (lichtraum), Stadt, Hubschrauber, Fallschirm
+    │   └── maps/             eine Datei je Karte, gemeinsame Teile in common.js und gross.js
+    ├── combat/               Ballistik, Waffen, Aufsätze, Raketen, Effekte (feuer, muzzle, blood, halt)
+    │   └── guns/             Waffenmodelle: Baukasten kit.js, je Familie eine Datei, fertige Körper in forms/
+    ├── actors/               Figuren (body, haut, gesicht, zivil, geisel), Hände (griff, griffe, nachladen), Wunden, Stümpfe, Ragdoll,
+    │                         Zombies und Monster
+    ├── ai/                   Gegner-KI: Verhalten (bot.js), Sehen (vision.js), Lernen (learn.js), Wegfindung (navgrid.js)
+    ├── game/                 Spielmodi (match, br, horde), Absprung, Kampagne (kampagne, missionen, einsatzgut), Schießhalle, Nacht und Lampe
+    └── ui/                   HUD, Minikarte, Menüs, Inventar, Waffenbilder
 ```
 
-**Eigene Waffe:** Eintrag in `src/combat/weapons.js` (`WEAPONS`) ergänzen, die ID in `PRIMARIES` bzw. `SECONDARIES` aufnehmen und ein Modell in `src/combat/guns/` bauen (oder ein vorhandenes `model` verwenden).
+**Eigene Waffe:** Eintrag in `src/combat/weapons.js` (`WEAPONS`) ergänzen, die ID in `PRIMARIES` bzw. `SECONDARIES` aufnehmen und ein Modell in `src/combat/guns/` bauen (oder ein vorhandenes `model` verwenden). Nach der ID der vorhandenen Waffen suchen: Griffpunkte, Nachladen, Rückstoß, Klang, Mündungsfeuer, Aufsätze und Waffenbilder haben je eine Tabelle.
 **Eigene Karte:** Datei in `src/world/maps/` anlegen (Vorlage: `village.js`) und in `maps/index.js` eintragen.
 
-Zum Testen ohne Menü: `index.html?test&map=forest&bots=10` (weitere Parameter: `mode=conquest|tdm|ffa|br|monster|range`, `w=<Waffen-ID>`).
+Zum Testen ohne Menü: `index.html?test&map=forest&bots=10` (weitere Parameter: `mode=conquest|tdm|ffa|br|monster|range|kampagne`, `mission=<id>`, `w=<Waffen-ID>`).
 
 Häuser: Türen werden beim Bau freigehalten (keine Innenwand und keine Requisiten im Durchgang), Häuser am Hang bekommen ein tieferes Fundament und Stufen vor erhöhten Türen.

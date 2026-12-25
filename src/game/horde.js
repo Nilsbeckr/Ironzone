@@ -39,7 +39,7 @@ export class Horde {
     const C = this.camp; let threat = 0;
     for (const z of this.zombies) if (z.alive && (z.pos.x - C.pos.x) ** 2 + (z.pos.z - C.pos.z) ** 2 < 2.6 * 2.6) threat++;
     C.update(dt, threat);
-    if (C.out && !this.fireOut) { this.fireOut = true; if (G.hud) G.hud.center('<b style="font-size:40px;letter-spacing:5px;color:#ff5a48">DAS FEUER IST AUS</b>', 3); this.endT = 3; }
+    if (C.out && !this.fireOut) { this.fireOut = true; if (G.hud) G.hud.center('<b style="color:var(--feind)">Das Feuer ist aus</b>', 3); this.endT = 3; }
     if (this.fireOut) { if ((this.endT -= dt) <= 0 && !this.ended) { this.ended = true; this.match.end(1); } return; }
     if ((this.warnT -= dt) <= 0 && threat > 0 && G.hud && G.time - C.hitT < 1) { this.warnT = 7; G.hud.notify(C.hp < 35 ? 'Das Feuer geht aus!' : 'Zombies am Feuer!', 'bad'); }
     if (this.noLives) { if (P.deadT > 3.2) this.match.end(1); return; }
@@ -71,7 +71,7 @@ export class Horde {
     const every = this.big >= 1.5 ? 1 : this.big <= 0.6 ? 3 : 2;
     this.monToSpawn = w >= 2 && (w - 2) % every === 0 ? Math.max(1, Math.round((1 + Math.floor((w - 2) / 5)) * Math.min(1.5, this.big))) : 0;
     this.monAt = rand(10, 22);
-    if (G.hud) G.hud.center(`<b style="font-size:42px;letter-spacing:6px;color:#ff5a48">WELLE ${w}</b><br><span>${this.toSpawn} Zombies${this.monToSpawn ? ` · ${this.monToSpawn > 1 ? this.monToSpawn + ' Monster' : 'ein Monster'}` : ''}</span>`, 3.5);
+    if (G.hud) G.hud.center(`<b>Welle ${w}</b><br><span>${this.toSpawn} Zombies${this.monToSpawn ? ` · ${this.monToSpawn > 1 ? this.monToSpawn + ' Monster' : 'ein Monster'}` : ''}</span>`, 3.5);
     if (G.audio) G.audio.monster('growl', G.player.s.pos.x + 40, 1, G.player.s.pos.z);
   }
   endWave() {
@@ -80,7 +80,7 @@ export class Horde {
     const s = G.player.s;
     for (const wpn of s.weapons) if (wpn && !wpn.def.melee) wpn.reserve = wpn.def.reserve;
     s.grenades.frag = Math.max(s.grenades.frag, 2); s.health = Math.max(s.health, 100);
-    if (G.hud) G.hud.center(`<b style="font-size:30px;letter-spacing:4px">WELLE ${this.wave} ÜBERSTANDEN</b><br><span>Munition aufgefüllt · Feuer geschürt · nächste Welle in 14 s</span>`, 4);
+    if (G.hud) G.hud.center(`<b>Welle ${this.wave} überstanden</b><br><span>Munition aufgefüllt · Feuer geschürt · nächste Welle in 14 s</span>`, 4);
     if (G.audio) G.audio.ui('capture');
   }
 

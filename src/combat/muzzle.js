@@ -1,153 +1,157 @@
 import * as THREE from 'three';
-import { G } from '../core/context.js';
 import { rand } from '../core/utils.js';
 
-// Mündungsfeuer: prozedurale Flammenbilder in mehreren Varianten, gemeinsam für die Ego-Waffe und die Waffen der Bots.
-// Echte Mündungsfeuer sind kurz (1–2 ms, im Spiel ein bis zwei Bilder), von hinten ein heller Kern mit Zacken aus den
-// Schlitzen des Feuerdämpfers, von der Seite ein Kegel mit heller Machscheibe kurz vor der Mündung. Eine Mündungsbremse bläst
-// das Gas seitlich aus (zwei Strahlen quer zur Laufachse), ein Schalldämpfer zeigt fast nichts, Kurzwaffen einen runden Ball.
+// Mündungsfeuer als kleine Gaswolke, die im Shader Schritt für Schritt durchlaufen wird – von hinten, von der Seite und von vorn stimmig, jeder Schuss anders.
+// Aufbau wie bei echten Aufnahmen: weißglühender Kern direkt an der Mündung, dahinter eine dunkle Lücke (Stoßwelle), eine rötliche Scheibe wenige Zentimeter davor und
+// dann das eigentliche Feuer: unverbranntes Pulvergas, das sich an der Luft neu entzündet und zerfranst. Ein Feuerdämpfer teilt es in kleine Zungen und lässt oft fast nichts übrig,
+// eine Mündungsbremse bläst es zur Seite, kurze Läufe und Flinten zeigen einen großen Ball. Dauer rund 50 ms: hell und klein, dann größer, dunkler und in Fetzen.
 
-function canvas(w, h, draw) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-let T = null;
-/** Texturen: star[4] (von hinten), cone[3] (von der Seite, Mündung links), jet (Bremse), ball (Kurzwaffe) */
-export function flashTextures() {
-  if (T) return T;
-  const star = (prongs, seed) => canvas(128, 128, (x, s) => {
-    let r = seed; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
-    const c = s / 2;
-    x.globalCompositeOperation = 'lighter';
-    const g = x.createRadialGradient(c, c, 0, c, c, c * 0.55);
-    g.addColorStop(0, 'rgba(255,255,235,1)'); g.addColorStop(0.25, 'rgba(255,225,150,.9)'); g.addColorStop(0.6, 'rgba(255,140,40,.3)'); g.addColorStop(1, 'rgba(255,90,10,0)');
-    x.fillStyle = g; x.fillRect(0, 0, s, s);
-    // Zacken aus den Schlitzen: schmale, sich verjüngende Flammenzungen, leicht ungleich lang
-    for (let i = 0; i < prongs; i++) {
-      const a = i / prongs * Math.PI * 2 + (rnd() - 0.5) * 0.35, L = c * (0.62 + rnd() * 0.36), w = 4 + rnd() * 5;
-      x.save(); x.translate(c, c); x.rotate(a);
-      const sg = x.createLinearGradient(0, 0, L, 0); sg.addColorStop(0, 'rgba(255,245,200,.95)'); sg.addColorStop(0.45, 'rgba(255,170,60,.6)'); sg.addColorStop(1, 'rgba(255,90,10,0)');
-      x.fillStyle = sg; x.beginPath(); x.moveTo(0, -w); x.quadraticCurveTo(L * 0.5, -w * 0.7, L, (rnd() - 0.5) * 3); x.quadraticCurveTo(L * 0.5, w * 0.7, 0, w); x.fill(); x.restore();
+let N3 = null;
+/** nahtloses 3D-Rauschen (32³, zwei Oktaven) */
+function rauschen() {
+  if (N3) return N3;
+  const n = 32, D = new Uint8Array(n * n * n), lat = (k, seed) => { const a = new Float32Array(k * k * k); let r = seed; for (let i = 0; i < a.length; i++) { r = (r * 16807) % 2147483647; a[i] = r / 2147483647; } return a; };
+  const L = [[4, lat(4, 71), 0.6], [8, lat(8, 913), 0.4]], f = (t) => t * t * (3 - 2 * t);
+  for (let z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let v = 0;
+    for (const [k, A, w] of L) {
+      const s = k / n, X = x * s, Y = y * s, Z = z * s, i = X | 0, j = Y | 0, l = Z | 0, a = f(X - i), b = f(Y - j), c = f(Z - l), g = (p, q, r) => A[((r % k) * k + (q % k)) * k + (p % k)], m = (p, q, t) => p + (q - p) * t;
+      v += w * m(m(m(g(i, j, l), g(i + 1, j, l), a), m(g(i, j + 1, l), g(i + 1, j + 1, l), a), b), m(m(g(i, j, l + 1), g(i + 1, j, l + 1), a), m(g(i, j + 1, l + 1), g(i + 1, j + 1, l + 1), a), b), c);
     }
-    // Funken/Glutkörner
-    for (let i = 0; i < 14; i++) { const a = rnd() * 6.28, d = c * (0.2 + rnd() * 0.7); x.fillStyle = `rgba(255,${180 + rnd() * 60 | 0},90,${0.3 + rnd() * 0.5})`; x.fillRect(c + Math.cos(a) * d, c + Math.sin(a) * d, 1.5, 1.5); }
-  });
-  const cone = (seed, long) => canvas(256, 64, (x, w, h) => {
-    let r = seed; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
-    const cy = h / 2; x.globalCompositeOperation = 'lighter';
-    // Gaskegel: von der Mündung (links) breiter werdend, dann ausfransend
-    for (let i = 0; i < 26; i++) {
-      const t = i / 26, px = 4 + t * w * (long ? 0.95 : 0.8), rad = 5 + t * h * 0.42 * (0.7 + rnd() * 0.5), a = (1 - t) * 0.35 + 0.05;
-      const g = x.createRadialGradient(px, cy + (rnd() - 0.5) * t * 10, 0, px, cy, rad);
-      g.addColorStop(0, `rgba(255,${200 - t * 90 | 0},${110 - t * 90 | 0},${a})`); g.addColorStop(1, 'rgba(255,90,10,0)');
-      x.fillStyle = g; x.fillRect(px - rad, 0, rad * 2, h);
-    }
-    // Machscheibe: heller, schmaler Fleck kurz vor der Mündung, dahinter ein zweiter, schwächerer
-    for (const [px, k] of [[w * 0.2, 1], [w * 0.38, 0.45]]) {
-      const g = x.createRadialGradient(px, cy, 0, px, cy, h * 0.3); g.addColorStop(0, `rgba(255,255,230,${0.95 * k})`); g.addColorStop(0.4, `rgba(255,210,120,${0.5 * k})`); g.addColorStop(1, 'rgba(255,120,20,0)');
-      x.fillStyle = g; x.save(); x.translate(px, cy); x.scale(0.55, 1); x.translate(-px, -cy); x.fillRect(px - h, 0, h * 2, h); x.restore();
-    }
-    const g = x.createLinearGradient(0, 0, 18, 0); g.addColorStop(0, 'rgba(255,250,220,.9)'); g.addColorStop(1, 'rgba(255,200,100,0)');
-    x.fillStyle = g; x.fillRect(0, cy - 6, 18, 12);
-  });
-  const jet = canvas(128, 64, (x, w, h) => {
-    x.globalCompositeOperation = 'lighter'; const cy = h / 2;
-    for (let i = 0; i < 16; i++) { const t = i / 16, px = t * w * 0.9, rad = 4 + t * h * 0.45, g = x.createRadialGradient(px, cy, 0, px, cy, rad); g.addColorStop(0, `rgba(255,${210 - t * 100 | 0},90,${0.4 * (1 - t) + 0.05})`); g.addColorStop(1, 'rgba(255,90,10,0)'); x.fillStyle = g; x.fillRect(px - rad, 0, rad * 2, h); }
-  });
-  const ball = canvas(128, 128, (x, s) => {
-    const c = s / 2, g = x.createRadialGradient(c, c, 0, c, c, c);
-    g.addColorStop(0, 'rgba(255,250,225,1)'); g.addColorStop(0.2, 'rgba(255,215,140,.9)'); g.addColorStop(0.5, 'rgba(255,130,40,.35)'); g.addColorStop(1, 'rgba(255,80,10,0)');
-    x.fillStyle = g; x.fillRect(0, 0, s, s);
-  });
-  T = { star: [star(4, 11), star(5, 29), star(6, 47), star(3, 83)], cone: [cone(7, false), cone(19, true), cone(31, false)], jet, ball };
-  return T;
+    D[(z * n + y) * n + x] = Math.max(0, Math.min(255, (v - 0.5) * 1.7 * 255 + 127));
+  }
+  N3 = new THREE.Data3DTexture(D, n, n, n); N3.format = THREE.RedFormat; N3.minFilter = N3.magFilter = THREE.LinearFilter; N3.wrapS = N3.wrapT = N3.wrapR = THREE.RepeatWrapping; N3.unpackAlignment = 1; N3.needsUpdate = true;
+  return N3;
 }
 
 /** Art des Mündungsfeuers je Waffe und Mündungsaufsatz */
 export function flashKind(def) {
   if (def.suppressed) return 'sd';
+  if (def.launcher) return 'rohr';                                     // Rohrmündung: weicher Feuerstoß, die Hauptflamme geht nach hinten
   if (def.att && def.att.muzzle === 'komp') return 'brake';
-  if (def.model === 'ak' || def.model === 'amr') return 'brake';      // AK-Kompensator, Mündungsbremse des schweren Gewehrs
+  if (def.model === 'ak') return 'schraeg';                            // schräg angeschnittene Bremse: bläst nach rechts oben
+  if (def.model === 'amr') return 'brake';                             // Mündungsbremse des schweren Gewehrs
   if (def.model === 'pistol' || def.model === 'revolver') return 'ball';
-  if (def.model === 'shotgun') return 'shotgun';
+  if (def.model === 'shotgun' || def.pellets) return 'shotgun';
+  if (def.model === 'minigun' || def.model === 'sniper') return 'offen';   // glatte Mündung ohne Feuerdämpfer
   return 'hider';
 }
 
-const add = (map, col) => new THREE.MeshBasicMaterial({ map, color: col, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false });
+/** feuer: [Mitte, Radius, halbe Länge, Stärke] des großen Feuers, kern: Größe des weißen Kerns, jets: Zungen [Winkel um den Lauf (0 = rechts, 90° = oben), Neigung nach vorn, Länge, Breite],
+ *  streu: wie stark die Stärke von Schuss zu Schuss schwankt */
+const r3 = Math.PI / 180, ART = {
+  hider: { feuer: [0.44, 0.17, 0.27, 0.72], kern: 0.85, streu: 0.75, jets: [[-18, 38, 0.4, 0.15], [32, 42, 0.5, 0.17], [90, 45, 0.52, 0.17], [148, 42, 0.5, 0.17], [198, 38, 0.4, 0.15]] },
+  schraeg: { feuer: [0.4, 0.17, 0.27, 0.95], kern: 1.05, streu: 0.5, jets: [[62, 34, 0.7, 0.24], [18, 50, 0.4, 0.17], [110, 48, 0.42, 0.18]] },
+  brake: { feuer: [0.34, 0.12, 0.22, 0.7], kern: 1, streu: 0.35, jets: [[4, 10, 0.8, 0.24], [176, 10, 0.8, 0.24], [22, 22, 0.5, 0.18], [158, 22, 0.5, 0.18]] },
+  ball: { feuer: [0.42, 0.25, 0.3, 0.95], kern: 0.9, streu: 0.6, jets: [] },
+  offen: { feuer: [0.46, 0.22, 0.36, 1], kern: 1, streu: 0.5, jets: [] },
+  rohr: { feuer: [0.34, 0.24, 0.3, 0.7], kern: 0.4, streu: 0.3, jets: [] },
+  shotgun: { feuer: [0.6, 0.24, 0.46, 1.1], kern: 1.15, streu: 0.35, jets: [] },
+};
 
-/** Ein Mündungsfeuer als Gruppe: Stern (zur Kamera), zwei gekreuzte Flammenkegel entlang der Laufachse, zwei Seitenstrahlen (Bremse) */
-export class Flash {
-  constructor(parent) {
-    const t = flashTextures();
-    this.star = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), add(t.star[0], new THREE.Color(2.2, 1.7, 1.15)));
-    const cg = new THREE.PlaneGeometry(1, 0.25); cg.translate(0.5, 0, 0);   // Ursprung an der Mündung, Kegel entlang +x
-    this.cones = [0, 1].map(() => new THREE.Mesh(cg, add(t.cone[0], new THREE.Color(1.9, 1.35, 0.85))));
-    const jg = new THREE.PlaneGeometry(1, 0.5); jg.translate(0.5, 0, 0);
-    this.jets = [0, 1].map(() => new THREE.Mesh(jg, add(t.jet, new THREE.Color(1.7, 1.2, 0.75))));
-    this.all = [this.star, ...this.cones, ...this.jets];
-    for (const m of this.all) { m.visible = false; m.renderOrder = 15; m.frustumCulled = false; parent.add(m); }
-    this.t = 0; this.max = 0.04; this.kind = 'hider'; this.size = 1;
-    this.p = new THREE.Vector3(); this.d = new THREE.Vector3(0, 0, -1); this.camQ = new THREE.Quaternion(); this.camP = new THREE.Vector3();
+// Die Gaswolke wird vor dem eigentlichen Bild in eine kleine Textur gerechnet (sonst kostet sie beim Zielen, wo sie groß im Bild steht, viele Millisekunden) und dann als Fläche eingeblendet.
+const LAGE = /* glsl */`uniform vec3 uP, uZ, uR, uU; uniform vec2 uB; uniform float uS; varying vec3 vW; varying vec2 vUv;
+vec3 lage() { float hz = uB.y * 0.5 + 0.05; vUv = position.xy + 0.5; return uP + uZ * uS * (hz - 0.1) + (uR * position.x + uU * position.y) * uS * 2.2 * sqrt(uB.x * uB.x * 2.0 + hz * hz); }`;   // Bildfläche in der Mitte der Wolke, zur Kamera gedreht
+const VS = LAGE + /* glsl */`void main() { vW = lage(); gl_Position = vec4(position.xy * 2.0, 0.0, 1.0); }`;
+const VS2 = LAGE + /* glsl */`void main() { vW = lage(); gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0); }`;
+const FS2 = /* glsl */`uniform sampler2D uT; uniform vec3 uP, uX, uY, uZ, uSeed, uCam; uniform float uS, uAge, uFunken; varying vec2 vUv; varying vec3 vW;
+void main() {
+  vec4 c = texture2D(uT, vUv); vec3 F = vec3(0.0);
+  if (uFunken > 0.5) { mat3 B = mat3(uX, uY, uZ); vec3 o = ((uCam - uP) / uS) * B, v = normalize(vW - uCam) * B;
+    // glühende Pulverkörner: kurze Striche, die nach vorn wegfliegen
+    for (int i = 0; i < 6; i++) { if (float(i) >= uFunken) break; vec3 z = fract(sin(vec3(1.0, 2.0, 3.0) * (float(i) * 7.13 + uSeed.x * 91.7)) * 43758.5453), D = normalize(vec3((z.xy * 2.0 - 1.0) * 0.5, 1.0)), n = cross(v, D); float q = length(n), ab = abs(dot(o, n)) / q, u = dot(cross(v, o), n) / (q * q), sp = (0.1 + uAge * 0.75) * (0.6 + z.z * 0.7), w = max(0.0035, fwidth(ab) * 0.7);
+    F += vec3(1.0, 0.5, 0.13) * exp(-ab * ab / (w * w)) * smoothstep(sp - 0.13, sp - 0.02, u) * step(u, sp) * 7.0 * (1.0 - uAge * 0.7); }
   }
-  /** pos/dir im Raum des Elternobjekts; size ≈ Länge des Flammenkegels in m */
-  fire(pos, dir, kind, size, camQ, camP = null) {
-    const t = flashTextures();
-    this.kind = kind; this.size = size * rand(0.8, 1.2); this.t = this.max = kind === 'shotgun' ? 0.05 : 0.035;
-    this.p.copy(pos); this.d.copy(dir).normalize(); if (camQ) this.camQ.copy(camQ); if (camP) this.camP.copy(camP); else this.camP.set(0, 0, 0);
-    this.star.material.map = t.star[Math.floor(Math.random() * 4)];
-    this.star.material.map = kind === 'shotgun' ? t.ball : kind === 'ball' ? (Math.random() < 0.5 ? t.ball : t.star[3]) : this.star.material.map;   // Schrot: runder Feuerball, kein Stern
-    const cm = t.cone[Math.floor(Math.random() * 3)]; for (const c of this.cones) c.material.map = cm;
-    this.roll = Math.random() * Math.PI;
+  if (max(max(c.r, c.a), F.r) < 0.006) discard; gl_FragColor = vec4(c.rgb + F * (1.0 - c.a), c.a);
+}`;
+const FS = /* glsl */`precision highp sampler3D; uniform sampler3D uN; uniform vec3 uP, uX, uY, uZ, uSeed, uCam; uniform vec2 uOff, uB; uniform vec4 uF; uniform vec4 uJ[5]; uniform float uJw[5]; uniform float uS, uAge, uKern, uKraft; varying vec3 vW;
+vec2 gas(vec3 q) {   // x: Dichte, y: Hitze
+  float r = length(q.xy), a = uAge, w = max(q.z, 0.0);
+  // Rauschen in Strömungsrichtung gestreckt: vom Lauf weg ziehen sich Schlieren, erst weiter außen verwirbelt das Gas
+  float R = length(q + vec3(0.0, 0.0, 0.1)); vec3 D0 = (q + vec3(0.0, 0.0, 0.1)) / max(R, 1e-3), s = D0 * 0.62 + uSeed + vec3(0.0, 0.0, R * 0.55 - a * 0.3), s2 = q * 1.7 + uSeed.zxy - D0 * a * 0.3;
+  float n = texture(uN, s).r, m = texture(uN, D0 * 1.7 + uSeed.yzx + vec3(0.0, R * 0.8 - a * 0.4, 0.0)).r, w2 = texture(uN, s2).r, w3 = texture(uN, s2 * 2.6).r;
+  float e = mix(n * 0.5 + m * 0.5, w2 * 0.6 + w3 * 0.4, smoothstep(0.25, 0.95, R) * (0.35 + 0.4 * a)) * 2.0 - 1.0, d = 0.0, T = 0.0;
+  // Kern: schmaler, weißglühender Kegel; er verlischt als Erstes
+  float kr = (0.03 + w * 0.42) * uKern, k = clamp(1.0 - r / kr, 0.0, 1.0) * smoothstep(-0.03, 0.01, q.z) * smoothstep(0.19, 0.05, q.z) * (1.0 - smoothstep(0.15, 0.6, a)); d += k * 5.0; T += k * 1.6;
+  // rötliche Scheibe hinter der Stoßwelle
+  float sch = clamp(1.0 - r / (0.12 * uKern), 0.0, 1.0) * exp(-pow((q.z - 0.235 - a * 0.05) / 0.022, 2.0)) * (1.0 - a); d += sch * 1.6; T += sch * 0.55;
+  // großes Feuer: verwirbelter Ballen, wächst, rückt nach vorn und reißt auf
+  vec3 f = (q - vec3(uOff, uF.x + a * 0.16)) / (vec3(uF.y, uF.y, uF.z) * (1.0 + a * 0.55)); float L = length(f), b = 1.0 - L + e * (0.95 + a * 0.5) - 0.12 - a * 0.42;
+  b = clamp(b, 0.0, 1.0) * uF.w * smoothstep(0.03, 0.2, q.z); d += b * b * 3.4; T += b * (1.05 - L * 0.3) * (1.0 - a * 0.55);
+  // Zungen aus den Schlitzen
+  for (int i = 0; i < 5; i++) { if (uJ[i].w <= 0.0) break; vec3 D = uJ[i].xyz; float t = dot(q, D), l = uJ[i].w * (1.0 + a * 0.3), u = clamp(t / l, 0.0, 1.0), rr = length(q - D * t), br = uJw[i] * (0.22 + u * 1.05) * (1.0 + a * 0.4);
+    float j = clamp(1.0 - rr / br + e * (0.4 + u * 0.9) - u * u * 0.75 - a * 0.45, 0.0, 1.0) * step(0.0, t) * smoothstep(1.25, 0.8, t / l); d += j * j * 3.6; T += j * (1.25 - u * 0.75) * (1.0 - a * 0.5); }
+  return vec2(d, T);
+}
+void main() {
+  vec3 o = (uCam - uP) / uS, v = normalize(vW - uCam); mat3 B = mat3(uX, uY, uZ); o = o * B; v = v * B;
+  // Kasten um die Flamme (halbe Breite, Länge): kurze Wege, feine Schritte
+  vec3 iv = 1.0 / v, ta = (vec3(-uB.x, -uB.x, -0.1) - o) * iv, tb = (vec3(uB.x, uB.x, uB.y) - o) * iv, tn = min(ta, tb), tf = max(ta, tb);
+  float t0 = max(max(tn.x, tn.y), max(tn.z, 0.0)), t1 = min(tf.x, min(tf.y, tf.z));
+  const int N = 32; float st = max(t1 - t0, 0.0) / float(N), j = fract(52.9829189 * fract(dot(gl_FragCoord.xy + floor(uSeed.xy * 71.0), vec2(0.06711056, 0.00583715)))), t = t0 + st * (0.3 + j * 0.4), A = 0.0; vec3 C = vec3(0.0);
+  for (int i = 0; i < N; i++) {
+    vec2 g = gas(o + v * t); t += st; if (g.x < 0.004) continue;
+    float a = 1.0 - exp(-g.x * st * 9.0), T = clamp(g.y, 0.0, 1.5);
+    vec3 e = mix(vec3(0.95, 0.17, 0.012), vec3(1.0, 0.4, 0.05), smoothstep(0.05, 0.4, T)); e = mix(e, vec3(1.0, 0.6, 0.17), smoothstep(0.35, 0.8, T)); e = mix(e, vec3(1.0, 0.86, 0.55), smoothstep(0.8, 1.35, T));
+    C += (1.0 - A) * a * e * (0.35 + 7.6 * T * T); A += (1.0 - A) * a;
+    if (A > 0.985) break;
+  }
+  float K = uKraft * mix(1.0, 0.42, uAge); 
+  gl_FragColor = vec4(C * K, A * 0.4 * min(1.0, K));
+}`;
+/** Stärke eines Schusses (0,2…1): Feuerdämpfer lassen oft fast nichts übrig, manche Schüsse zünden kräftig nach */
+export function schussKraft(kind) { const A = ART[kind]; if (!A) return 0; const r = Math.random(); return 1 - A.streu * (0.2 + 0.65 * r * r) + rand(-0.06, 0.06); }
+const FLAECHE = new THREE.PlaneGeometry(1, 1);
+
+/** Ein Mündungsfeuer; pos/dir im Raum des Elternobjekts, size ≈ Länge der Flamme in m */
+export class Flash {
+  constructor(parent, px = 128) {
+    const J = Array.from({ length: 5 }, () => new THREE.Vector4());
+    this.u = { uN: { value: rauschen() }, uP: { value: new THREE.Vector3() }, uX: { value: new THREE.Vector3(1, 0, 0) }, uY: { value: new THREE.Vector3(0, 1, 0) }, uZ: { value: new THREE.Vector3(0, 0, -1) }, uSeed: { value: new THREE.Vector3() }, uOff: { value: new THREE.Vector2() }, uB: { value: new THREE.Vector2(1, 1) }, uFunken: { value: 0 },
+      uF: { value: new THREE.Vector4() }, uJ: { value: J }, uJw: { value: [0, 0, 0, 0, 0] }, uS: { value: 1 }, uAge: { value: 0 }, uKern: { value: 1 }, uKraft: { value: 1 } };
+    Object.assign(this.u, { uCam: { value: new THREE.Vector3() }, uR: { value: new THREE.Vector3() }, uU: { value: new THREE.Vector3() } });
+    this.rt = new THREE.WebGLRenderTarget(px, px, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false }); const { uP, uX, uY, uZ, uB, uS, uR, uU, uSeed, uCam, uAge, uFunken } = this.u;
+    this.vor = new THREE.Mesh(FLAECHE, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: VS, fragmentShader: FS, blending: THREE.NoBlending, depthTest: false, depthWrite: false, toneMapped: false })); this.vor.frustumCulled = false;
+    this.m = new THREE.Mesh(FLAECHE, new THREE.ShaderMaterial({ uniforms: { uT: { value: this.rt.texture }, uP, uX, uY, uZ, uB, uS, uR, uU, uSeed, uCam, uAge, uFunken }, vertexShader: VS2, fragmentShader: FS2, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation, toneMapped: false }));
+    this.m.visible = false; this.m.renderOrder = 15; this.m.frustumCulled = false; this.m.userData.noAO = true; parent.add(this.m);
+    this.t = 0; this.max = 0.05; this.kind = 'hider'; this.p = this.u.uP.value; this.d = this.u.uZ.value; this.kraft = 1;
+  }
+  fire(pos, dir, kind, size, kraft = schussKraft(kind)) {
+    const A = ART[kind], u = this.u; this.kind = kind; if (!A) { this.t = 0; this.m.visible = false; this.kraft = 0; return; }
+    const k = this.kraft = kraft;
+    this.t = this.max = kind === 'shotgun' ? 0.062 : 0.05; this.p.copy(pos); this.d.copy(dir).normalize();
+    u.uS.value = size * (0.85 + k * 0.35); u.uKern.value = A.kern * rand(0.9, 1.15); u.uKraft.value = 0.65 + 0.5 * k; u.uSeed.value.set(Math.random(), Math.random(), Math.random()); u.uOff.value.set(rand(-0.05, 0.05), rand(-0.02, 0.06));
+    const F = A.feuer; u.uF.value.set(F[0] * rand(0.88, 1.12), F[1] * rand(0.85, 1.2), F[2] * rand(0.85, 1.2), F[3] * (0.45 + 0.6 * k));
+    for (let i = 0; i < 5; i++) { const j = A.jets[i], v = u.uJ.value[i]; if (!j) { v.set(0, 0, 1, 0); continue; } const a = (j[0] + rand(-9, 9)) * r3, n = (j[1] + rand(-6, 6)) * r3; v.set(Math.cos(a) * Math.cos(n), Math.sin(a) * Math.cos(n), Math.sin(n), j[2] * rand(0.55, 1.15) * (0.6 + 0.5 * k)); u.uJw.value[i] = j[3] * rand(0.8, 1.2); }
+    // Kasten: Reichweite von Feuer und Zungen einschließlich Wachstum
+    let lat = F[1] * 2 + 0.08, len = F[0] * 1.12 + 0.18 + F[2] * 2; for (let i = 0; i < A.jets.length; i++) { const v = u.uJ.value[i], l = v.w * 1.45, w = u.uJw.value[i] * 1.1; lat = Math.max(lat, l * Math.max(Math.abs(v.x), Math.abs(v.y)) + w); len = Math.max(len, l * v.z + w); }
+    u.uB.value.set(lat, len); u.uFunken.value = Math.floor(Math.random() * (kind === 'shotgun' ? 7 : 4) * (0.4 + k));
     this.update(0);
   }
-  update(dt) {
-    this.t -= dt;
-    const on = this.t > 0 && this.kind !== 'sd';
-    for (const m of this.all) m.visible = on;
-    if (!on) return;
-    const k = this.t / this.max, f = 0.55 + 0.45 * k, S = this.size;   // im zweiten Bild schwächer und etwas größer
-    const brake = this.kind === 'brake', ball = this.kind === 'ball', sg = this.kind === 'shotgun';
-    // Stern: zur Kamera gedreht, um die Laufachse zufällig verdreht
-    this.star.position.copy(this.p).addScaledVector(this.d, S * 0.12);
-    this.star.quaternion.copy(this.camQ); this.star.rotateZ(this.roll);
-    const ss = S * (ball ? 0.9 : sg ? 0.8 : brake ? 0.6 : 0.85) * (1.15 - k * 0.15); this.star.scale.set(ss, ss, 1);
-    this.star.material.opacity = f;
-    // Kegel entlang der Laufachse, um die Achse zur Kamera gedreht (von hinten fast unsichtbar, von der Seite voll)
-    const side = axisFace(_q, this.d, _v.copy(this.camP).sub(this.p));
-    this.cones.forEach((c, i) => {
-      c.visible = !ball && side > 0.05;
-      c.position.copy(this.p); c.quaternion.copy(_q); if (i) c.rotateX(0.5 + this.roll * 0.3);
-      const L = S * (sg ? 1.5 : brake ? 0.55 : 1) * (1.1 - k * 0.1); c.scale.set(L, L * (sg ? 1.6 : 1) * (i ? 0.8 : 1), 1); c.material.opacity = f * side * (i ? 0.5 : 1);
-    });
-    // Seitenstrahlen der Bremse: quer zur Achse nach links/rechts (waagerecht zur Waffe)
-    this.jets.forEach((j, i) => {
-      j.visible = brake;
-      if (!brake) return;
-      _w.set(0, 1, 0).cross(this.d).normalize().multiplyScalar(i ? 1 : -1).addScaledVector(this.d, 0.25).normalize();
-      j.position.copy(this.p).addScaledVector(this.d, -S * 0.04);
-      const sj = axisFace(_q2, _w, _v.copy(this.camP).sub(j.position)); j.quaternion.copy(_q2);
-      const L = S * 0.6 * (1.1 - k * 0.1); j.scale.set(L, L, 1); j.material.opacity = f * (0.35 + 0.65 * sj);
-    });
+  /** Gaswolke für dieses Bild vorab rechnen (vor dem Zeichnen der Szene) */
+  male(renderer, cam) {
+    cam.updateMatrixWorld(); const u = this.u, e = cam.matrixWorld.elements; u.uCam.value.setFromMatrixPosition(cam.matrixWorld); u.uR.value.set(e[0], e[1], e[2]).normalize(); u.uU.value.set(e[4], e[5], e[6]).normalize();
+    renderer.setRenderTarget(this.rt); renderer.render(this.vor, cam);
   }
-}
-const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _v = new THREE.Vector3(), _w = new THREE.Vector3();
-const _bx = new THREE.Vector3(), _by = new THREE.Vector3(), _bz = new THREE.Vector3(), _bm = new THREE.Matrix4();
-/** Drehung einer Fläche mit Längsachse x = axis, deren Vorderseite möglichst zur Kamera zeigt; gibt zurück, wie seitlich man sie sieht (0…1) */
-function axisFace(out, axis, toCam) {
-  _bx.copy(axis).normalize(); const L = toCam.length() || 1;
-  _bz.copy(toCam).addScaledVector(_bx, -toCam.dot(_bx)); const side = _bz.length() / L;
-  if (side < 1e-4) _bz.set(0, 1, 0).addScaledVector(_bx, -_bx.y);
-  _bz.normalize(); _by.crossVectors(_bz, _bx);
-  out.setFromRotationMatrix(_bm.makeBasis(_bx, _by, _bz));
-  return Math.min(1, side * 1.6);
+  update(dt) {
+    this.t -= dt; const on = this.t > 0 && this.kind !== 'sd'; this.m.visible = on; if (!on) return;
+    const u = this.u, z = this.d, x = u.uX.value, y = u.uY.value; u.uAge.value = 1 - this.t / this.max;
+    x.set(-z.z, 0, z.x); if (x.lengthSq() < 1e-6) x.set(1, 0, 0); x.normalize(); y.crossVectors(x, z).normalize();   // rechts und oben zur Laufachse
+  }
 }
 
 /** Mündungsfeuer der Bots in der Welt: kleiner Vorrat an Flash-Gruppen (nur sichtbar, solange sie leuchten) */
 export class WorldFlashes {
   constructor(scene, n = 8) { this.pool = Array.from({ length: n }, () => new Flash(scene)); this.i = 0; }
-  fire(pos, dir, kind, size) { const f = this.pool[this.i = (this.i + 1) % this.pool.length]; f.fire(pos, dir, kind, size, G.camera ? G.camera.quaternion : null, G.camera ? G.camera.position : null); }
-  update(dt) { for (const f of this.pool) if (f.t > 0) { if (G.camera) { f.camQ.copy(G.camera.quaternion); f.camP.copy(G.camera.position); } f.update(dt); } }
+  fire(pos, dir, kind, size, kraft) { const f = this.pool[this.i = (this.i + 1) % this.pool.length]; f.fire(pos, dir, kind, size, kraft); return f; }
+  update(dt) { for (const f of this.pool) if (f.t > 0) f.update(dt); }
   clear() { for (const f of this.pool) { f.t = 0; f.update(0); } }
+}
+
+/** Vor jedem Bild: alle leuchtenden Mündungsfeuer vorab rechnen */
+export function flashVorab(renderer, welt, cam, ego, egoCam) {
+  let da = false; const alt = renderer.getRenderTarget(), ac = renderer.autoClear, sm = renderer.shadowMap.needsUpdate, au = renderer.shadowMap.autoUpdate; renderer.autoClear = false; renderer.shadowMap.needsUpdate = renderer.shadowMap.autoUpdate = false;
+  if (welt) for (const f of welt.pool) if (f.m.visible) { f.male(renderer, cam); da = true; }
+  if (ego && ego.m.visible) { ego.male(renderer, egoCam); da = true; }
+  if (da) renderer.setRenderTarget(alt); renderer.autoClear = ac; renderer.shadowMap.needsUpdate = sm; renderer.shadowMap.autoUpdate = au;
 }

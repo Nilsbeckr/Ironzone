@@ -3,6 +3,7 @@ import { G } from '../core/context.js';
 import { paint, mergeGeoms, rand } from '../core/utils.js';
 import { applySurface, SURF } from './surface.js';
 import { glassMaterial } from '../combat/glass.js';
+import { lochTreffer, lochWeg, lochNachbarn, zumPfeiler } from './mauerloch.js';
 
 // Zerstörbare Objekte (Kisten, Tische, Glasscheiben). Darstellung als InstancedMesh pro Art,
 // Treffer verbrauchen Trefferpunkte (absorbierte Energie in Joule), danach zerbricht das Objekt in Trümmer.
@@ -29,7 +30,7 @@ const KINDS = {
 };
 
 export class Destructibles {
-  constructor() { this.objs = []; this.kinds = {}; }
+  constructor() { this.objs = []; this.kinds = {}; this.wer = null; this.fenster = []; }   // wer: Schütze des gerade verarbeiteten Treffers (Abschüsse durch Gasexplosionen)
 
   /** Objekt registrieren. Ursprung = Unterkante Mitte. cols = zugehörige Kollider */
   add(kind, x, y, z, sx, sy, sz, yaw, color, hp, cols = [], extra = {}) {
@@ -42,6 +43,8 @@ export class Destructibles {
   finish(scene) {
     const byKind = {};
     for (const o of this.objs) (byKind[o.kind] = byKind[o.kind] || []).push(o);
+    for (const k of Object.keys(byKind)) { byKind[k] = byKind[k].filter((o) => !o.req); if (!byKind[k].length) delete byKind[k]; }   // Kisten, Gasflaschen und Tanks stehen in G.req
+    this.fenster = this.fenster.filter((f) => f.fenster);
     if (byKind.carglass) { this._carGlass(scene, byKind.carglass); delete byKind.carglass; }
     for (const [kind, list] of Object.entries(byKind)) {
       const K = KINDS[kind];
@@ -70,7 +73,7 @@ export class Destructibles {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
     geo.computeBoundingSphere();
     // leicht grünliches Glas: fast klar, spiegelt aber kräftig (Fresnel über die Umgebungskarte)
-    const m = this.carGlass = new THREE.Mesh(geo, glassMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.02, env: 1.4 }));
+    const m = this.carGlass = new THREE.Mesh(geo, glassMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.02, env: 0.8 }));
     m.renderOrder = 1; m.frustumCulled = false; scene.add(m);
     for (const o of list) o.mesh = m;
   }
@@ -90,6 +93,7 @@ export class Destructibles {
   /** Energie (J) auf ein Objekt übertragen. dy: senkrechte Schussrichtung; blast: Explosionsdruck statt Geschoss */
   hit(o, energy, x, y, z, dx, dz, dy = 0, blast = false) {
     if (!o || !o.alive) return;
+    if (o.kind === 'gas') { if (G.gas) G.gas.treffer(o, energy, x, y, z, dx, dz, blast); return; }
     if (o.kind === 'carglass' || o.kind === 'glass') {   // dünne Scheibe: Ein- und Austritt desselben Geschosses zählen einmal
       if (!blast && o._ht === G.time && Math.abs(o._hx - x) + Math.abs(o._hy - y) + Math.abs(o._hz - z) < 0.1) return;
       o._ht = G.time; o._hx = x; o._hy = y; o._hz = z;
@@ -98,7 +102,7 @@ export class Destructibles {
     if (o.kind === 'carglass') {
       if (blast) { const c = o.center; x = c.x + rand(-0.15, 0.15); y = c.y + rand(-0.1, 0.1); z = c.z + rand(-0.15, 0.15); }
       if (o.tempered) { // Seiten- und Heckscheiben: Einscheiben-Sicherheitsglas zerfällt schlagartig ganz in Krümel
-        o.alive = false; for (const c of o.cols) G.world.removeCollider(c);
+        o.alive = false; for (const c of o.cols) { G.world.removeCollider(c); if (G.effects) G.effects.removeDecals(c); }
         this._hidePane(o); if (GL) { GL.removeCracks(o); GL.tempered(o.poly, x, y, z, dx || 0, dy || 0, dz || 0, blast); }
         return;
       }
@@ -124,19 +128,28 @@ export class Destructibles {
         return;
       }
     }
-    o.hp -= energy;
-    if (o.kind === 'wall' && o.hp > 0) { // sichtbare Schwächung: dunkler, fleckiger
-      const dmg = 1 - o.hp / o.hp0;
-      o.im.setColorAt(o.idx, o.color.clone().multiplyScalar(1 - dmg * 0.3)); o.im.instanceColor.needsUpdate = true;
+    if (o.kind === 'wall') {   // Mauern: Geschosse reißen einzelne Löcher, erst schwere Explosionen das ganze Paneel (mauerloch.js)
+      if (blast) o.hp -= energy;
+      if ((blast && o.hp <= 0) || lochTreffer(o, blast ? energy * 0.35 : energy, x, blast ? o.y + o.sy * rand(0.3, 0.7) : y, z, dx || 0, dz || 0, blast ? 0.45 : 0)) this.destroy(o, dx || 0, dz || 0, x, y, z, dy || 0, energy, blast);
+      return;
     }
+    o.hp -= energy;
     if (o.kind === 'glass' || o.hp <= 0) this.destroy(o, dx || 0, dz || 0, x, y, z, dy || 0, energy, blast);
   }
 
+  /** Reste angeschossener Nachbarpaneele prüfen, die ihren Halt verloren haben – gesammelt, damit ein Einsturz nicht für jedes Paneel einzeln rechnet */
+  _nachbarn(o) { (this.pruef || (this.pruef = [])).push(o); if (this.pruef.length > 1) return; setTimeout(() => { const L = this.pruef; this.pruef = []; if (!G.destruct || G.destruct !== this) return; const W = this.objs.filter((q) => q.alive && q.kind === 'wall' && q.loch && q.loch.mesh); if (W.length) for (const q of L) lochNachbarn(q, W); }, 140); }
   destroy(o, dx = 0, dz = 0, hx, hy, hz, dy = 0, energy = 1500, blast = false) {
     if (!o.alive) return;
+    if (o.kind === 'wall' && o.pfeiler) return;
+    if (o.kind === 'wall' && zumPfeiler(o)) {   // Hausecke: ein zerfetzter Pfeiler bleibt stehen und trägt das Dach
+      if (G.effects) { G.effects.removeDecals(o); for (const c of o.cols) G.effects.removeDecals(c); } if (o.anhang) for (const M of o.anhang) this._reisst(M, dx, dz); this._nachbarn(o); this._wallRubble(o, dx, dz); return;
+    }
     o.alive = false;
-    for (const c of o.cols) G.world.removeCollider(c);
-    o.im.setMatrixAt(o.idx, ZERO); o.im.instanceMatrix.needsUpdate = true;
+    for (const c of o.cols) { G.world.removeCollider(c); if (G.effects) G.effects.removeDecals(c); }   // Einschusslöcher verschwinden mit dem Teil
+    if (o.kind === 'wall') { lochWeg(o); if (G.effects) G.effects.removeDecals(o); this._nachbarn(o); }
+    if (o.req) G.req.weg(o.req); else { o.im.setMatrixAt(o.idx, ZERO); o.im.instanceMatrix.needsUpdate = true; }
+    if (o.anhang) for (const M of o.anhang) this._reisst(M, dx, dz);
     const E = G.effects;
     const kind = KINDS[o.kind].debris;
     if (kind === 'wall') { this._wallRubble(o, dx, dz); return; }
@@ -166,6 +179,23 @@ export class Destructibles {
     if (o.cover && G.map) { const i = G.map.cover.indexOf(o.cover); if (i >= 0) G.map.cover.splice(i, 1); }
   }
 
+  /** Splitter eines Holzrahmens */
+  _holz(M, n, dx, dz) { const E = G.effects; if (!E) return; for (let i = 0; i < n; i++) { const a = rand(-M.hw, M.hw); E.chunk(M.x + M.nz * a, M.y + rand(0.1, 0.95) * M.h, M.z - M.nx * a, dx * rand(1, 3.5) + rand(-0.7, 0.7), rand(0.3, 2.2), dz * rand(1, 3.5) + rand(-0.7, 0.7), M.farbe, rand(0.025, 0.05), rand(0.015, 0.03), rand(0.2, 0.7), 30); } }
+  /** Fenster oder Tür fällt mit der Wand heraus */
+  _reisst(M, dx, dz) {
+    if (M.weg) return; M.weg = true; for (const r of M.req) { if (r.bew?.A.halt) G.bewegt.loese(r.bew); else { G.req.weg(r); if (r.bew) r.bew.weg = true; } } for (const c of M.cols || []) { G.world.removeCollider(c); if (G.effects) G.effects.removeDecals(c); }
+    if (M.glas && M.glas.alive) this.destroy(M.glas, dx, dz, undefined, undefined, undefined, 0, 1500, true); this._holz(M, M.art === 'tuer' ? 14 : 9, dx, dz);
+  }
+  /** Flügel und Sprossen brechen heraus, der Blendrahmen bleibt (Spieler springt hindurch, Druckwelle) */
+  _fluegel(M, dx, dz) {
+    if (M.weg || M.offen) return; M.offen = true; G.req.weg(M.fenster); G.req.zeig(M.rest); this._holz(M, 10, dx, dz); if (G.audio) G.audio.breakSound('wood', M.x, M.y + 0.5, M.z);
+    if (M.glas && M.glas.alive) this.destroy(M.glas, dx, dz, undefined, undefined, undefined, 0, 1500, true);
+  }
+  /** Springt jemand durch ein Fenster, brechen Glas und Sprossen */
+  durchs(p, v) {
+    for (const M of this.fenster) { if (M.offen || M.weg) continue; const dx = p.x - M.x, dz = p.z - M.z; if (dx > 1 || dx < -1 || dz > 1 || dz < -1) continue; const u = dx * M.nx + dz * M.nz; if (Math.abs(u) < 0.42 && Math.abs(dx * M.nz - dz * M.nx) < M.hw && p.y > M.y - 0.35 && p.y < M.y + 0.8) this._fluegel(M, v ? v.x * 0.3 : 0, v ? v.z * 0.3 : 0); }
+  }
+
   /** Wandpaneel bricht heraus: Brocken/Bretter fliegen, Schuttstücke bleiben liegen, Staubwolke; das Paneel darüber stürzt nach */
   _wallRubble(o, dx, dz) {
     const E = G.effects, wood = o.mat && o.mat.sound === 'wood';
@@ -174,12 +204,11 @@ export class Destructibles {
     for (let i = 0; i < n; i++) {
       const lx = rand(-0.5, 0.5) * o.sx, lz = rand(-0.5, 0.5) * o.sz, ly = rand(0.05, 0.95) * o.sy;
       const px = o.x + lx * c + lz * s, pz = o.z - lx * s + lz * c, py = o.y + ly;
-      const col = o.color.clone().multiplyScalar(rand(0.65, 1.05)).getHex(), sp = rand(0.5, 3.5);
-      if (wood) E.chunk(px, py, pz, dx * sp + rand(-1, 1), rand(0.5, 3), dz * sp + rand(-1, 1), col, rand(0.06, 0.14), rand(0.015, 0.03), rand(0.3, 0.9), 40);
-      else { const sz = rand(0.05, 0.16); E.chunk(px, py, pz, dx * sp + rand(-1.2, 1.2), rand(0, 2.5), dz * sp + rand(-1.2, 1.2), col, sz * rand(0.8, 1.6), sz * rand(0.5, 0.9), sz, 60); }
+      const col = o.color.clone().multiplyScalar(rand(0.65, 1.05)).getHex(), sp = rand(0.5, 3.5); for (let q = 0; q < 3; q++) E.particle(px, py, pz, dx * sp + rand(-1.6, 1.6), rand(-0.3, 2.6), dz * sp + rand(-1.6, 1.6), col, rand(0.003, 0.011), rand(0.7, 1.4), 1, 0.6);
+      if (wood) E.chunk(px, py, pz, dx * sp + rand(-1, 1), rand(0.5, 3), dz * sp + rand(-1, 1), col, rand(0.02, 0.12), rand(0.008, 0.025), rand(0.12, 0.8), 40);
+      else { const sz = 0.018 + 0.13 * Math.random() ** 2.4; E.chunk(px, py, pz, dx * sp + rand(-1.2, 1.2), rand(0, 2.5), dz * sp + rand(-1.2, 1.2), col, sz * rand(0.8, 1.6), sz * rand(0.5, 0.9), sz, 60); }
     }
-    for (let i = 0; i < 9; i++) E.smoke.spawn({ x: o.x + rand(-0.5, 0.5) * Math.max(o.sx, o.sz), y: o.y + rand(0.1, 0.9) * o.sy, z: o.z + rand(-0.5, 0.5) * Math.max(o.sx, o.sz), vx: dx * rand(0.3, 1.5) + rand(-0.5, 0.5), vy: rand(0.1, 0.8), vz: dz * rand(0.3, 1.5) + rand(-0.5, 0.5),
-      color: o.color.clone().lerp(new THREE.Color(0xd8d2c4), 0.4), size: rand(0.4, 0.7), grow: rand(1.4, 2.4), life: rand(3, 6), alpha: 0.7, drag: 1.4, fadeIn: 0.05, buoy: 0.05 });
+    E.staub(o.x, o.y, o.z, Math.max(o.sx, o.sz), o.sy, dx, dz, o.color.clone().lerp(new THREE.Color(0xd8d2c4), 0.4));
     if (G.audio) G.audio.breakSound(wood ? 'wood' : 'wall', o.x, o.y + o.sy / 2, o.z);
     if (G.nav) G.nav.refresh(o.x - 1.5, o.z - 1.5, o.x + 1.5, o.z + 1.5);
     // ohne Auflage stürzt das Paneel darüber nach
@@ -188,16 +217,16 @@ export class Destructibles {
 
   /** Explosionsdruck */
   // ---------------------------------------------------------------- Autos: Dellen durch Explosionen
-  addCar(mesh, x, y, z, yaw) { (this.cars || (this.cars = [])).push({ mesh, x, y, z, fx: Math.sin(yaw), fz: Math.cos(yaw) }); }
+  addCar(req, x, y, z, yaw) { (this.cars || (this.cars = [])).push({ req, x, y, z, fx: Math.sin(yaw), fz: Math.cos(yaw) }); }
 
   /** Dreiecke nahe (x,y,z) fein teilen (Kanten unter ~20 cm), damit sich das Blech biegen kann: jedes Dreieck wird so lange an seiner
    *  längsten Kante halbiert, bis es klein genug ist. Die Delle ist eine glatte Funktion des Ortes, daher bleiben Fugen zwischen
    *  verschieden fein geteilten Nachbarn unter einem Millimeter. Nur beim ersten Treffer einer Stelle. */
-  _refine(car, x, y, z, R) {
-    const E2 = 0.2 * 0.2, g = car.mesh.geometry, keys = Object.keys(g.attributes), A = keys.map((k) => g.attributes[k]), S = A.map((a) => a.itemSize);
+  _refine(mesh, x, y, z, R, kante) {
+    const E2 = kante * kante, g = mesh.geometry, keys = Object.keys(g.attributes), A = keys.map((k) => g.attributes[k]), S = A.map((a) => a.itemSize);
     const W = S.reduce((a, b) => a + b, 0), PO = S.slice(0, keys.indexOf('position')).reduce((a, b) => a + b, 0), n0 = g.attributes.position.count;
-    const V = new Array(n0 * W);
-    for (let i = 0; i < n0; i++) { let o = i * W; for (let k = 0; k < A.length; k++) { const sk = S[k], arr = A[k].array; for (let q = 0; q < sk; q++) V[o++] = arr[i * sk + q]; } }
+    const V = [], pa = g.attributes.position.array, ti = g.attributes.tint?.array, fern = [];   // V: nur die Ecken der zu teilenden Dreiecke, alle anderen Dreiecke werden unverändert übernommen
+    const D = (a, b) => Math.hypot(pa[a] - pa[b], pa[a + 1] - pa[b + 1], pa[a + 2] - pa[b + 2]);
     const L2 = (a, b) => { const ia = a * W + PO, ib = b * W + PO, dx = V[ia] - V[ib], dy = V[ia + 1] - V[ib + 1], dz = V[ia + 2] - V[ib + 2]; return dx * dx + dy * dy + dz * dz; };
     const mid = (a, b) => { const c = V.length / W; for (let j = 0; j < W; j++) V.push((V[a * W + j] + V[b * W + j]) / 2); return c; };
     const out = []; let any = false;
@@ -209,15 +238,17 @@ export class Destructibles {
       else { const d = mid(c, a); rec(a, b, d, dep + 1); rec(d, b, c, dep + 1); }
     };
     for (let i = 0; i < n0; i += 3) {
-      const a = i * W + PO, b = a + W, c = b + W, L = Math.sqrt(Math.max(L2(i, i + 1), L2(i + 1, i + 2), L2(i + 2, i)));
-      if (L * L > E2 && Math.hypot((V[a] + V[b] + V[c]) / 3 - x, (V[a + 1] + V[b + 1] + V[c + 1]) / 3 - y, (V[a + 2] + V[b + 2] + V[c + 2]) / 3 - z) - L < R) { any = true; rec(i, i + 1, i + 2, 0); }
-      else out.push(i, i + 1, i + 2);
+      const a = i * 3, b = a + 3, c = a + 6, L = Math.max(D(a, b), D(b, c), D(c, a));
+      if (L * L > E2 && !(ti && ti[i] < 0) && Math.hypot((pa[a] + pa[b] + pa[c]) / 3 - x, (pa[a + 1] + pa[b + 1] + pa[c + 1]) / 3 - y, (pa[a + 2] + pa[b + 2] + pa[c + 2]) / 3 - z) - L < R) {
+        any = true; const v = V.length / W; for (let j = i; j < i + 3; j++) for (let k = 0; k < A.length; k++) for (let q = 0; q < S[k]; q++) V.push(A[k].array[j * S[k] + q]); rec(v, v + 1, v + 2, 0);
+      } else fern.push(i);
     }
     if (!any) return g;
-    const outs = A.map((a) => new Float32Array(out.length * a.itemSize));
-    for (let o = 0; o < out.length; o++) { let q = out[o] * W; for (let k = 0; k < A.length; k++) { const sk = S[k], dst = outs[k]; for (let j = 0; j < sk; j++) dst[o * sk + j] = V[q++]; } }
+    const nf = fern.length * 3, outs = A.map((a) => new Float32Array((nf + out.length) * a.itemSize));
+    for (let k = 0; k < A.length; k++) { const s3 = S[k] * 3, src = A[k].array, dst = outs[k]; for (let f = 0; f < fern.length; f++) { const p = fern[f] * S[k], o = f * s3; for (let j = 0; j < s3; j++) dst[o + j] = src[p + j]; } }
+    for (let o = 0; o < out.length; o++) { let q = out[o] * W; for (let k = 0; k < A.length; k++) { const sk = S[k], dst = outs[k]; for (let j = 0; j < sk; j++) dst[(nf + o) * sk + j] = V[q++]; } }
     const ng = new THREE.BufferGeometry(); keys.forEach((k, i) => ng.setAttribute(k, new THREE.BufferAttribute(outs[i], A[i].itemSize)));
-    g.dispose(); car.mesh.geometry = ng; return ng;
+    g.dispose(); mesh.geometry = ng; return ng;
   }
 
   /** Explosion beult Autos ein: Bleche werden weg von der Explosion zur Wagenmitte hin eingedrückt (auf der abgewandten Seite heben sich
@@ -226,10 +257,13 @@ export class Destructibles {
     const p = power / 26000, Rd = 1.2 + Math.sqrt(p), depth = Math.min(0.38, 0.21 * Math.pow(p, 0.6)), Rs = 0.8 + 0.7 * Math.sqrt(p);
     const H = (a, b, c) => { let h = (Math.round(a * 90) * 374761393 + Math.round(b * 90) * 668265263 + Math.round(c * 90) * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296 - 0.5; };
     for (const car of this.cars || []) {
-      if (Math.hypot(car.x - x, car.y - y, car.z - z) > Rd + 2.7) continue;
-      const g = this._refine(car, x, y, z, Rd + 0.1), P = g.attributes.position.array, N = g.attributes.normal.array, C = g.attributes.color.array, n = P.length / 3;
+      if (Math.hypot(car.x - x, car.y - y, car.z - z) > Rd + 2.9) continue;
+      if (car.req.col && G.effects) G.effects.removeDecals(car.req.col, (a, b, c) => Math.hypot(a - x, b - y, c - z) < Rd);   // das Blech wandert, alte Löcher blieben in der Luft stehen
+      const L = G.req.loesen(car.req); for (const [mesh, kante] of [[L.hi, 0.12], [L.lo, 0.3]]) {   // beide Detailstufen verbeulen
+      const g = this._refine(mesh, x, y, z, Rd + 0.1, kante), TI = g.attributes.tint?.array, P = g.attributes.position.array, N = g.attributes.normal.array, C = g.attributes.color.array, n = P.length / 3;
       const moved = new Uint8Array(n); let any = false;
       for (let i = 0; i < n; i++) {
+        if (TI && TI[i] < 0) continue;   // Räder bleiben starr
         const i3 = i * 3, vx = P[i3], vy = P[i3 + 1], vz = P[i3 + 2], dx = vx - x, dy = vy - y, dz = vz - z, d = Math.hypot(dx, dy, dz);
         if (d >= Rd) continue;
         const t = Math.max(-1.7, Math.min(1.7, (vx - car.x) * car.fx + (vz - car.z) * car.fz)), cx = car.x + car.fx * t - vx, cy = car.y - vy, cz = car.z + car.fz * t - vz, cl = Math.hypot(cx, cy, cz) || 1, id = d || 1;
@@ -252,12 +286,15 @@ export class Destructibles {
       }
       for (const k of ['position', 'normal', 'color']) g.attributes[k].needsUpdate = true;
       g.computeBoundingSphere();
+      }
     }
   }
 
-  blast(x, y, z, radius, power) {
+  blast(x, y, z, radius, power, wer = null) {
+    this.wer = wer; if (G.bewegt) G.bewegt.blast(x, y, z, radius, power);
     if (this.cars && this.cars.length) this._dentCars(x, y, z, power);
     if (G.effects && G.effects.glass) G.effects.glass.blast(x, y, z, radius * 1.6);   // steckengebliebene Scherben fallen heraus
+    for (const M of this.fenster) { const d = Math.hypot(M.x - x, M.y + 0.5 - y, M.z - z), k = 1 - d / (radius * 1.1); if (k > 0 && power * k * k > 2500) this._fluegel(M, (M.x - x) / (d || 1), (M.z - z) / (d || 1)); }
     for (const o of this.objs) {
       if (!o.alive) continue;
       const d = Math.hypot(o.x - x, o.y + o.sy / 2 - y, o.z - z);

@@ -1,3 +1,4 @@
+import { pegel, wasserHoehe } from '../world/wasser.js';
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { MAT } from '../world/physics.js';
@@ -31,11 +32,14 @@ export const AMMO = {
   '762': { name: '7,62×51 mm', mass: 0.0097, bc: 0.243, pen: 0.8, dia: 7.8, jl: 28, jh: 50, vt: 690 },
   '338': { name: '8,6×70 mm', mass: 0.0162, bc: 0.381, pen: 0.6, dia: 8.6, jl: 52, jh: 80, vt: 650 },
   '9mm': { name: '9×19 mm', mass: 0.0080, bc: 0.142, pen: 1.5, pistol: true, dia: 9.0, jl: 12 },
-  '50ae': { name: '.50 AE', mass: 0.0194, bc: 0.18, pen: 1.2, pistol: true, dia: 12.7, jl: 22, torsoKill: true },
+  '50ae': { name: '.50 AE', mass: 0.0194, bc: 0.18, pen: 1.2, pistol: true, dia: 12.7, jl: 22, torsoKill: true, kopf: 4.4 },   // kopf: der Druck im geschlossenen Schädel vervielfacht die Wirkung (schwere Hohlspitze)
+  '57': { name: '5,7×28 mm', mass: 0.0020, bc: 0.088, pen: 0.95, dia: 5.7, jl: 13, jh: 24, vt: 620 },
   '357': { name: '.357 Magnum', mass: 0.0103, bc: 0.16, pen: 1.25, pistol: true, dia: 9.1, jl: 20 },
   '762x39': { name: '7,62×39 mm', mass: 0.0079, bc: 0.135, pen: 0.95, dia: 7.9, jl: 18, jh: 25, vt: 640 },
+  '9x39': { name: '9×39 mm Unterschall', mass: 0.0162, bc: 0.24, pen: 0.72, dia: 9.2, jl: 34, jh: 40, vt: 700 },
   '127': { name: '12,7×99 mm', mass: 0.042, bc: 0.33, pen: 0.35, dia: 13, jl: 180, jh: 270, vt: 600 },
   'buck': { name: '12/70 Posten', mass: 0.0035, diam: 0.00838, sphere: true, pen: 2.4, dia: 8.4, jl: 13 },
+  'slug': { name: '12/70 Flintenlaufgeschoss', mass: 0.0284, bc: 0.06, pen: 0.95, dia: 18.5, jl: 110, torsoKill: true, kopf: 1.5, slug: true, stoss: 1.7 },   // 28 g weiches Blei, 18,5 mm: pilzt auf und gibt fast alle Energie ab
   'frag': { name: 'Geschosssplitter', mass: 0.0011, bc: 0.035, pen: 3.5, dia: 5, jl: 16, frag: true },
 };
 for (const a of Object.values(AMMO)) {
@@ -103,8 +107,8 @@ export class Ballistics {
     this.bullets = [];
     this.pool = [];
     const g = new THREE.BoxGeometry(1, 1, 1); g.translate(0, 0, -0.5);
-    this.streaks = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.35, depthWrite: false }), MAX_BULLETS);
-    this.tracers = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffa83a).multiplyScalar(6), toneMapped: false }), 300);
+    this.streaks = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0x9a978f, transparent: true, opacity: 0.1, depthWrite: false }), MAX_BULLETS);
+    this.tracers = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff6a1c).multiplyScalar(2.2), toneMapped: false }), 300);
     for (const m of [this.streaks, this.tracers]) { m.frustumCulled = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
     this.onShotData = null; // Callback für den Schießstand
   }
@@ -120,9 +124,9 @@ export class Ballistics {
     if (owner && owner.vel) b.vel.add(owner.vel); // Eigenbewegung des Schützen
     b.ammo = ammo; b.owner = owner; b.team = owner ? owner.team : -1;
     b.age = 0; b.alive = true; b.tracer = !!opts.tracer; b.weapon = opts.weapon || '';
-    b.pens = 0; b.ricos = 0; b.whizzed = !!opts.frag; b.frameLen = 0; b.dist = 0; b.leafed = false; b.lastTag = null;
+    b.pens = 0; b.ricos = 0; b.whizzed = !!opts.frag && Math.random() > 0.2; b.frameLen = 0; b.dist = 0; b.leafed = false; b.lastTag = null;
     b.tumble = false; b.frag = !!opts.frag; b.maxAge = opts.frag ? 0.45 : 5;
-    b.track = opts.track ? [b.pos.clone()] : null; b.trackT = 0; b.hitPos = null; b.hitVel = 0;
+    b.track = opts.track ? [b.pos.clone()] : null; b.trackT = 0; b.hitPos = null; b.ziel = null; b.hitVel = 0;
     b.v0 = v0;
     this.bullets.push(b);
     return b;
@@ -179,17 +183,17 @@ export class Ballistics {
       if (lh) { b.leafed = true; G.effects.leaves(lh.x, lh.y, lh.z, 3 + Math.floor(Math.random() * 4)); this._deflect(b, 0.006); }
     }
     // --- Wasser: flacher Winkel -> Abpraller, sonst taucht das Geschoss ein und wird nach kurzer Strecke gestoppt
-    if (G.water && dy < 0) {
-      const wl = G.water.position.y;
+    if (G.water && dy < 0) for (const wl of pegel()) {
       if (py >= wl && py + dy * bestT < wl) {
         const tw = (py - wl) / -dy, wx = px + dx * tw, wz = pz + dz * tw;
-        if (G.terrain.heightAt(wx, wz) < wl - 0.05) { this._water(b, wx, wl, wz, dx, dy, dz); return; }
+        if (G.terrain.heightAt(wx, wz) < wl - 0.05 && (!G.map.seen || wasserHoehe(wx, wz) === wl)) { this._water(b, wx, wl, wz, dx, dy, dz); return; }
       }
     }
     // --- Soldaten (und Beinahe-Treffer)
     let hitS = null, hitZone = null;
     for (const s of G.soldiers) {
       if (!s.alive || s === b.owner) continue;
+      if (s.isPlayer && !b.whizzed) this._vorbei(b, px, py, pz, dx, dy, dz, Math.min(L, bestT));
       // Beinahe-Treffer -> Unterdrückung / Überschallknall
       const cx = s.pos.x - px, cy = s.pos.y + 1.4 - py, cz = s.pos.z - pz;
       let tc = cx * dx + cy * dy + cz * dz; tc = tc < 0 ? 0 : tc > L ? L : tc;
@@ -204,7 +208,7 @@ export class Ballistics {
     if (G.ragdolls) { const rh = G.ragdolls.raycast(px, py, pz, dx, dy, dz, bestT); if (rh) { bestT = rh.t; hitS = null; hitW = null; this._ragHit(b, rh, dx, dy, dz); b.alive = false; return; } }
     for (const tg of G.targets) {
       const t = tg.raycast(px, py, pz, dx, dy, dz, bestT);
-      if (t >= 0) { const e = 0.5 * b.ammo.mass * b.vel.lengthSq(); tg.onHit(px + dx * t, py + dy * t, pz + dz * t, b, e, dx, dy, dz); this._record(b, px + dx * t, py + dy * t, pz + dz * t); b.alive = false; return; }
+      if (t >= 0) { const e = 0.5 * b.ammo.mass * b.vel.lengthSq(); if (tg.onHit(px + dx * t, py + dy * t, pz + dz * t, b, e, dx, dy, dz) === 'durch') { b.pos.set(px + dx * (t + 0.01), py + dy * (t + 0.01), pz + dz * (t + 0.01)); return; } this._record(b, px + dx * t, py + dy * t, pz + dz * t); b.alive = false; return; }
     }
     if (hitS) {
       const hx = px + dx * bestT, hy = py + dy * bestT, hz = pz + dz * bestT;
@@ -243,11 +247,12 @@ export class Ballistics {
     const E = 0.5 * b.ammo.mass * speed * speed;
     const cosI = -(dx * hit.nx + dy * hit.ny + dz * hit.nz); // = sin(Auftreffwinkel zur Fläche)
     const hx = hit.x, hy = hit.y, hz = hit.z;
-    this._record(b, hx, hy, hz);
+    this._record(b, hx, hy, hz); const col = hit.col, innen = hit.innen; b.lastCol = col;   // lastCol: Einschusslöcher gehören zu diesem Körper und verschwinden mit ihm
     b.lastTag = hit.col ? hit.col.tag : null; b.lastSurf = hit.col ? hit.col.surf : undefined;
-    const dest = hit.col && hit.col.dest && G.destruct ? hit.col.dest : null;
+    const dest = hit.col && hit.col.dest && G.destruct ? hit.col.dest : null; if (dest) G.destruct.wer = b.owner;
     // Glas wird durchschlagen (leichte Ablenkung), Austritt hinter der Scheibe – Scheibe zerspringt
     if (mat === MAT.glass) {
+      if (innen) { b.pos.set(hx + dx * 0.02, hy + dy * 0.02, hz + dz * 0.02); return; }   // Geschoss ist schon in der Scheibe: kein zweiter Sprung
       G.effects.impact(hx, hy, hz, hit.nx, hit.ny, hit.nz, mat, E * 0.2, b);
       if (dest) G.destruct.hit(dest, E, hx, hy, hz, dx, dz, dy);
       const th = Math.min(Math.max(0, hit.tExit - hit.t), 0.5) + 0.02;
@@ -260,21 +265,22 @@ export class Ballistics {
     // Runde/weiche Geschosse (Pistole, Posten) und taumelnde Geschosse prallen leichter ab.
     const theta = Math.asin(Math.min(1, Math.max(0, cosI))) * 57.2958;
     const crit = (mat.crit || 0) * (b.ammo.sphere ? 1.35 : b.ammo.pistol ? 1.2 : 1) * (b.tumble ? 1.3 : 1) * (b.frag ? 1.4 : 1);
-    if (crit > 0 && b.ricos < 3 && cosI > 0) {
+    if (crit > 0 && b.ricos < 3 && cosI > 0 && !innen) {
       const p = theta <= crit * 0.55 ? 1 : theta >= crit * 1.25 ? 0 : 1 - (theta - crit * 0.55) / (crit * 0.7);
-      if (Math.random() < p) { this._ricochet(b, hit, mat, theta, crit, E, dx, dy, dz); return; }
+      if (Math.random() < p) { if (dest && dest.kind === 'gas') G.destruct.hit(dest, E * 0.7, hx, hy, hz, dx, dz); this._ricochet(b, hit, mat, theta, crit, E, dx, dy, dz); return; }
     }
     // Steiler Einschlag auf Stahl/Stein/Beton: Geschoss zerlegt sich, Splitter spritzen flach über die Oberfläche
-    if (mat.hard && !b.frag && E > 900 && !b.ammo.sphere && Math.random() < (mat.steel ? 0.75 : 0.4)) this._fragments(b, hit, mat, E, dx, dy, dz);
+    if (!innen && mat.hard && !b.frag && E > 900 && !b.ammo.sphere && Math.random() < (mat.steel ? 0.75 : 0.4)) this._fragments(b, hit, mat, E, dx, dy, dz);
     // Durchschlag: benötigte Energie = Kosten * Dicke (cm) * Faktor, schräger Einschuss = längerer Weg; deformierte/taumelnde Geschosse schlechter
     const thick = Math.max(0, hit.tExit - hit.t);
     const need = mat.cost * thick * 100 * b.ammo.pen * (b.tumble ? 1.8 : 1) * (b.frag ? 2 : 1);
-    G.effects.impact(hx, hy, hz, hit.nx, hit.ny, hit.nz, mat, E, b);
+    if (!innen) G.effects.impact(hx, hy, hz, hit.nx, hit.ny, hit.nz, mat, E, b);   // steckt das Geschoss schon im Körper, gibt es hier keine Oberfläche (sonst schwebt das Loch in der Luft)
     if (dest) {
       // Wände: geleistete Zerstörungsarbeit = Materialarbeit entlang des Schusskanals, größere Kaliber reißen größere Löcher
       const work = isFinite(need) ? need / (b.ammo.pen * (b.tumble ? 1.8 : 1) * (b.frag ? 2 : 1)) : E;
-      G.destruct.hit(dest, dest.kind === 'wall' ? Math.min(E, work * Math.sqrt(b.ammo.mass / 0.004)) : Math.min(E, isFinite(need) ? need : E), hx, hy, hz, dx, dz);
+      G.destruct.hit(dest, dest.kind === 'gas' ? E : dest.kind === 'wall' ? Math.min(E, work * Math.sqrt(b.ammo.mass / 0.004)) : Math.min(E, isFinite(need) ? need : E), hx, hy, hz, dx, dz);
     }
+    if (col && col.bew && !innen && G.bewegt) G.bewegt.treffer(col.bew, hx, hy, hz, dx, dy, dz, b.ammo.mass * speed * (isFinite(need) && E > need ? Math.max(0.35, 1 - Math.sqrt((E - need) / E)) : 1), isFinite(need) ? Math.min(E, need * 1.5 + 250) : E, hit.nx, hit.ny, hit.nz);
     if (isFinite(need) && E > need && thick < 3) {
       const rest = (E - need) / E;
       this._scaleEnergy(b, rest);
@@ -283,7 +289,7 @@ export class Ballistics {
       b.pos.set(ox, oy, oz);
       b.pens++;
       if (thick > 0.12 || (thick > 0.04 && Math.random() < 0.6)) b.tumble = true;   // nach dickem Ziel taumelt das Geschoss
-      if (thick > 0.03) G.effects.impact(ox, oy, oz, dx, dy, dz, mat, E * rest * 0.6, b, false, true);
+      if (thick > 0.03) { const q = G.world.austritt(col, ox, oy, oz, dx, dy, dz); if (q) G.effects.impact(q.x, q.y, q.z, q.nx, q.ny, q.nz, mat, E * rest * 0.6, b, false, true); }   // Austrittsloch genau auf der Rückseite
       return;
     }
     b.alive = false;
@@ -306,9 +312,16 @@ export class Ballistics {
     b.pos.set(hit.x + n.x * 0.02, hit.y + n.y * 0.02, hit.z + n.z * 0.02);
     b.ricos++; b.tumble = true;
     G.effects.impact(hit.x, hit.y, hit.z, hit.nx, hit.ny, hit.nz, mat, E * (soft ? 0.6 : 0.4), b, true, false, t);
-    if (G.audio) G.audio.ricochet(hit.x, hit.y, hit.z, mat.steel ? 2 : mat.hard ? 1 : 0);
+    if (G.audio) G.audio.ricochet(hit.x, hit.y, hit.z, mat.steel ? 2 : mat.hard ? 1 : 0, b);
     // auf Stahl zerbricht ein Teil der Geschosse beim Abprallen
     if (mat.steel && !b.frag && E > 1200 && Math.random() < 0.35) this._fragments(b, hit, mat, E * 0.6, dx, dy, dz);
+  }
+
+  /** Fliegt das Geschoss in diesem Schritt am Kopf des Spielers vorbei (bis 7 m)? Dann hört er es: Überschall knallt, langsamere zischen */
+  _vorbei(b, px, py, pz, dx, dy, dz, weit) {
+    const c = G.camera && G.camera.position; if (!c || !G.audio) return; const t = (c.x - px) * dx + (c.y - py) * dy + (c.z - pz) * dz; if (t <= 0 || t >= weit) return;
+    const x = px + dx * t, y = py + dy * t, z = pz + dz * t, d = Math.hypot(x - c.x, y - c.y, z - c.z); if (d > 7) return;
+    b.whizzed = true; G.audio.whiz(b.vel.length() > 343, d, { x, y, z }, b);
   }
 
   /** Geschosssplitter (Spall): 2–5 leichte Teile, flach über die Oberfläche gestreut, können noch verletzen */
@@ -342,7 +355,7 @@ export class Ballistics {
       const speed = b.vel.length() * (0.7 + Math.random() * 0.15);
       b.vel.set((ux * c - uz * s2) * Math.cos(out), Math.sin(out), (uz * c + ux * s2) * Math.cos(out)).multiplyScalar(speed);
       b.pos.set(x, y + 0.03, z); b.ricos++; b.tumble = true;
-      if (G.audio) G.audio.ricochet(x, y, z, 0);
+      if (G.audio) G.audio.ricochet(x, y, z, 0, b);
       return;
     }
     b.alive = false;
@@ -358,13 +371,14 @@ export class Ballistics {
     let ns = 0, nt = 0;
     for (const b of this.bullets) {
       if (b.age < 0.012 || b.frag) continue; // nicht direkt vor der Mündung zeichnen; Splitter unsichtbar
-      _d.copy(b.vel).normalize();
+      // Ein Geschoss ist im Flug praktisch unsichtbar. Nur quer vorbeifliegende (fremde) hinterlassen einen hauchdünnen Schlieren; eigene sah man von hinten als helle Bildpunkte
+      _d.copy(b.vel).normalize(); if (!b.tracer && (b.owner === (G.player && G.player.s) || (G.camera && Math.abs(_s.subVectors(b.pos, G.camera.position).normalize().dot(_d)) > 0.9))) continue;
       _q.setFromUnitVectors(_up, _d);
       const len = Math.min(b.frameLen * (b.tracer ? 0.9 : 0.6), b.tracer ? 14 : 8, b.dist);
       if (len < 0.05) continue;
       // Box zeigt entlang -Z; Ursprung am vorderen Ende -> Rotation so, dass -Z = -Flugrichtung
       if (b.tracer && nt < 300) {
-        _s.set(0.035, 0.035, len); _m.compose(b.pos, _q, _s); this.tracers.setMatrixAt(nt++, _m);
+        _s.set(0.02, 0.02, len); _m.compose(b.pos, _q, _s); this.tracers.setMatrixAt(nt++, _m);
       } else if (ns < MAX_BULLETS) {
         _s.set(0.012, 0.012, len); _m.compose(b.pos, _q, _s); this.streaks.setMatrixAt(ns++, _m);
       }

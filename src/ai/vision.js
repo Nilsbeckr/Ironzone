@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import { wasserHoehe } from '../world/wasser.js';
 import { G } from '../core/context.js';
 import { leafSamples } from '../world/flora.js';
 
@@ -26,15 +26,22 @@ function profile(kind, variant) {
   return (PROFILE[key] = { nr, ny, k, R: nr * DR, H: ny * DY });
 }
 
+function eintragen(p) {
+  for (let cz = Math.max(0, Math.floor((p.z - p.R - oz) / CELL)); cz <= Math.min(nz - 1, Math.floor((p.z + p.R - oz) / CELL)); cz++)
+    for (let cx = Math.max(0, Math.floor((p.x - p.R - ox) / CELL)); cx <= Math.min(nx - 1, Math.floor((p.x + p.R - ox) / CELL)); cx++) (cells[cz * nx + cx] || (cells[cz * nx + cx] = [])).push(p);
+}
+/** Ein Baum ist gefallen: seine Krone verdeckt oben nichts mehr, dafür verdecken die liegenden Zweige. neu: [{ x, y, z, R, H, k }] mit gleichmäßiger Dichte k */
+export function faellen(it, neu = []) {
+  if (!cells || map !== G.map) return; if (it && it.sicht) it.sicht.weg = true;
+  for (const v of neu) { const nr = Math.ceil(v.R / DR) + 1, ny = Math.ceil(v.H / DY) + 1; eintragen({ x: v.x, y: v.y, z: v.z, s: 1, R: v.R, top: v.y + v.H, pr: { nr, ny, k: new Float32Array(nr * ny).fill(v.k), R: v.R, H: v.H }, n: 0 }); }
+}
 /** Pflanzen der Karte einsortieren; läuft einmal je Karte beim Laden */
 export function build() {
   map = G.map; const b = map.bounds || { minX: -200, maxX: 200, minZ: -200, maxZ: 200 }, half = G.terrain ? G.terrain.size / 2 : 200;
   ox = Math.min(b.minX, -half); oz = Math.min(b.minZ, -half); nx = Math.ceil((Math.max(b.maxX, half) - ox) / CELL); nz = Math.ceil((Math.max(b.maxZ, half) - oz) / CELL);
   cells = new Array(nx * nz).fill(null);
   for (const g of G.flora ? G.flora.batches : []) for (const it of g.list) {
-    const pr = profile(g.kind, it.variant), R = pr.R * it.s, p = { x: it.x, y: it.y, z: it.z, s: it.s, R, top: it.y + pr.H * it.s, pr, n: 0 };
-    for (let cz = Math.max(0, Math.floor((it.z - R - oz) / CELL)); cz <= Math.min(nz - 1, Math.floor((it.z + R - oz) / CELL)); cz++)
-      for (let cx = Math.max(0, Math.floor((it.x - R - ox) / CELL)); cx <= Math.min(nx - 1, Math.floor((it.x + R - ox) / CELL)); cx++) (cells[cz * nx + cx] || (cells[cz * nx + cx] = [])).push(p);
+    const pr = profile(g.kind, it.variant), R = pr.R * it.s, p = { x: it.x, y: it.y, z: it.z, s: it.s, R, top: it.y + pr.H * it.s, pr, n: 0, weg: !!it.weg }; it.sicht = p; eintragen(p);
   }
   gn = G.terrain ? Math.ceil(G.terrain.size) : 0; gh = gn / 2; grassK = new Uint8Array(gn * gn);
 }
@@ -60,7 +67,7 @@ export function clearness(ax, ay, az, bx, by, bz, smoke = true) {
     if (qx * qx + qy * qy * 2 + qz * qz < s.r * s.r) return 0;
   }
   // unter Wasser: von oben nicht zu sehen
-  if (G.map.waterLevel !== undefined && (by < G.map.waterLevel) !== (ay < G.map.waterLevel)) return 0;
+  { const wa = wasserHoehe(ax, az), wb = wasserHoehe(bx, bz); if ((by < wb) !== (ay < wa)) return 0; }
   // feste Hindernisse: Bäume mit der sichtbaren Stammform (Laub wird unten genauer gerechnet)
   W.stamp++;
   W._walk(ax, az, bx, bz, (c) => { if (!blocked && (c.tag === 'tree' ? c.bullet : c.sight) && !c.leaf && W._rayCol(c, ax, ay, az, ux, uy, uz, end)) blocked = true; });
@@ -83,7 +90,7 @@ export function clearness(ax, ay, az, bx, by, bz, smoke = true) {
   for (let n = Math.abs(ex - cx) + Math.abs(ez - cz) + 1; n > 0; n--) {
     const list = cx >= 0 && cz >= 0 && cx < nx && cz < nz ? cells[cz * nx + cx] : null;
     if (list) for (const p of list) {
-      if (p.n === stamp) continue; p.n = stamp;
+      if (p.n === stamp || p.weg) continue; p.n = stamp;
       const px = p.x - ax, pz = p.z - az, m = (px * ux + pz * uz) / (dh * dh), qx = px - ux * m, qz = pz - uz * m, q2 = qx * qx + qz * qz; if (q2 > p.R * p.R) continue;
       const w = Math.sqrt(p.R * p.R - q2) / dh, t0 = Math.max(0, m - w), t1 = Math.min(end, m + w); if (t1 <= t0) continue;
       const N = Math.max(1, Math.ceil((t1 - t0) / (0.35 * p.s))), st = (t1 - t0) / N, P = p.pr;

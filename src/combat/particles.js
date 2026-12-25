@@ -89,10 +89,10 @@ export function makeTextures() {
 }
 
 const VERT = `
-attribute vec3 iPos; attribute vec4 iCol; attribute vec2 iSR;
-varying vec2 vUv; varying vec4 vCol; varying float vDepth; varying vec2 vOff;
+attribute vec3 iPos; attribute vec4 iCol; attribute vec3 iSR;
+varying float vGlut; varying vec2 vUv; varying vec4 vCol; varying float vDepth; varying vec2 vOff;
 void main() {
-  vUv = uv; vCol = iCol;
+  vUv = uv; vCol = iCol; vGlut = iSR.z;
   vec4 mv = modelViewMatrix * vec4(iPos, 1.0);
   float c = cos(iSR.y), s = sin(iSR.y);
   vOff = vec2(position.x * c - position.y * s, position.x * s + position.y * c);
@@ -102,7 +102,7 @@ void main() {
 }`;
 const FRAG = `
 uniform sampler2D map; uniform vec3 fogCol, uSunV, uSunCol; uniform float fogNear, fogFar, uAdd;
-varying vec2 vUv; varying vec4 vCol; varying float vDepth; varying vec2 vOff;
+varying float vGlut; varying vec2 vUv; varying vec4 vCol; varying float vDepth; varying vec2 vOff;
 void main() {
   vec4 t = texture2D(map, vUv);
   float a = t.a * vCol.a * smoothstep(0.15, 1.2, vDepth);
@@ -113,6 +113,10 @@ void main() {
     float side = dot(vOff * 2.0, normalize(uSunV.xy + 1e-4)) * length(uSunV.xy);
     float lit = 0.74 + 0.3 * clamp(side, -1.0, 1.0) + pow(max(0.0, -uSunV.z), 6.0) * (1.0 - t.a) * 0.6;
     col *= lit * mix(vec3(1.0), uSunCol, 0.25);
+    if (vGlut > 0.004) {   // brennendes Gas: dichte Ballen glühen am längsten, dazwischen zieht schon schwarzer Ruß durch
+      float f = clamp((t.r - 0.61) / 0.39, 0.0, 1.0), m = smoothstep(0.0, 0.42, vGlut * 1.45 - f * 0.95), h = clamp(vGlut * m * 1.15 + (0.5 - f) * 0.3, 0.0, 1.0);
+      vec3 feuer = mix(vec3(0.75, 0.10, 0.012), mix(vec3(1.0, 0.34, 0.06), vec3(1.0, 0.72, 0.36), smoothstep(0.5, 1.0, h)), smoothstep(0.1, 0.55, h)) * (0.35 + 2.1 * h * h);
+      col = mix(col, feuer, m); a = mix(a, min(1.0, a * 1.5), m); }
   }
   float fk = fogNear * vDepth; float f = 1.0 - exp(-fk * fk);   // fogNear = Dunstdichte (siehe world/sky.js)
   col = mix(col, fogCol * (1.0 - uAdd), f);
@@ -130,7 +134,7 @@ export class SoftParticles {
     g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv);
     this.pos = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage);
     this.col = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage);
-    this.sr = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2).setUsage(THREE.DynamicDrawUsage);
+    this.sr = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('iPos', this.pos); g.setAttribute('iCol', this.col); g.setAttribute('iSR', this.sr);
     g.instanceCount = 0;
     this.mat = new THREE.ShaderMaterial({
@@ -142,7 +146,7 @@ export class SoftParticles {
     scene.add(this.mesh); this.geo = g;
   }
   clear() { this.list.length = 0; this.geo.instanceCount = 0; }
-  /** p: {x,y,z,vx,vy,vz,size,grow,life,color(THREE.Color),alpha,rot,spin,drag,buoy,block} */
+  /** p: {x,y,z,vx,vy,vz,size,grow,life,color(THREE.Color),alpha,rot,spin,drag,buoy,block,glut} – glut: so viele Sekunden brennt die Schwade, bevor sie zu Rauch wird */
   spawn(p) {
     if (this.list.length >= this.cap) this.list.shift();
     p.age = 0; p.rot = p.rot ?? Math.random() * 6.28; p.spin = p.spin ?? (Math.random() - 0.5) * 0.6;
@@ -164,12 +168,13 @@ export class SoftParticles {
       const t = p.age / p.life;
       const a = p.alpha * Math.min(1, p.age / p.fadeIn) * (1 - t) * (1 - t * 0.3);
       const size = p.size + p.grow * Math.sqrt(t);
+      if (a < 0.012) continue;   // so gut wie unsichtbar: nicht zeichnen
       P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z;
       C[n * 4] = p.color.r; C[n * 4 + 1] = p.color.g; C[n * 4 + 2] = p.color.b; C[n * 4 + 3] = a;
-      S[n * 2] = size; S[n * 2 + 1] = p.rot;
+      S[n * 3] = size; S[n * 3 + 1] = p.rot; S[n * 3 + 2] = p.glut ? Math.max(0, 1 - p.age / p.glut) : 0;
       n++;
     }
     this.geo.instanceCount = n;
-    this.pos.needsUpdate = true; this.col.needsUpdate = true; this.sr.needsUpdate = true;
+    if (n || this.war) for (const [q, k] of [[this.pos, 3], [this.col, 4], [this.sr, 3]]) { q.clearUpdateRanges(); q.addUpdateRange(0, n * k); q.needsUpdate = true; } this.war = n;   // nur belegte Plätze übertragen
   }
 }

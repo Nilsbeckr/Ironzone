@@ -3,6 +3,11 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { camoTexture, clothNormal } from '../core/camo.js';
 import { woundify } from './wounds.js';
+import { gesicht } from './gesicht.js';
+import { weld } from '../core/weld.js';
+import { loadForms } from '../core/forms.js';
+import { kleidung, stumpf } from './haut.js';
+import INDEX from './forms/index.js';
 
 // Körperformen der Soldaten. Einheitskörper (passen in einen Würfel der Kantenlänge 1, Mittelpunkt im Ursprung) werden skaliert und zu
 // Baugruppen zusammengesetzt: Becken, Rumpf, Kopf, Helm, Oberschenkel, Unterschenkel, Fuß, Ober- und Unterarm. Lebende Soldaten und
@@ -78,43 +83,6 @@ function headGeometry(C = 40, Rr = 30) {
   return g;
 }
 /** Gesichtstextur (gemalt): Hautton mit Rötungen und Poren, Augen, Brauen, Lippen, Bartschatten */
-function faceTexture(tone) {
-  const W = 1024, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
-  let s = 9973 * (tone + 3); const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const T = [[202, 158, 130], [178, 130, 99], [104, 70, 50]][tone], rgb = (k, a = 1, dr = 0, dg = 0, db = 0) => `rgba(${T[0] * k + dr | 0},${T[1] * k + dg | 0},${T[2] * k + db | 0},${a})`;
-  const U = (px, d = 0.083) => W / 2 + Math.atan2(px, d) / (Math.PI * 2) * W, V = (py) => H - (py + HEAD_H) / (2 * HEAD_H) * H;
-  const soft = (cx, cy, rx, ry, color) => { x.save(); x.translate(cx, cy); x.scale(rx, ry); const g = x.createRadialGradient(0, 0, 0, 0, 0, 1); g.addColorStop(0, color); g.addColorStop(1, color.replace(/[\d.]+\)$/, '0)')); x.fillStyle = g; x.beginPath(); x.arc(0, 0, 1, 0, 7); x.fill(); x.restore(); };
-  x.fillStyle = rgb(1); x.fillRect(0, 0, W, H);
-  for (let i = 0; i < 260; i++) { const k = r() < 0.5 ? 0.9 : 1.07; soft(r() * W, r() * H, 14 + r() * 40, 14 + r() * 40, rgb(k, 0.10, r() * 10)); }
-  for (const sx of [-1, 1]) { soft(U(sx * 0.046), V(-0.016), 34, 46, rgb(0.97, 0.35, 22, -6, -6)); soft(U(sx * 0.031), V(0.006), 40, 30, rgb(0.72, 0.45)); }   // Wangen, Augenringe
-  soft(U(0), V(-0.018), 20, 26, rgb(0.98, 0.5, 20, -8, -8));
-  // Bartschatten
-  for (let i = 0; i < 5200; i++) { const px = (r() - 0.5) * 0.14, py = -0.028 - r() * 0.085; if (py > -0.04 && Math.abs(px) > 0.03 && r() < 0.7) continue; if (Math.abs(px) < 0.016 && Math.abs(py + 0.048) < 0.009) continue; x.fillStyle = `rgba(48,36,30,${0.14 + r() * 0.18})`; x.fillRect(U(px), V(py), 1.4, 2.6); }
-  // Haare (unter dem Helm, an den Schläfen und im Nacken sichtbar)
-  x.fillStyle = ['#3a2c20', '#1f1814', '#120e0c'][tone];
-  { const edge = (u) => { const a = Math.abs(u - 0.5) * 2; return a < 0.3 ? 0.062 : a < 0.46 ? 0.062 - (a - 0.3) / 0.16 * 0.075 : a < 0.58 ? -0.013 : a < 0.7 ? -0.013 - (a - 0.58) / 0.12 * 0.05 : -0.063; };   // Haaransatz: Stirn, Schläfe, um das Ohr, Nacken
-    for (let k = 0; k < 5; k++) { x.globalAlpha = 0.34; x.beginPath(); x.moveTo(0, 0); for (let i = 0; i <= 128; i++) { const u = i / 128; x.lineTo(u * W, V(edge(u) + 0.004 * k) + (r() - 0.5) * 7); } x.lineTo(W, 0); x.closePath(); x.fill(); } x.globalAlpha = 1; }
-  const hairC = [['#2c2118', '#4a3828', '#5b4632'], ['#17120f', '#2b221b', '#382d24'], ['#0d0a09', '#1c1613', '#2a221d']][tone];
-  for (let i = 0; i < 26000; i++) { x.fillStyle = hairC[i % 3]; const u = r(), py = -0.06 + r() * 0.18, a = Math.abs(u - 0.5) * 2; if (py < 0.055 && a < 0.42) continue; if (py < -0.01 && a < 0.62) continue; x.globalAlpha = 0.5; x.fillRect(u * W, V(py), 2, 5 + r() * 6); }
-  x.globalAlpha = 1;
-  // Augen
-  for (const sx of [-1, 1]) {
-    const ex = U(sx * 0.031), ey = V(0.0115), ew = 25, eh = 10.5;
-    x.save(); x.beginPath(); x.ellipse(ex, ey, ew, eh, 0, 0, 7); x.clip();
-    x.fillStyle = '#d9d2c8'; x.fillRect(ex - 40, ey - 20, 80, 40); soft(ex - sx * ew * 0.9, ey, 14, 12, 'rgba(170,90,80,0.5)');
-    x.fillStyle = ['#4d6b7a', '#4a3a24', '#2a1c12'][tone]; x.beginPath(); x.ellipse(ex, ey - 1, 10.5, 11.5, 0, 0, 7); x.fill();
-    x.fillStyle = '#080808'; x.beginPath(); x.ellipse(ex, ey - 1, 4.6, 5.2, 0, 0, 7); x.fill(); x.fillStyle = 'rgba(255,255,255,.85)'; x.fillRect(ex + 2, ey - 6, 3, 3);
-    x.fillStyle = 'rgba(0,0,0,.35)'; x.fillRect(ex - 40, ey - 20, 80, 12); x.restore();
-    x.strokeStyle = 'rgba(38,24,18,.9)'; x.lineWidth = 3; x.beginPath(); x.ellipse(ex, ey, ew, eh, 0, Math.PI * 1.02, Math.PI * 1.98); x.stroke();
-    x.strokeStyle = rgb(0.62, 0.8); x.lineWidth = 1.6; x.beginPath(); x.ellipse(ex, ey, ew, eh, 0, 0.1, Math.PI - 0.1); x.stroke(); x.beginPath(); x.ellipse(ex, ey - 5, ew * 1.05, eh * 1.25, 0, Math.PI * 1.08, Math.PI * 1.92); x.stroke();
-    for (let i = 0; i < 260; i++) { const t = r(), bx = U(sx * (0.012 + t * 0.036)), by = V(0.0275 + Math.sin(t * 2.4) * 0.0035 + (r() - 0.5) * 0.0055); x.strokeStyle = ['rgba(62,44,30,.55)', 'rgba(30,22,17,.6)', 'rgba(16,12,10,.6)'][tone]; x.lineWidth = 1.3; x.beginPath(); x.moveTo(bx, by); x.lineTo(bx + sx * (3 + r() * 5), by - 2 - r() * 4); x.stroke(); }
-  }
-  // Mund, Nasenlöcher
-  x.fillStyle = rgb(0.82, 0.9, 12, -14, -10); x.beginPath(); x.ellipse(U(0), V(-0.0425), 31, 10, 0, 0, 7); x.fill(); x.beginPath(); x.ellipse(U(0), V(-0.0535), 27, 11, 0, 0, 7); x.fill();
-  x.strokeStyle = 'rgba(50,20,18,.85)'; x.lineWidth = 2.6; x.beginPath(); x.moveTo(U(-0.023), V(-0.0475)); x.quadraticCurveTo(U(0), V(-0.0492), U(0.023), V(-0.0475)); x.stroke();
-  for (const sx of [-1, 1]) { x.fillStyle = 'rgba(40,18,14,.85)'; x.beginPath(); x.ellipse(U(sx * 0.0065), V(-0.0262), 4, 3.4, 0, 0, 7); x.fill(); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
-}
 
 /** Helm: hinten und an den Seiten tiefer gezogen, vorn auf Stirnhöhe. Geschlossene Schale: Innenseite, Rand, Außenseite
  *  (fliegt der Helm ab, sieht man von unten hinein statt durch ihn hindurch) */
@@ -198,14 +166,9 @@ export function CAMO(team, dark) {
   return matCache.get(k);
 }
 /** Helmbezug: derselbe Tarnstoff, aber straff gespannt (kaum Relief) */
-function HELM(look) {
+export function HELM(look) {
   const k = 'helm' + look;
   if (!matCache.has(k)) matCache.set(k, woundify(new THREE.MeshStandardMaterial({ map: camoTexture(look, true), normalMap: clothNormal(), normalScale: new THREE.Vector2(0.16, 0.16), roughness: 0.9 }), undefined, 'helm'));
-  return matCache.get(k);
-}
-export function SKIN(tone) {
-  const k = 'skin' + tone;
-  if (!matCache.has(k)) matCache.set(k, woundify(new THREE.MeshStandardMaterial({ map: faceTexture(tone), roughness: 0.66 }), undefined, 'skin'));
   return matCache.get(k);
 }
 /** Ausrüstung (Weste, Taschen, Stiefel): Vertexfarben, feines Geweberelief */
@@ -219,138 +182,86 @@ export function handParts(parent, side, mat) {
 }
 
 // ---------------------------------------------------------------- Baukasten
-const kits = new Map();
-/** Baugruppen eines Soldaten (Geometrien werden geteilt): look = Uniform, band = Teamfarbe der Armbinde (-1 = keine), tone = Hautton, gog = Brille auf den Augen */
-export function bodyKit(look, band = -1, tone = 0, gog = false) {
-  const key = [look, band, tone, gog].join(); if (kits.has(key)) return kits.get(key);
-  const torso = CAMO(look, false), legs = CAMO(look, true), skin = SKIN(tone);
-  const VEST = M(0x53593f), POUCH = M(0x464c35), PACK = M(0x4c5138), DARK = M(0x25262a), BOOT = M(0x2a2420), SOLE = M(0x161412), GLOVE = M(0x2a2925), GLASS = M(0x14161a, 0.22);
-  const kit = {}, mk = (name, fn) => { const g = new THREE.Group(), l = new THREE.Group(); fn(g, true); fn(l, false); for (const m of l.children) m.geometry = LOW.get(m.geometry) || m.geometry; const lo = mergeParts(l); kit[name] = mergeParts(g).map((m) => ({ geo: m.geometry, lo: (lo.find((n) => n.material === m.material) || m).geometry, mat: m.material })); };   // (Material nur in der nahen Fassung: dann auch fern dieselbe Geometrie)
-  // Kleinteile nur in der nahen Fassung (hi): Riemen, Laschen, Schnallen, Taschenklappen – fern sieht man sie nicht, sie kosten dort nichts
-  const STRAP = M(0x2c2f26), BUCKLE = M(0x1a1a19, 0.6), PATCH = M(0x3a3f2e), TAB = M(0x23251f);
-  const bx = (g, sx, sy, sz, x, y, z, mat, rx, ry, rz) => part(g, UNIT.box, sx, sy, sz, x, y, z, mat, rx, ry, rz), pd = (g, sx, sy, sz, x, y, z, mat, rx, ry, rz) => part(g, UNIT.pad, sx, sy, sz, x, y, z, mat, rx, ry, rz);
-  const helmet = (g, hi) => {
-    part(g, UNIT.helmet, 0.212, 0.146, 0.246, 0, 0.234, 0.008, HELM(look));
-    // Innenausstattung: Polster am Scheitel und an den Seiten, Kinnriemen-Halter (sichtbar, wenn der Helm abfällt)
-    part(g, UNIT.pad, 0.11, 0.016, 0.13, 0, 0.286, 0.008, DARK); for (const sx of [-1, 1]) part(g, UNIT.pad, 0.016, 0.05, 0.1, sx * 0.084, 0.245, 0.012, DARK);
-    part(g, UNIT.pad, 0.042, 0.034, 0.02, 0, 0.226, -0.119, DARK);
-    for (const sx of [-1, 1]) part(g, UNIT.pad, 0.012, 0.018, 0.11, sx * 0.106, 0.203, 0.005, DARK);
-    if (!gog) { part(g, UNIT.pad, 0.156, 0.05, 0.032, 0, 0.27, -0.107, GLASS, -0.55); part(g, UNIT.pad, 0.164, 0.058, 0.02, 0, 0.268, -0.098, DARK, -0.55); }
-    if (hi) {
-      pd(g, 0.062, 0.014, 0.05, 0, 0.3, 0.035, PATCH, -0.25);                       // Klettfeld oben
-      pd(g, 0.07, 0.042, 0.026, 0, 0.222, 0.124, PATCH, 0.3);                      // Gegengewicht/Akkutasche hinten
-      for (const sx of [-1, 1]) {
-        bx(g, 0.006, 0.095, 0.009, sx * 0.083, 0.122, -0.012, STRAP, 0, 0, -sx * 0.12);   // Kinnriemen
-        bx(g, 0.012, 0.014, 0.01, sx * 0.086, 0.172, -0.012, BUCKLE);
-        for (const dz of [-0.04, 0, 0.04]) bx(g, 0.004, 0.006, 0.012, sx * 0.113, 0.212, dz + 0.005, BUCKLE);   // Schienenschlitze
-      }
-      bx(g, 0.05, 0.006, 0.01, 0, 0.065, -0.07, STRAP);                             // Kinnschale
+// Die Teile sind in tools/formen/figur/*.mjs modelliert (Stofffalten, Taschen, Stiefel, Kopf, Hände) und liegen fertig vernetzt in ./forms.
+// Hier werden sie zu Baugruppen zusammengesetzt: Stoff mit abgewickelter Tarnung, Ausrüstung mit Farbe (rgb) und Rauheit (a) je Ecke.
+export const FF = await loadForms(INDEX, new URL('./forms/', import.meta.url), 1000);
+const pieces = new Map(), _col = new THREE.Color();
+/** Ein geformtes Teil als lose Dreiecke mit passender Abwicklung. o: uv 'zyl' (um die y-Achse, o.rep Wiederholungen), 'box' (nach Flächenrichtung), 'eigen' (aus der Form); o.c Farbe, o.r Rauheit, o.mir gespiegelt (x), o.mz gespiegelt (z), o.d Verschiebung (m) */
+export function formPiece(file, name, lod, o = {}) {
+  if (file === 'anzug') return kleidung(FF, name, o.teil, lod, o);   // Jacke, Hose, Stiefel: Stück eines durchgehenden Netzes
+  if (file === 'hemden' && o.teil) { const k = ['hemden', name, lod, o.teil, o.weich].join(); let q = pieces.get(k); if (!q) { const a = kleidung(FF, name, o.teil, lod, { file }); q = new THREE.BufferGeometry(); for (const n of ['position', 'normal', 'uv']) q.setAttribute(n, a.attributes[n]); q.setAttribute('weich', new THREE.BufferAttribute(new Float32Array(a.attributes.position.count).fill(o.weich || 1), 1)); pieces.set(k, q); } return q; }
+  const key = [file, name, lod, o.uv, o.rep, o.c, o.r, o.mir, o.mz, o.d, o.cz, o.w, o.weich].join(); let g = pieces.get(key); if (g) return g;
+  const src = FF.raw(file, name, lod), P = src.attributes.position, N = src.attributes.normal, W = src.attributes.wear, I = src.index, n = I ? I.count : 0, flip = !!o.mir !== !!o.mz, sx = o.mir ? -1 : 1, sz = o.mz ? -1 : 1, d = o.d || [0, 0, 0];
+  const p = new Float32Array(n * 3), q = new Float32Array(n * 3), uv = new Float32Array(n * 2), col = o.c === undefined ? null : new Float32Array(n * 4), T = 0.42, tw = Math.PI * 2, cz = o.cz || 0; if (col) _col.set(o.c);
+  for (let t = 0; t < n; t += 3) {
+    let nx = 0, ny = 0, nz = 0;
+    for (let k = 0; k < 3; k++) {
+      const v = I.getX(t + (flip ? 2 - k : k)), i = t + k; p[i * 3] = P.getX(v) * sx + d[0]; p[i * 3 + 1] = P.getY(v) + d[1]; p[i * 3 + 2] = P.getZ(v) * sz + d[2]; q[i * 3] = N.getX(v) * sx; q[i * 3 + 1] = N.getY(v); q[i * 3 + 2] = N.getZ(v) * sz;
+      nx += q[i * 3]; ny += q[i * 3 + 1]; nz += q[i * 3 + 2];
+      if (col) { const w = 1 + 0.35 * (o.w ?? 1) * W.getX(v); col[i * 4] = Math.min(1, _col.r * w); col[i * 4 + 1] = Math.min(1, _col.g * w); col[i * 4 + 2] = Math.min(1, _col.b * w); col[i * 4 + 3] = o.r ?? 0.86; }   // Kanten etwas abgewetzt (heller)
     }
-  };
-  const head = (g, hi) => {
-    part(g, UNIT.neck, 0.112, 0.16, 0.115, 0, 0.02, 0.012, skin);
-    part(g, UNIT.head, 1, 1, 1, 0, 0, 0, skin);
-    for (const sx of [-1, 1]) { part(g, UNIT.pad, 0.034, 0.07, 0.066, sx * 0.083, 0.14, 0.006, DARK); part(g, UNIT.box, 0.006, 0.1, 0.014, sx * 0.071, 0.085, -0.028, DARK, 0.35, 0, sx * 0.22); }
-    part(g, UNIT.pad, 0.07, 0.014, 0.03, 0, 0.03, -0.062, DARK);
-    if (gog) { part(g, UNIT.pad, 0.155, 0.056, 0.04, 0, 0.148, -0.082, GLASS); part(g, UNIT.pad, 0.162, 0.064, 0.026, 0, 0.148, -0.07, DARK); }
-    if (hi) {   // Sprechgarnitur: Bügelmikrofon links, Kabel am Hals
-      bx(g, 0.005, 0.005, 0.075, -0.082, 0.098, -0.05, DARK, 0.25, 0.32, 0); part(g, UNIT.ball, 0.014, 0.012, 0.016, -0.06, 0.086, -0.086, DARK);
-      bx(g, 0.004, 0.06, 0.004, -0.07, 0.07, 0.01, DARK, 0.2);
-    }
-  };
-  const shin = (g, hi) => {
-    part(g, UNIT.limb, 0.132, 0.40, 0.15, 0, -0.18, 0.006, legs);
-    part(g, UNIT.ball, 0.145, 0.15, 0.15, 0, -0.005, 0, legs);
-    part(g, UNIT.limb, 0.118, 0.21, 0.135, 0, -0.355, 0.004, BOOT);
-    part(g, UNIT.limb, 0.126, 0.05, 0.142, 0, -0.268, 0.004, BOOT);
-    part(g, UNIT.ball, 0.14, 0.135, 0.075, 0, -0.02, -0.066, DARK);
-    if (hi) {
-      part(g, UNIT.limb, 0.152, 0.016, 0.162, 0, -0.065, 0.004, STRAP); part(g, UNIT.limb, 0.15, 0.016, 0.16, 0, 0.03, 0.002, STRAP);   // Riemen des Knieschoners
-      bx(g, 0.016, 0.022, 0.01, 0.07, -0.065, 0.02, BUCKLE);
-      for (let i = 0; i < 5; i++) { const y = -0.29 - i * 0.022; bx(g, 0.034, 0.004, 0.005, 0, y, -0.0625, TAB, 0, 0, 0.35); bx(g, 0.034, 0.004, 0.005, 0, y - 0.006, -0.0625, TAB, 0, 0, -0.35); }   // Schnürung
-      for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) bx(g, 0.006, 0.006, 0.006, sx * 0.02, -0.285 - i * 0.025, -0.0615, BUCKLE);   // Ösen
-      part(g, UNIT.limb, 0.122, 0.022, 0.139, 0, -0.247, 0.004, M(0x231e1b));      // gepolsterter Schaftrand
-    }
-  };
-  const foot = (g, hi, oy = 0) => {
-    part(g, UNIT.foot, 1, 1, 1, 0, oy, 0, BOOT); part(g, UNIT.pad, 0.108, 0.024, 0.286, 0, oy - 0.044, -0.062, SOLE);
-    if (hi) {
-      part(g, UNIT.pad, 0.102, 0.03, 0.085, 0, oy - 0.047, 0.035, SOLE);                                   // Absatz
-      for (let i = 0; i < 6; i++) bx(g, 0.1, 0.006, 0.012, 0, oy - 0.058, -0.17 + i * 0.03, SOLE);        // Profil
-      part(g, UNIT.pad, 0.1, 0.03, 0.06, 0, oy - 0.028, -0.17, M(0x241f1c));                               // Zehenkappe
-    }
-  };
-  mk('hips', (g, hi) => {
-    part(g, UNIT.ball, 0.37, 0.27, 0.25, 0, -0.015, 0, legs);
-    part(g, UNIT.torso, 0.4, 0.075, 0.27, 0, 0.07, 0, M(0x33342a));
-    part(g, UNIT.pad, 0.1, 0.1, 0.07, 0.15, 0.02, -0.13, POUCH); part(g, UNIT.pad, 0.1, 0.1, 0.07, -0.15, 0.02, -0.13, POUCH);
-    if (hi) {
-      pd(g, 0.058, 0.044, 0.014, 0, 0.07, -0.138, BUCKLE); bx(g, 0.03, 0.012, 0.006, 0, 0.07, -0.146, M(0x3a3a38, 0.5));   // Koppelschloss
-      for (const sx of [-1, 1]) { pd(g, 0.104, 0.03, 0.074, sx * 0.15, 0.065, -0.132, POUCH); bx(g, 0.014, 0.022, 0.004, sx * 0.15, 0.052, -0.17, TAB); }   // Klappen, Zuglaschen
-      pd(g, 0.13, 0.1, 0.055, 0.02, 0.02, 0.145, POUCH); pd(g, 0.132, 0.026, 0.058, 0.02, 0.07, 0.146, STRAP);          // Abwurfsack hinten
-      for (const sx of [-1, 1]) bx(g, 0.012, 0.075, 0.008, sx * 0.07, 0.07, -0.137, STRAP);                             // Koppelschlaufen
-    }
-  });
-  mk('chest', (g, hi) => {
-    part(g, UNIT.torso, 0.42, 0.56, 0.25, 0, 0.26, 0, torso);
-    part(g, UNIT.ball, 0.36, 0.2, 0.235, 0, 0.0, 0, torso);                                    // Bauch (schließt die Lücke, wenn sich der Rumpf beugt)
-    part(g, UNIT.pad, 0.3, 0.33, 0.075, 0, 0.3, -0.118, VEST); part(g, UNIT.pad, 0.3, 0.33, 0.075, 0, 0.3, 0.118, VEST);
-    part(g, UNIT.torso, 0.445, 0.21, 0.28, 0, 0.19, 0, VEST);
-    for (const sx of [-1, 1]) part(g, UNIT.pad, 0.075, 0.045, 0.27, sx * 0.115, 0.505, 0, VEST);
-    for (const px of [-0.095, 0, 0.095]) part(g, UNIT.pad, 0.082, 0.135, 0.052, px, 0.2, -0.172, POUCH);
-    part(g, UNIT.pad, 0.085, 0.105, 0.05, 0.1, 0.375, -0.168, M(0x3c4630));
-    part(g, UNIT.box, 0.006, 0.2, 0.006, 0.13, 0.52, -0.16, M(0x1b1b1b));
-    part(g, UNIT.pad, 0.08, 0.11, 0.1, -0.215, 0.17, -0.02, POUCH);
-    part(g, UNIT.limb, 0.095, 0.17, 0.095, 0.215, 0.16, 0.03, M(0x3d4433));
-    part(g, UNIT.pad, 0.33, 0.37, 0.17, 0, 0.3, 0.232, PACK); part(g, UNIT.pad, 0.2, 0.16, 0.06, 0, 0.24, 0.335, M(0x444a33));
-    part(g, UNIT.limb, 0.115, 0.36, 0.115, 0, 0.525, 0.225, M(0x3b4230), 0, 0, Math.PI / 2);
-    if (hi) {
-      part(g, UNIT.limb, 0.17, 0.045, 0.17, 0, 0.555, 0.004, torso);                                  // Kragen
-      // Plattenträger: Kantenband, Schulterpolster, Kummerbund, Namensband, Klettfeld
-      bx(g, 0.29, 0.012, 0.012, 0, 0.462, -0.158, STRAP); bx(g, 0.29, 0.012, 0.012, 0, 0.138, -0.158, STRAP);
-      for (const sx of [-1, 1]) { pd(g, 0.085, 0.022, 0.13, sx * 0.115, 0.53, -0.01, STRAP); pd(g, 0.028, 0.16, 0.2, sx * 0.207, 0.235, 0.01, VEST); bx(g, 0.03, 0.006, 0.18, sx * 0.21, 0.29, 0.01, STRAP); bx(g, 0.03, 0.006, 0.18, sx * 0.21, 0.24, 0.01, STRAP); }
-      bx(g, 0.075, 0.026, 0.006, -0.085, 0.41, -0.157, PATCH); bx(g, 0.05, 0.034, 0.006, -0.085, 0.37, -0.157, TAB);
-      // Magazintaschen: Klappen mit Zuglasche, Gummizug
-      for (const px of [-0.095, 0, 0.095]) { pd(g, 0.086, 0.034, 0.058, px, 0.262, -0.174, POUCH); bx(g, 0.016, 0.024, 0.005, px, 0.25, -0.205, TAB); bx(g, 0.084, 0.006, 0.006, px, 0.17, -0.2, STRAP); }
-      pd(g, 0.088, 0.028, 0.054, 0.1, 0.42, -0.17, M(0x3c4630)); bx(g, 0.05, 0.03, 0.004, 0.1, 0.38, -0.195, PATCH);   // Verwaltungstasche
-      for (const y of [0.33, 0.29]) bx(g, 0.1, 0.006, 0.006, -0.085, y, -0.158, STRAP);                       // MOLLE-Reihen frei sichtbar
-      bx(g, 0.016, 0.035, 0.016, 0.13, 0.415, -0.16, BUCKLE);                                                  // Funk-Sprechtaste
-      // Rucksack: Deckel, Seitentaschen, Kompressionsriemen, Schulterträger
-      pd(g, 0.335, 0.075, 0.18, 0, 0.47, 0.235, M(0x464b34)); bx(g, 0.2, 0.01, 0.006, 0, 0.47, 0.326, STRAP);
-      for (const sx of [-1, 1]) {
-        pd(g, 0.055, 0.2, 0.11, sx * 0.175, 0.24, 0.23, M(0x444a33)); pd(g, 0.058, 0.035, 0.115, sx * 0.175, 0.34, 0.23, STRAP);
-        bx(g, 0.016, 0.32, 0.005, sx * 0.09, 0.31, 0.318, STRAP); bx(g, 0.028, 0.02, 0.008, sx * 0.09, 0.38, 0.32, BUCKLE); bx(g, 0.028, 0.02, 0.008, sx * 0.09, 0.2, 0.32, BUCKLE);
-        pd(g, 0.055, 0.17, 0.016, sx * 0.1, 0.43, -0.162, STRAP, 0.1); bx(g, 0.03, 0.02, 0.008, sx * 0.1, 0.355, -0.17, BUCKLE);   // Träger vorn über die Weste
-      }
-      pd(g, 0.21, 0.04, 0.066, 0, 0.31, 0.336, STRAP);                                                         // Klappe der Fronttasche
-      for (let i = 0; i < 4; i++) bx(g, 0.24, 0.006, 0.005, 0, 0.17 + i * 0.03, 0.302, STRAP);                // MOLLE am Rucksack
-    }
-  });
-  mk('head', head); mk('helmet', helmet); mk('headAll', (g, hi) => { head(g, hi); helmet(g, hi); });
-  for (const s of [-1, 1]) {
-    const L = s < 0 ? 'L' : 'R';
-    mk('thigh' + L, (g, hi) => {
-      part(g, UNIT.limb, 0.175, 0.52, 0.195, 0, -0.22, 0, legs); if (s > 0) part(g, UNIT.pad, 0.05, 0.17, 0.1, 0.092, -0.15, 0, DARK);
-      if (hi) {
-        if (s > 0) { pd(g, 0.034, 0.05, 0.036, 0.105, -0.05, 0.012, BUCKLE); for (const y of [-0.12, -0.2]) part(g, UNIT.limb, 0.19, 0.014, 0.205, 0, y, 0, STRAP); }   // Pistole im Holster, Beinriemen
-        else { pd(g, 0.032, 0.14, 0.115, -0.088, -0.25, 0, legs); pd(g, 0.036, 0.035, 0.12, -0.09, -0.175, 0, legs); bx(g, 0.006, 0.02, 0.012, -0.108, -0.19, 0, TAB); }   // Beintasche mit Klappe
-      }
-    });
-    mk('arm' + L, (g, hi) => {
-      part(g, UNIT.ball, 0.138, 0.138, 0.138, 0, 0, 0, torso); part(g, UNIT.limb, 0.118, 0.35, 0.118, 0, -0.145, 0, torso);
-      if (band >= 0) part(g, UNIT.limb, 0.128, 0.07, 0.128, 0, -0.115, 0, M([0x2f6fe0, 0xd63a28][band], 0.8));
-      if (hi) { pd(g, 0.024, 0.085, 0.07, s * 0.058, -0.205, 0, torso); bx(g, 0.006, 0.045, 0.05, s * 0.071, -0.21, 0, PATCH); pd(g, 0.026, 0.022, 0.074, s * 0.059, -0.155, 0, torso); }   // Ärmeltasche mit Klettfeld
-    });
-    mk('fore' + L, (g, hi) => {
-      part(g, UNIT.ball, 0.1, 0.1, 0.1, 0, 0, 0, torso); part(g, UNIT.limb, 0.098, 0.3, 0.098, 0, -0.125, 0, torso); part(g, UNIT.limb, 0.078, 0.05, 0.078, 0, -0.262, 0, GLOVE);
-      if (hi) { part(g, UNIT.limb, 0.106, 0.034, 0.106, 0, -0.235, 0, torso); bx(g, 0.02, 0.03, 0.006, 0, -0.235, 0.054, TAB); }   // Ärmelbund mit Klettlasche
-      const h = new THREE.Group(); handParts(h, s, GLOVE); for (const c of [...h.children]) { c.position.y -= 0.27; g.add(c); }
-    });
+    if (o.uv === 'eigen') { const Q = src.attributes.uv; for (let k = 0; k < 3; k++) { const v = I.getX(t + (flip ? 2 - k : k)); uv[(t + k) * 2] = Q.getX(v); uv[(t + k) * 2 + 1] = Q.getY(v); } }   // Abwicklung aus Blender
+    else if (o.uv === 'zyl') {
+      const a = [0, 1, 2].map((k) => Math.atan2(p[(t + k) * 3], -(p[(t + k) * 3 + 2] - cz)) / tw), m = Math.max(...a); for (let k = 0; k < 3; k++) if (m - a[k] > 0.5) a[k] += 1;
+      for (let k = 0; k < 3; k++) { const i = t + k, y = p[i * 3 + 1]; uv[i * 2] = a[k] * (o.rep || 1); uv[i * 2 + 1] = y / T; }
+    } else { const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz), s = 0.28; for (let k = 0; k < 3; k++) { const i = t + k, x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2]; uv[i * 2] = (ax > ay && ax > az ? z : x) / s; uv[i * 2 + 1] = (ay >= ax && ay >= az ? z : y) / s; } }
   }
-  mk('shin', shin); mk('foot', foot);
-  kits.set(key, kit);
-  return kit;
+  g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(q, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 4));
+  g.setAttribute('weich', new THREE.BufferAttribute(new Float32Array(n).fill(o.weich || 0), 1));   // 0 starr an der Baugruppe, 1 weich über die Gelenke gebunden, 2 am Zwischenknochen des nächsten Gelenks (haut.js)
+  pieces.set(key, g); return g;
 }
+const groups = new Map();
+/** Teile [Material, Datei, Form, Optionen] je Stoff zusammenfassen -> [{ geo, lo, mat }] (gleiche Teile teilen sich die Geometrie) */
+export function assemble(items) {
+  const by = new Map(); for (const it of items) { if (!it) continue; if (!by.has(it[0])) by.set(it[0], []); by.get(it[0]).push(it); }
+  return [...by].map(([mat, list]) => {
+    const key = list.map((l) => l[1] + l[2] + JSON.stringify(l[3] || 0)).join('|') + (mat === GEAR ? 'g' : 'c'); let G2 = groups.get(key);
+    if (!G2) { const mk = (lod) => weld(mergeGeometries(list.filter((l) => !lod || FF.tris(l[1], l[2], true) > 0 && !(l[3] || 0).nah).map((l) => formPiece(l[1], l[2], lod, l[3] || {})))); groups.set(key, (G2 = { geo: mk(false), lo: list.some((l) => !(l[3] || 0).nah) ? mk(true) : null })); if (!G2.lo) G2.lo = G2.geo; }
+    return { ...G2, mat };
+  });
+}
+const kits = new Map();
+/** Farben der Ausrüstung je Uniform: Weste, Taschen, Rucksack, Gurte, Handschuhe, Stiefel, Tuch */
+export const GEARCOL = [
+  { vest: 0x4a4f3c, pouch: 0x434836, pack: 0x474b39, strap: 0x34372b, glove: 0x4a4335, boot: 0x4b3d2e, sole: 0x1c1815, scarf: 0x5d5a48, belt: 0x33352b },
+  { vest: 0x574b36, pouch: 0x4e4431, pack: 0x54492f, strap: 0x3b3425, glove: 0x2c2a27, boot: 0x3a2e24, sole: 0x181513, scarf: 0x3f3a30, belt: 0x352e22 },
+];
+/** Baugruppen eines Soldaten (Geometrien werden geteilt): look = Uniform, band = Teamfarbe der Armbinde (-1 = keine), tone = Hautton, gog = Brille auf den Augen */
+export function bodyKit(look, band = -1, tone = 0, gog = false, mask = false) {
+  const key = [look, band, tone, gog, mask].join(); if (kits.has(key)) return kits.get(key);
+  const torso = CAMO(look, false), legs = CAMO(look, true), skin = gesicht(tone), helm = HELM(look), C = GEARCOL[look % GEARCOL.length], K = 0x1d1e1d, kit = {};
+  const g = (file, name, c, r = 0.88, o = {}) => [GEAR, file, name, { c, r, ...o }], G0 = 'anzug', G1 = 'glieder', G2 = 'rumpf', G3 = 'kopf', W = { weich: 1 };
+  kit.hips = assemble([[legs, G0, 'hose', { teil: 'hips' }], g(G1, 'koppel', C.belt, 0.88, { weich: 1 }), g(G1, 'koppelzeug', C.pouch), g(G1, 'schloss', 0x26272a, 0.5)]);
+  kit.chest = assemble([[torso, G0, 'jacke', { teil: 'chest' }], [torso, G0, 'kragen', { teil: 'chest' }], g(G2, 'weste', C.vest), g(G2, 'taschen', C.pouch), g(G2, 'magazine', 0x2b2c2b, 0.55), g(G2, 'gurte', C.strap), g(G2, 'schnallen', K, 0.5), g(G2, 'flicken', 0x2e3026, 0.95),
+    g(G2, 'rucksack', C.pack), g(G2, 'riemen', C.strap), g(G2, 'rolle', C.scarf), g(G2, 'rollgurt', K, 0.8, { nah: true })]);
+  const kopf = [[skin, 'haupt', 'k' + tone, { uv: 'eigen', weich: 1 }], (gog || tone === 1) && !mask && g(G3, 'tuch', C.scarf, 0.95, W), g(G3, 'muscheln', C.pouch, 0.6), g(G3, 'polster', K, 0.9), g(G3, 'mikro', K, 0.6, W), mask && g(G3, 'haube', [0x3a3c35, 0x2b2824][look % 2], 0.95), gog && g(G3, 'rahmen', K, 0.7), gog && g(G3, 'scheibe', 0x20262b, 0.12, { w: 0 })];
+  const helmet = [[helm, G3, 'helm', { uv: 'zyl', rep: 1 }], g(G3, 'helmzeug', K, 0.62), g(G3, 'klett', C.strap, 0.95), g(G3, 'kinnriemen', C.strap, 0.9), !gog && g(G3, 'brilleH', K, 0.75), !gog && g(G3, 'brilleHg', 0x20262b, 0.12, { w: 0 })];
+  kit.head = assemble(kopf); kit.helmet = assemble(helmet); kit.headAll = assemble([...kopf, ...helmet]);
+  for (const s of [-1, 1]) {
+    const S = s < 0 ? 'L' : 'R', mir = s < 0;
+    kit['thigh' + S] = assemble([[legs, G0, 'hose', { teil: 'thigh' + S }], !mir && g(G1, 'holster', K, 0.7), !mir && g(G1, 'holpist', 0x2a2b2d, 0.45), !mir && g(G1, 'holriemen', C.strap, 0.88, W)]);
+    kit['arm' + S] = assemble([[torso, G0, 'jacke', { teil: 'arm' + S }], g(G1, 'klett', 0x33352b, 0.95, { mir, weich: 1 }), band >= 0 && g(G0, 'jacke', [0xc9cbc1, 0xb5651f][band], 0.88, { teil: 'arm' + S, binde: true, w: 0.3 })]);
+    kit['fore' + S] = assemble([[torso, G0, 'jacke', { teil: 'fore' + S }], g(G1, 'lasche', 0x2a2c25, 0.95, { mir, nah: true, weich: 1 }), g(G1, 'ellbogen', K, 0.8, { weich: 2 })]);
+    for (const [pose, form] of HAND_POSES[S]) {
+      const w = FF.meta('hand', form).w, o = { mz: mir, d: [-w[0] / 1000, -w[1] / 1000, (mir ? 1 : -1) * w[2] / 1000] };
+      kit['hand' + S + pose] = assemble([g('hand', form, C.glove, 0.86, o), g('hand', form + 'S', K, 0.62, o)]);
+    }
+    kit['hand' + S] = kit['hand' + S + 'locker'];
+  }
+  for (const S of ['L', 'R']) {
+    kit['shin' + S] = assemble([[legs, G0, 'hose', { teil: 'shin' + S }], g(G1, 'schuetzer', C.strap, 0.7, { weich: 2 }), g(G1, 'knieriemen', K, 0.9, W), g(G0, 'stiefel', C.boot, 0.8, { teil: 'shin' + S }), g(G1, 'schnuerS', 0x2b2620, 0.9, { nah: true, weich: 1 }), g(G1, 'oesenS', 0x55524a, 0.45, { nah: true, weich: 1 })]);
+    kit['foot' + S] = assemble([g(G0, 'stiefel', C.boot, 0.8, { teil: 'foot' + S }), g(G1, 'sohle', C.sole, 0.9, W), g(G1, 'schnuerF', 0x2b2620, 0.9, { nah: true, weich: 1 })]);
+  }
+  kit.anzug = true;   // Körper aus einem Guss: Schnittflächen passen genau auf die Trennlinien (haut.js stumpf)
+  kits.set(key, kit); return kit;
+}
+/** Handhaltungen (Formen in tools/formen/figur/hand.mjs): rechts Pistolengriff lang/kurz, Faust; links Vorderschaft, Senkrechtgriff, um die Schießhand */
+export const HAND_POSES = { R: [['griff', 'griff'], ['kurz', 'kurz'], ['faust', 'faust'], ['locker', 'locker']], L: [['unter', 'unter'], ['senkrecht', 'senkrecht'], ['um', 'um'], ['locker', 'locker']] };
+/** Handgelenk (m) im Koordinatensystem der Hand (wie hands.js: Zylinderachse y, Handfläche auf +x), s = -1 links */
+export const handWrist = (form, s, out) => { const w = FF.meta('hand', form).w; return out.set(w[0] / 1000, w[1] / 1000, s * w[2] / 1000); };
+/** entspannte Hand am Unterarm: Finger nach unten, Handfläche zum Körper */
+export const REST_HAND = [-1, 1].map((s) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(s, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, s, 0))));
+export const HAND_Y = -0.258;   // Handgelenk am Unterarm (m unter dem Ellbogen)
 /** Eigener Baukasten (z. B. Zombies): je Baugruppe eine Bau-Funktion fn(group, hi), nahe und ferne Fassung wie bei bodyKit */
 export function makeKit(builders) {
   const kit = {};
@@ -370,3 +281,6 @@ export function addKit(group, list) { const out = []; for (const { geo, lo, mat 
 export function setLod(meshes, l) { for (const m of meshes) { const L = m.userData.lod; if (L) m.geometry = L[l ? 1 : 0]; m.castShadow = l < 2; m.userData.noAO = l > 0; } }
 /** passende Stufe nach scheinbarer Größe (Zoom des Zielfernrohrs zählt) */
 export function lodFor(d, fov) { const e = d * fov / 70; return e < 15 ? 0 : e < 60 ? 1 : 2; }
+
+/** Schnittfläche eines abgetrennten Glieds (Soldat): gelenk = 'ellbogenL' …, teil = Baugruppe, an der sie sitzt */
+export const schnittflaeche = (gelenk, teil) => stumpf(FF, gelenk, teil);

@@ -1,17 +1,22 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { G } from '../core/context.js';
+import { lichtEgo } from '../world/lichtraum.js';
 import { mountLight } from '../game/night.js';
 import { Input } from '../core/input.js';
 import { buildGunModel, buildGrenadeModel } from '../combat/guns/index.js';
+import { WEAPONS } from '../combat/weapons.js';
 import { clamp, lerp, gauss, rand } from '../core/utils.js';
-import { camoTexture, clothNormal } from '../core/camo.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { Hand, gloveMaterials, rightFrame, leftFrame, frameQuat } from './hands.js';
+import { camoTexture } from '../core/camo.js';
+import { aermelstoff } from './handstoff.js';
+import { Hand, gloveMaterials, rightFrame, leftFrame, frameQuat, foreArm, layFore, haltung } from './hands.js';
+import { formPiece, HAND_Y } from './body.js';
 import { caseMesh, CAL, ejectState, spin } from '../combat/casings.js';
 import { RETICLES, reticleMesh } from '../combat/guns/sights.js';
+import { stelleZweibein } from '../combat/guns/rifles.js';
 import { Flash, flashKind } from '../combat/muzzle.js';
-import { key, resetPose, magReload, lmgReload, pistolReload, revolverReload, shellReload, boltCycle, pumpCycle, launcherReload, tubeReload } from './viewanims.js';
+import { posenwerte, plan, spiele, revolver, patrone, rohr } from './nachladen.js';
+import { key, resetPose, boltCycle, pumpCycle, launcherReload } from './viewanims.js';
 
 // Rückstoßprofile: Rückstoßweg (m), Hochschlag (rad), Federhärte/Dämpfung für Position und Drehung
 const RECOIL = {
@@ -20,7 +25,7 @@ const RECOIL = {
   lmg: { back: 0.042, up: 0, rot: 0, side: 0, roll: 0, k: 330, c: 26, rk: 270, rc: 23, straight: true },   // nur Stoß nach hinten, kein Hochschlag
   dmr: { back: 0.055, up: 0.008, rot: 0.085, side: 0.016, roll: 0.035, k: 250, c: 19, rk: 200, rc: 16 },
   sniper: { back: 0.095, up: 0.012, rot: 0.17, side: 0.02, roll: 0.05, k: 150, c: 14, rk: 120, rc: 12 },
-  shotgun: { back: 0.09, up: 0.012, rot: 0.18, side: 0.025, roll: 0.06, k: 160, c: 14, rk: 130, rc: 12 },
+  shotgun: { back: 0.115, up: 0.016, rot: 0.24, side: 0.028, roll: 0.075, k: 145, c: 13.5, rk: 118, rc: 11.5 },
   pistol: { back: 0.03, up: 0.012, rot: 0.12, side: 0.02, roll: 0.04, k: 330, c: 22, rk: 260, rc: 18 },
   revolver: { back: 0.042, up: 0.016, rot: 0.19, side: 0.02, roll: 0.05, k: 250, c: 18, rk: 190, rc: 15 },
   ak: { back: 0.04, up: 0.008, rot: 0.065, side: 0.018, roll: 0.03, k: 340, c: 23, rk: 270, rc: 19 },
@@ -29,19 +34,22 @@ const RECOIL = {
   amr: { back: 0.12, up: 0.012, rot: 0.14, side: 0.02, roll: 0.05, k: 120, c: 13, rk: 110, rc: 12 },
   // rückstoßfrei: kaum Rückstoß, aber der Ausstoß ruckt das Rohr auf der Schulter
   rpg: { back: 0.05, up: 0.008, rot: 0.05, side: 0.012, roll: 0.03, k: 170, c: 16, rk: 140, rc: 13 },
+  quad: { back: 0.036, up: 0.006, rot: 0.034, side: 0.012, roll: 0.03, k: 210, c: 18, rk: 170, rc: 15 },
   law: { back: 0.045, up: 0.007, rot: 0.04, side: 0.012, roll: 0.03, k: 180, c: 17, rk: 150, rc: 14 },
+  minigun: { back: 0.011, up: 0.0012, rot: 0.007, side: 0.007, roll: 0.012, k: 620, c: 24, rk: 520, rc: 21 },   // Dauerrütteln statt einzelner Stöße
   knife: { back: 0, up: 0, rot: 0, side: 0, roll: 0, k: 300, c: 22, rk: 260, rc: 20 },
 };
+const REF_KICK = {};   // Rückstoß der Grundwaffe je Waffenart (wird beim ersten Schuss gemerkt)
 // Drehpunkt des Hochschlags im Waffen-System: Schulter (Schaftkappe) bzw. Handgelenk bei Kurzwaffen – der Schaft bleibt an der Schulter, die Mündung steigt
 const PIVOT = { pistol: [0, -0.07, 0.15], revolver: [0, -0.07, 0.16], rifle: [0, -0.03, 0.3], smg: [0, -0.03, 0.24], ak: [0, -0.03, 0.31], bullpup: [0, -0.02, 0.2],
   battle: [0, -0.03, 0.32], dmr: [0, -0.03, 0.32], lmg: [0, -0.03, 0.32], sniper: [0, -0.03, 0.34], amr: [0, -0.03, 0.4], shotgun: [0, -0.03, 0.32],
-  rpg: [0, 0.07, 0.24], law: [0, 0.09, 0.2], knife: [0, 0, 0.08] };
+  rpg: [0, 0.07, 0.42], quad: [0, 0.06, 0.3], minigun: [0, 0, 0.06], law: [0, 0.07, 0.42], knife: [0, 0, 0.08] };
 // Verschlussschlag bzw. Pufferfeder: kurzes Nachzittern bei Selbstladern (m)
 const BUZZ = { rifle: 0.0011, dmr: 0.0013, ak: 0.0016, battle: 0.0018, smg: 0.0009, bullpup: 0.0010, lmg: 0.0014, pistol: 0.0007, amr: 0.0015 };
 const _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _ea = new THREE.Euler(), _pv = new THREE.Vector3(), _pw = new THREE.Vector3(), _cv = new THREE.Vector3();
-export const HIP = { pistol: [0.13, -0.15, -0.38], revolver: [0.13, -0.15, -0.38], lmg: [0.165, -0.215, -0.47], sniper: [0.16, -0.21, -0.46], dmr: [0.16, -0.21, -0.45], amr: [0.17, -0.23, -0.52], battle: [0.16, -0.205, -0.46], rpg: [0.13, -0.185, -0.15], law: [0.14, -0.205, -0.16], knife: [0.12, -0.16, -0.34], def: [0.16, -0.205, -0.44] };
+export const HIP = { pistol: [0.13, -0.15, -0.38], revolver: [0.13, -0.15, -0.38], lmg: [0.165, -0.215, -0.47], sniper: [0.16, -0.21, -0.46], dmr: [0.16, -0.21, -0.45], amr: [0.17, -0.23, -0.52], battle: [0.16, -0.205, -0.46], rpg: [0.14, -0.2, -0.37], law: [0.14, -0.205, -0.37], quad: [0.225, -0.27, -0.44], minigun: [0.2, -0.275, -0.3], knife: [0.12, -0.16, -0.34], def: [0.16, -0.205, -0.44] };
 /** Länge des Flammenkegels je Waffe (m) */
-const FLASH_L = { pistol: 0.1, revolver: 0.14, smg: 0.13, rifle: 0.2, bullpup: 0.2, ak: 0.22, battle: 0.26, dmr: 0.24, lmg: 0.24, sniper: 0.3, amr: 0.42, shotgun: 0.3, rpg: 0.55, law: 0.42 };
+const FLASH_L = { pistol: 0.1, revolver: 0.14, smg: 0.13, rifle: 0.2, bullpup: 0.2, ak: 0.22, battle: 0.26, dmr: 0.24, lmg: 0.24, sniper: 0.3, amr: 0.42, shotgun: 0.4, rpg: 0.55, law: 0.42, quad: 0.36, minigun: 0.34 };
 /** Reflexvisiere: im Anschlag rückt die Waffe etwas näher ans Auge (Wange weiter vorn am Schaft) – das Fenster füllt mehr vom Bild */
 /** scheinbare Visiergröße im Anschlag: Abstand × tan(halber Bildwinkel) – Wert des Bullpup-Gewehrs */
 const VM_SIGHT = 0.14;
@@ -49,19 +57,19 @@ const VM_SIGHT = 0.14;
 export const EYE_UP = { shotgun: 0.014 };
 /** Vorderstes Visierteil auf der Visierlinie (Waffenkoordinaten, z nach hinten): Korn bzw. Kornschutz */
 function sightFront(g) {
-  const sy = g.userData.sightY || 0.1, inv = new THREE.Matrix4(), m = new THREE.Matrix4(), v = new THREE.Vector3(); let zMin = Infinity;
+  const sy = g.userData.sightY || 0.1, sx = g.userData.sightX || 0, inv = new THREE.Matrix4(), m = new THREE.Matrix4(), v = new THREE.Vector3(); let zMin = Infinity;
   g.updateMatrixWorld(true); inv.copy(g.matrixWorld).invert();
   g.traverse((o) => {
     if (!o.isMesh || !o.geometry || o.userData.retDot || (o.material && o.material.transparent)) return;
     const pos = o.geometry.attributes.position; if (!pos) return; m.multiplyMatrices(inv, o.matrixWorld);
-    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(m); if (Math.abs(v.x) < 0.008 && v.y > sy - 0.02 && v.y < sy + 0.004 && v.z < zMin) zMin = v.z; }
+    for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(m); if (Math.abs(v.x - sx) < 0.008 && v.y > sy - 0.02 && v.y < sy + 0.004 && v.z < zMin) zMin = v.z; }
   });
   return zMin === Infinity ? -0.3 : zMin;
 }
 const OPTIC_PULL = { rotpunkt: 0.085, holo: 0.075, mikro: 0.07, kompakt: 0.06 };
 /** Grundhaltung des Messers (Drehung um x/y/z): Klinge schräg nach vorn oben zur Bildmitte */
 export const KNIFE_ROT = [0.45, 0.3, 0.2];
-export const ADS_Z = { rifle: -0.3, smg: -0.27, lmg: -0.3, dmr: -0.24, sniper: -0.22, shotgun: -0.3, pistol: -0.34, revolver: -0.34, ak: -0.3, bullpup: -0.17, battle: -0.32, amr: -0.37, rpg: -0.16, law: -0.15, knife: -0.3 };
+export const ADS_Z = { rifle: -0.3, smg: -0.27, lmg: -0.3, dmr: -0.24, sniper: -0.22, shotgun: -0.3, pistol: -0.34, revolver: -0.34, ak: -0.3, bullpup: -0.17, battle: -0.32, amr: -0.37, rpg: -0.4, law: -0.42, quad: -0.51, minigun: -0.25, knife: -0.3, leise: -0.35, autoflinte: -0.36 };
 const UP = new THREE.Vector3(0, 1, 0);
 /** Kopie einer Ego-Waffe als Gegenstand für die Welt (ohne die Verweise in userData, ohne Rakete und Leuchtpunkte) */
 export function cloneGun(g) {
@@ -74,7 +82,7 @@ const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3
 const _e2 = new THREE.Euler();
 const _hq = new THREE.Quaternion(), _hq2 = new THREE.Quaternion(), _hq3 = new THREE.Quaternion(), _hw = new THREE.Vector3(), _hv = new THREE.Vector3();
 const _poleR = new THREE.Vector3(0.7, -1, 0.25), _poleL = new THREE.Vector3(-0.7, -1, 0.1);
-const rbox = (w, h, d) => new RoundedBoxGeometry(w, h, d, 2, Math.min(w, h, d) * 0.42);   // gerundete Handschuhteile
+const WRIST = 0.66, _hb = new THREE.Vector3(), _hf = new THREE.Vector3(), _hx = new THREE.Vector3();   // größter Knick des Handgelenks (rad)
 const _S = new THREE.Vector3(), _E = new THREE.Vector3(), _u = new THREE.Vector3(), _p = new THREE.Vector3(), _dir = new THREE.Vector3(), _dv = new THREE.Vector3();
 
 class Spring {
@@ -124,19 +132,17 @@ export class ViewModel {
     this.root = new THREE.Group(); this.scene.add(this.root);
     this.ret = reticleMesh(); this.scene.add(this.ret); this.retKind = null;
     this.pivot = new THREE.Group(); this.root.add(this.pivot);
-    const camo = camoTexture(player.s.look ?? player.s.team).clone(); camo.repeat.set(2, 3); camo.needsUpdate = true;   // Ärmel im Tarnmuster des Spielers (Battle Royale: ohne Teamfarbe)
-    const cn = clothNormal().clone(); cn.repeat.set(2, 3); cn.needsUpdate = true;
-    this.sleeve = new THREE.MeshStandardMaterial({ map: camo, normalMap: cn, normalScale: new THREE.Vector2(0.9, 0.9), roughness: 0.95 });
-    this.cuffM = new THREE.MeshStandardMaterial({ color: 0x3a3d30, roughness: 0.9 });
-    this.glove = new THREE.MeshStandardMaterial({ color: 0x2a2824, roughness: 0.78 });
+    const camo = camoTexture(player.s.look ?? player.s.team, false, 3, true).clone(); camo.repeat.set(1, 1); camo.needsUpdate = true;   // Ärmel im Tarnmuster des Spielers (Battle Royale: ohne Teamfarbe)
+    camo.anisotropy = 8; this.sleeve = aermelstoff(camo);
     this.arms = { r: this.makeArm(1), l: this.makeArm(-1) };
     this.posS = new Spring(380, 26); this.rotS = new Spring(300, 21);
     // schneller Stoß (in wenigen Hundertstelsekunden am weitesten hinten/oben), darüber die langsame Körperbewegung von posS/rotS
     this.kickP = new Spring(2600, 80); this.kickR = new Spring(1900, 64); this.buzz = new Spring(9000, 26); this.lagS = new Spring(150, 15); this.landS = new Spring(220, 17);
+    this.cyc = []; this.load = 0;   // Verschlussweg nach dem Schuss (Aufschlag hinten, Zuschlagen vorn), zusammengedrückte Schulter im Dauerfeuer
     this.pose = resetPose({});
     this.models = new Map();
     this.casings = [];
-    this.vf = new Flash(this.scene); this.heat = 0; this.wispT = 0;   // Mündungsfeuer (muzzle.js), Laufhitze für Rauchfäden
+    this.vf = new Flash(this.scene, 192); this.heat = 0; this.wispT = 0;   // Mündungsfeuer (muzzle.js), Laufhitze für Rauchfäden
     this.flashT = 0; this.boltT = 0; this.trig = 0; this.holster = 0; this.switchTo = -1; this.throwT = 0; this.throwType = 'frag';
     this.wallT = 0; this.bipod = 0; this.strafe = 0; this.drumRot = 0; this.drumTarget = 0; this.modeT = 0; this.magDropped = false; this.ejected = false;
     this.nades = { frag: buildGrenadeModel('frag'), smoke: buildGrenadeModel('smoke') };
@@ -144,18 +150,16 @@ export class ViewModel {
   }
 
   makeArm(side) {
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.055, 1, 20), this.sleeve);
-    const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.046, 1, 20), this.sleeve);
-    if (!this.gloveM) this.gloveM = gloveMaterials(clothNormal());
-    const hand = new Hand(side, this.gloveM);
-    // Ärmelbündchen mit Klettband am Handgelenk (links mit Uhr)
-    const cuff = new THREE.Group();
-    const sl = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.043, 0.045, 22, 1, true), this.cuffM); sl.position.y = -0.04; sl.material.side = THREE.DoubleSide; cuff.add(sl);
-    const wr = new THREE.Mesh(new THREE.CapsuleGeometry(0.027, 0.05, 6, 16), this.gloveM.glove); wr.scale.set(1.12, 1, 0.82); wr.position.y = -0.03; cuff.add(wr);   // Handschuhstulpe
-    const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.032, 0.018, 18, 1, true), this.gloveM.trim); strap.scale.set(1.12, 1, 0.82); strap.position.y = -0.008; cuff.add(strap);
-    if (side < 0) { const watch = new THREE.Mesh(rbox(0.034, 0.03, 0.012), new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4, metalness: 0.5 })); watch.position.set(0, -0.03, -0.041); cuff.add(watch); }
-    this.root.add(upper, fore, hand.root, cuff);
-    return { upper, fore, hand, cuff, side, S: side > 0 ? new THREE.Vector3(0.3, -0.52, 0.06) : new THREE.Vector3(-0.16, -0.48, -0.1) };
+    if (!this.gloveM) this.gloveM = gloveMaterials();
+    const upper = new THREE.Mesh(formPiece('glieder', 'aermel', false, { uv: 'zyl', mir: side < 0 }), this.sleeve), fore = foreArm(side, this.sleeve, this.gloveM), hand = new Hand(side, this.gloveM);
+    if (side < 0) {   // Uhr außen am Ärmelbündchen
+      const M = new THREE.MeshStandardMaterial({ color: 0x1a1b1c, roughness: 0.42, metalness: 0.35 }), w = new THREE.Group(), add = (g, y, m = M) => { const e = new THREE.Mesh(g, m); e.position.y = y; w.add(e); };
+      add(new THREE.CylinderGeometry(0.0195, 0.021, 0.009, 28), 0); add(new THREE.TorusGeometry(0.0182, 0.0022, 8, 30).rotateX(Math.PI / 2), 0.0048); add(new THREE.CylinderGeometry(0.0162, 0.0162, 0.0008, 28), 0.0049, new THREE.MeshStandardMaterial({ color: 0x0a0d0c, roughness: 0.08 }));
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.0462, 0.0016, 8, 48).scale(1, 1, 5.5).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.78 })); band.scale.set(1, 1, 0.96);   // Armband liegt außen um den Ärmel band.position.y = -0.214; fore.add(band);
+      w.rotation.z = Math.PI / 2; w.position.set(-0.0455, -0.214, 0); fore.add(w);
+    }
+    this.root.add(upper, fore, hand.root);
+    return { upper, fore, hand, side, S: side > 0 ? new THREE.Vector3(0.3, -0.52, 0.06) : new THREE.Vector3(-0.16, -0.48, -0.1) };
   }
 
   /** Arm per IK vom Schulterpunkt zum Ziel ausrichten (alles im Kamera-Raum) */
@@ -168,21 +172,25 @@ export class ViewModel {
     const cosA = clamp((a * a + L * L - b * b) / (2 * a * L), -1, 1), sinA = Math.sqrt(1 - cosA * cosA);
     const p = _p.copy(pole).addScaledVector(dir, -pole.dot(dir)).normalize();
     const E = _E.copy(S).addScaledVector(dir, a * cosA).addScaledVector(p, a * sinA);
-    this.segment(arm.upper, S, E);
-    this.segment(arm.fore, E, T);
-    _q.setFromUnitVectors(UP, _u.subVectors(T, E).normalize());
-    arm.cuff.quaternion.copy(_q); arm.cuff.position.copy(T);
+    // Handgelenk nie weiter als natürlich knicken: der Unterarm schwenkt zur Hand hin (der Oberarm liegt außerhalb des Bilds und gleicht es aus)
+    if (arm.hand) { const h = arm.hand, hb = _hb.copy(h.knL).sub(h.wristL).applyQuaternion(h.root.quaternion).normalize().negate(), f = _hf.subVectors(E, T).normalize(), w = f.angleTo(hb); if (w > WRIST) { _hx.crossVectors(f, hb); if (_hx.lengthSq() > 1e-6) E.copy(T).addScaledVector(f.applyAxisAngle(_hx.normalize(), w - WRIST), b); } }
+    _u.subVectors(E, T).normalize(); layFore(arm.fore, T, _u, pole); arm.hand.bend(_u);
+    E.copy(T).addScaledVector(_u, -HAND_Y); arm.upper.quaternion.setFromUnitVectors(UP, _dv.subVectors(S, E).normalize()); arm.upper.position.copy(E).addScaledVector(_dv, 0.29);
   }
   /** Hände an Griff, Handschutz, Magazin oder frei (Nachladen, Wurf) legen, Finger um das Gegriffene schließen, dann die Arme per IK zu den Handgelenken */
   placeHands(g, ud, model, o, parts, freeL = false) {
     const gq = g.getWorldQuaternion(_hq), W = (v) => g.localToWorld(v), D = (v) => v.applyQuaternion(gq);
+    const legen = (A, h, pole) => { A.hand.pose(h[7], posenwerte(h, A.side < 0 && ud.fore ? ud.wand || (ud.wand = leftFrame(ud, model)) : null)); A.hand.setFrame(W(_hv.set(h[0], h[1], h[2])), _hq2.copy(gq).multiply(_hq3.set(h[3], h[4], h[5], h[6]).normalize())); this.solveArm(A, A.hand.wrist(_hw), pole); };
+    if (o.handR) legen(this.arms.r, o.handR, _poleR);
     // rechte Hand: Pistolengriff, beim Repetieren zum Kammerstängel
-    const R = rightFrame(ud, model), hr = this.arms.r.hand, rb = o.rh && o.rhBlend ? o.rhBlend : 0;
+    if (!o.handR) { const R = rightFrame(ud, model), hr = this.arms.r.hand, rb = o.rh && o.rhBlend ? o.rhBlend : 0;
     const ro = rb ? R.o.clone().lerp(o.rh, rb) : R.o;
-    hr.pose(lerp(R.r, 0.013, rb), { index: lerp(R.index ?? 0.42 + this.trig * 0.6, 1, rb), thumb: lerp(R.thumb, 0.1, rb), palmDrop: R.drop * (1 - rb), thumbUp: lerp(R.thumbUp, 0.8, rb) });
+    const ab = R.abzug; if (ab) { ab[2] += 0.0035 * this.trig; ab[1] -= 0.0008 * this.trig; }   // Finger zieht den Abzug
+    hr.pose(lerp(R.r, 0.013, rb), haltung(R, { tief: (R.tief || 0) * (1 - rb), drop: R.drop * (1 - rb), thumbUp: lerp(R.thumbUp, 0.35, rb), abzugW: 1 - rb }));
     hr.setFrame(W(ro.clone()), frameQuat(D(R.x.clone()), D(R.y.clone()), _hq2));
-    this.solveArm(this.arms.r, hr.wrist(_hw), _poleR);
+    this.solveArm(this.arms.r, hr.wrist(_hw), _poleR); }
     if (freeL) return;
+    if (o.hand && !this.throwHand) { legen(this.arms.l, o.hand, _poleL); return; }
     // linke Hand
     const hl = this.arms.l.hand;
     let lhLocal = o.lh || ud.fore;
@@ -208,14 +216,10 @@ export class ViewModel {
       origin.lerp(mo, wMag); q.slerp(mq, wMag); r = lerp(r, 0.021, wMag);
     }
     if (o.lhR) r = lerp(r, o.lhR, o.lhRw ?? 1);
-    hl.pose(r, { thumb: F.thumb != null ? lerp(F.thumb, 0.55, 1 - wHome) : undefined, curl: lerp(lerp(F.curl ?? 1, 0.85, 1 - wHome), 1, wMag), palmDrop: (F.drop || 0) * wHome, thumbUp: F.thumbUp != null ? lerp(0.8, F.thumbUp, wHome) : undefined, palmBend: F.palmBend != null ? lerp(0.2, F.palmBend, wHome) : undefined });
+    const tief = (F.tief || 0) * wHome;
+    hl.pose(r, { thumb: lerp(0.4, F.thumb ?? 0.3, wHome), thumbUp: lerp(0.4, F.thumbUp ?? 0.3, wHome), curl: lerp(lerp(0.8, F.curl ?? 1, wHome), 1, wMag), drop: (F.drop || 0) * wHome, tief: tief * (1 - wMag), phi: lerp(0.25, F.phi ?? 0.25, wHome), vor: lerp(0.02, F.vor ?? 0.02, wHome), schub: (F.schub || 0) * wHome, hoch: F.hoch ? lerp(5, F.hoch, wHome) : 9, wand: F.wand && wHome > 0.01 ? F.wand : null, wandW: wHome, wandR: F.wandR, wandS: F.wandS, kasten: F.kasten, kastenW: wHome });
     hl.setFrame(origin, q);
     this.solveArm(this.arms.l, hl.wrist(_hw), _poleL);
-  }
-  segment(mesh, A, B) {
-    const u = _u.subVectors(B, A), len = u.length();
-    mesh.quaternion.setFromUnitVectors(UP, u.divideScalar(len || 1));
-    mesh.position.addVectors(A, B).multiplyScalar(0.5); mesh.scale.set(1, len + 0.03, 1);
   }
 
   setWeapon(w) {
@@ -223,7 +227,7 @@ export class ViewModel {
     const mk = w.id + ':' + (w.def.attKey || '');
     let g = this.models.get(mk);
     if (!g) { g = buildGunModel(w.def.mesh || w.def.model, true, true, w.att); this.models.set(mk, g); }
-    this.gun = g; this.pivot.add(g); this.def = w.def; this.w = w;
+    this.gun = g; this.pivot.add(g); this.def = w.def; this.w = w; this.zb = 0; if (g.userData.parts.bipodL) stelleZweibein(g.userData.parts, 0, 0.25);
     if (G.night) mountLight(g, w.def.mesh || w.def.model); if (g.userData.lightMesh) g.userData.lightMesh.visible = !!G.night; this.lightLens = G.night ? g.userData.lightLens || null : null;   // Monster-Modus: Lampe am Vorderschaft
     if (g.userData.sightZ === undefined) g.userData.sightZ = sightFront(g);
     // Leuchtabsehen: die Punkte im Modell (für Außenansichten) ausblenden, die Ego-Ansicht zeichnet das Absehen im Unendlichen
@@ -255,43 +259,54 @@ export class ViewModel {
     G.effects.dropProp(m, new THREE.Vector3(1.6, -0.6, 0.4).applyQuaternion(cam.quaternion).add(this.P.s.vel));
   }
 
+  /** Zeitpunkte der Kontakte beim laufenden Nachladen (Geräusche) */
+  takt() { const w = this.w, m = this.def.model; return this.gun && this.gun.userData.parts.mag && !w.shellMode && m !== 'revolver' ? plan(m, this.gun.userData, w.reloadTotal, w.mag === 0).takt : null; }
+
   /** Beim Waffenwechsel: wegstecken, dann neue Waffe ziehen */
   beginSwitch(i) { if (this.switchTo < 0) { this.switchTo = i; this.holster = 0.0001; } }
   throwGrenade(type) { this.throwT = 0.0001; this.throwType = type; }
   modeSwitch() { this.modeT = 0.25; }
 
-  onFire(auto = false) {
+  onFire(auto = false, brace = 0, dir = 0) {
     const r0 = this.rec, P = this.P, s = P.s;
     // Dauerfeuer: Stoß mehr nach hinten, Hochschlag, Drehen und Seitenausschlag deutlich kleiner (das MG ist ohnehin rein gerade)
-    const r = auto && !r0.straight ? { ...r0, back: r0.back * 1.45, up: r0.up * 0.35, rot: r0.rot * 0.35, side: r0.side * 0.5, roll: r0.roll * 0.4 } : r0;
-    const ads = s.adsT, k = (s.stance === 'prone' ? 0.6 : s.stance === 'crouch' ? 0.85 : 1) * 0.6; // reduzierter Rückstoß
+    const r = auto && !r0.straight ? { ...r0, back: r0.back * 1.4, up: r0.up * 0.4, rot: r0.rot * (0.6 - 0.28 * brace), side: r0.side * 0.6, roll: r0.roll * 0.5 } : r0;
+    // Stärke nach dem wirklichen Impuls: Kaliber, Waffengewicht, Mündungsbremse und Griff zählen (Bezug: Grundwaffe derselben Art)
+    const ref = REF_KICK[this.def.model] || (REF_KICK[this.def.model] = Object.values(WEAPONS).find((w) => w.model === this.def.model).kick || 1), hard = clamp((this.def.kick / ref) ** 0.6 || 1, 0.55, 1.6);
+    const ads = s.adsT, k = (s.stance === 'prone' ? 0.6 : s.stance === 'crouch' ? 0.85 : 1) * 0.6 * hard; // reduzierter Rückstoß
     const wk = Math.sqrt(this.posS.k), rk = Math.sqrt(this.rotS.k), fk = Math.sqrt(this.kickP.k), fr = Math.sqrt(this.kickR.k);
     const v = rand(0.88, 1.12);
     // 1) schneller Stoß entlang der Laufachse nach hinten in die Schulter, Mündung schlägt hoch (Drehpunkt an der Schulter, siehe PIVOT)
     this.kickP.v.z += r.back * fk * 1.25 * (1 - ads * 0.35) * k * v;
     this.kickP.v.y += r.up * fk * 0.9 * (1 - ads * 0.5) * k;
     this.kickR.v.x += r.rot * fr * 1.05 * (1 - ads * 0.5) * k * v;
-    this.kickR.v.z += gauss() * r.roll * fr * 0.7 * (1 - ads * 0.4);
+    this.kickR.v.z += (0.55 + gauss() * 0.45) * r.roll * fr * 0.7 * (1 - ads * 0.4);   // Drall: dreht immer in dieselbe Richtung
     // 2) langsamer: Schulter und Oberkörper geben nach und bringen die Waffe zurück (kleiner Überschwinger unter die Ruhelage)
     this.posS.v.z += r.back * wk * 0.6 * (1 - ads * 0.45) * k;
     this.posS.v.y += r.up * wk * 0.45 * (1 - ads * 0.6) * k;
-    this.posS.v.x += gauss() * r.side * 0.3 * wk * (1 - ads * 0.5);
+    this.posS.v.x -= dir * r.side * 0.3 * wk * (1 - ads * 0.5);   // seitlich mit der Visierlinie (player.js), nicht gegen sie
     this.rotS.v.x += r.rot * rk * 0.6 * (1 - ads * 0.55) * k * rand(0.85, 1.15);
-    this.rotS.v.y += gauss() * r.side * rk * (1 - ads * 0.5);
-    this.rotS.v.z += gauss() * r.roll * rk * 0.6 * (1 - ads * 0.4);
+    this.rotS.v.y += dir * r.side * rk * (1 - ads * 0.5);
+    this.rotS.v.z += (0.45 + gauss() * 0.5) * r.roll * rk * 0.6 * (1 - ads * 0.4);
+    // Selbstlader: Der Verschluss schlägt hinten an (zweiter, kleinerer Stoß), dann fällt er zu und zieht die Waffe nach vorn, die Mündung nickt
+    this.load = Math.min(1, this.load + (auto ? 0.3 : 0.12)); this.cyc.length = 0;
+    if (!this.def.bolt && !this.def.pump && !this.def.revolver && !this.def.launcher && !this.def.melee) {
+      const T = Math.min(0.095, 60 / this.def.rpm), pist = this.def.model === 'pistol';
+      this.cyc.push({ t: T * 0.4, z: r.back * 0.34 * k, r: r.rot * (pist ? 0.3 : 0.2) * k }, { t: T * 0.84, z: -r.back * 0.5 * k, r: -r.rot * (pist ? 0.5 : 0.42) * k });
+    }
     // 3) Verschluss läuft auf: kurzes hochfrequentes Nachzittern
     const bz = BUZZ[this.def.model] || 0; if (bz) { const q = Math.sqrt(this.buzz.k); this.buzz.v.z += bz * q * rand(0.7, 1.3); if (!r.straight) this.buzz.v.y += bz * q * gauss() * 0.4; }
     this.flashT = 0.04; this.boltT = 0.065; this.trig = 1; this.heat += this.def.model === 'pistol' || this.def.model === 'revolver' ? 0.6 : 1;
     if (this.def.revolver) this.drumTarget += Math.PI / 3;
     // Hülse im Kamera-Raum auswerfen
     const d = this.def;
-    if (!d.bolt && !d.pump && !d.revolver) this.ejectCasing();
+    if (!d.bolt && !d.pump && !d.revolver && !(d.anlauf && this.P.s.weapon.shots % 3)) this.ejectCasing();
     const mz = this.gun.userData.muzzle;
     if (d.suppressed) { this.flashT = 0; return; }
     _a.setFromMatrixPosition(mz.matrixWorld); _b.set(0, 0, -1).transformDirection(this.gun.matrixWorld);
     const sz = FLASH_L[d.model] || 0.2;
-    this.vf.fire(_a, _b, flashKind(d), sz, this.cam.quaternion);
-    this.flashLight.position.copy(_a); this.flashLight.intensity = 4.5;
+    this.vf.fire(_a, _b, flashKind(d), sz, G.effects ? G.effects.schuss : undefined);
+    this.flashLight.position.copy(_a).addScaledVector(_b, 0.1 + sz * 0.35); this.flashLight.position.y += 0.03; this.flashLight.intensity = 5.5 * this.vf.kraft * (0.6 + sz);
   }
 
   /** Hülse aus dem Auswurffenster: Modell je Kaliber, Richtung/Tempo/Drehung je Waffe (casings.js). ammo: sonst das Kaliber der Waffe */
@@ -301,7 +316,7 @@ export class ViewModel {
     ammo = ammo || this.def.ammo;
     const m = caseMesh(ammo), gq = this.gun.getWorldQuaternion(_qa);
     const c = { m, p: this.gun.localToWorld(_a.copy(ep)).clone(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), t: 0, ammo, L: (CAL[ammo] || CAL['556']).L };
-    ejectState(this.def.model, gq, c.v, c.q, c.w);
+    ejectState(this.def.auswurf || this.def.model, gq, c.v, c.q, c.w);
     this.scene.add(m); this.casings.push(c); this._placeCase(c);
   }
   _placeCase(c) { c.m.quaternion.copy(c.q); c.m.position.copy(c.p).addScaledVector(_cv.set(0, 1, 0).applyQuaternion(c.q), -c.L / 2); }
@@ -339,6 +354,7 @@ export class ViewModel {
     const P = this.P, s = P.s, w = s.weapon, d = this.def, g = this.gun; if (!g) return;
     const ud = g.userData, parts = ud.parts, o = resetPose(this.pose);
     // --- Licht an die Weltbeleuchtung koppeln (Sonne relativ zur Blickrichtung)
+    lichtEgo(this.scene, G.camera);   // Karten in Gebäuden: Licht aus dem Lichtraum statt Sonne und Himmel
     if (G.atmo) {
       const A = G.atmo;
       _q.copy(G.camera.quaternion).invert();
@@ -348,7 +364,7 @@ export class ViewModel {
       this.shade = (this.shade ?? 1) + ((this.shadeTarget ?? 1) - (this.shade ?? 1)) * Math.min(1, dt * 7);
       this.sun.color.copy(A.sunCol); this.sun.intensity = this.shade;
       // Umgebungslicht und Spiegelungen aus dem Himmel der Karte, in die Blickrichtung gedreht
-      if (this.scene.environment !== A.envMap) { this.scene.environment = A.envMap; this.scene.environmentIntensity = G.scene.environmentIntensity * 1.25; this.hemi.intensity = 0; this.fill.intensity = 1.15; this.fill.color.set(0xd6e4ff); this.fill.position.set(-0.8, 0.9, 1.2); }   // leichte Aufhellung von der Kameraseite: die Waffe bleibt lesbar
+      if (this.scene.environment !== A.envMap) { this.scene.environment = A.envMap; this.scene.environmentIntensity = G.scene.environmentIntensity * 1.25; this.hemi.intensity = 0; this.fill.intensity = 1.15; this.fill.color.set(0xf1f2f4); this.fill.position.set(-0.8, 0.9, 1.2); }   // leichte Aufhellung von der Kameraseite: die Waffe bleibt lesbar
       _e2.setFromQuaternion(G.camera.quaternion, 'YXZ'); this.scene.environmentRotation.set(-_e2.x, -_e2.y, -_e2.z, 'YXZ');
       if (G.night) { this.fill.intensity = 0.05; const F = G.flashlight; this.spill.intensity = F ? F.k * 0.3 : 0; }   // nachts keine Aufhellung, nur das zurückgeworfene Lampenlicht
     }
@@ -356,6 +372,8 @@ export class ViewModel {
     this.lagS.v.y += -Input.mouse.dx * 0.0042 * (1 - s.adsT * 0.6);
     this.lagS.v.x += -Input.mouse.dy * 0.0042 * (1 - s.adsT * 0.6);
     if (ctx.landed) this.landS.v.y -= Math.min(1.2, ctx.landed * 0.11);
+    for (let i = this.cyc.length - 1; i >= 0; i--) { const e = this.cyc[i]; if ((e.t -= dt) > 0) continue; this.cyc.splice(i, 1); this.kickP.v.z += e.z * Math.sqrt(this.kickP.k) * (1 - s.adsT * 0.3); this.kickR.v.x += e.r * Math.sqrt(this.kickR.k) * (1 - s.adsT * 0.5); }
+    this.load = Math.max(0, this.load - dt * 3.2);
     this.posS.update(dt); this.rotS.update(dt); this.lagS.update(dt); this.landS.update(dt); this.kickP.update(dt); this.kickR.update(dt); this.buzz.update(dt);
     // --- Nachladen / Repetieren / Pumpen
     const model = d.model;
@@ -363,19 +381,17 @@ export class ViewModel {
     if (reloading) {
       const t = clamp(1 - w.reloadT / w.reloadTotal, 0, 1);
       const c = { model, ud, dur: w.reloadTotal, empty: w.mag === 0 && !w.shellMode, blend: 1 };
-      if (w.shellMode) { this.shellBlend = Math.min(1, (this.shellBlend || 0) + dt * 6); c.blend = this.shellBlend; shellReload(t, c, o); }
-      else if (model === 'lmg') lmgReload(t, c, o);
-      else if (model === 'pistol') pistolReload(t, c, o);
-      else if (model === 'revolver') revolverReload(t, c, o);
+      if (w.shellMode) { this.shellBlend = Math.min(1, (this.shellBlend || 0) + dt * 6); c.blend = this.shellBlend; patrone(t, c, o); }
+      else if (model === 'revolver') revolver(t, c, o);
       else if (model === 'rpg') launcherReload(t, c, o);
-      else if (model === 'law') tubeReload(t, c, o);
-      else magReload(t, c, o);
+      else if (model === 'law') rohr(t, c, o);
+      else spiele(plan(model, ud, c.dur, c.empty), t, c.dur, o);
       if (o.tubeThrow && !this.thrown) { this.thrown = true; this.throwTube(g); }
-      if (o.magOut && !this.magDropped && parts.mag) { this.magDropped = true; this.dropMagazine(parts.mag); }
+      if (o.magAb && !this.magDropped && parts.mag) { this.magDropped = true; this.dropMagazine(parts.mag); }
       if (o.ejectAll && !this.ejected) { this.ejected = true; for (let i = 0; i < 6; i++) this.ejectCasingRevolver(); }
     } else {
       this.magDropped = false; this.ejected = false; this.thrown = false;
-      if (this.shellBlend > 0) { this.shellBlend = Math.max(0, this.shellBlend - dt * 5); shellReload(1, { model, ud, dur: 1, blend: this.shellBlend }, o); o.shell = null; o.lh = null; }
+      if (this.shellBlend > 0) { this.shellBlend = Math.max(0, this.shellBlend - dt * 5); patrone(1, { model, ud, dur: 1, blend: this.shellBlend }, o); o.shell = null; o.hand = null; }
       if (w.cycleT > 0) {
         const c = 1 - w.cycleT / (d.bolt || d.pump);
         if (d.bolt) { boltCycle(c, o, ud); if (c > 0.42 && !this.boltEject) { this.boltEject = true; this.ejectCasing(); } }
@@ -392,8 +408,8 @@ export class ViewModel {
     this.drumRot += (this.drumTarget - this.drumRot) * Math.min(1, dt * 22);
     // --- Basispose: Hüfte <-> Zielen
     const hip = HIP[model] || HIP.def, a = s.adsT;
-    const sy = (ud.sightY || 0.1) + (EYE_UP[model] || 0);
-    let px = lerp(hip[0], 0, a), py = lerp(hip[1], -sy, a), pz = lerp(hip[2], (ADS_Z[model] || -0.3) + (OPTIC_PULL[ud.optic] || 0), a);
+    const sy = (ud.sightY || 0.1) + (ud.reticle ? 0 : EYE_UP[model] || 0);
+    let px = lerp(hip[0], -(ud.sightX || 0), a), py = lerp(hip[1], -sy, a), pz = lerp(hip[2], (ADS_Z[d.mesh] || ADS_Z[model] || -0.3) + (OPTIC_PULL[ud.optic] || 0), a);
     let rx = 0, ry = 0.045 * (1 - a), rz = 0;
     if (model === 'knife') { rx += KNIFE_ROT[0]; ry += KNIFE_ROT[1]; rz += KNIFE_ROT[2]; }   // Messer: Klinge schräg nach vorn links, Schneide unten
     // Bewegung: Achter-Wippen, Seitneigung, Atmung
@@ -414,7 +430,7 @@ export class ViewModel {
     // Liegen: Waffe tiefer, Zweibein ausklappen
     const prone = s.stance === 'prone' ? 1 : 0;
     this.bipod = lerp(this.bipod, prone, Math.min(1, dt * 5));
-    py -= this.bipod * 0.012 * (1 - a);
+    py -= this.bipod * 0.012 * (1 - a); if (parts.bipodL) py += (this.zb || 0) * 0.035 * (1 - a);   // auf dem Zweibein liegt die Waffe höher
     // Wand vor der Mündung -> Waffe hochnehmen
     const cam = G.camera; cam.getWorldDirection(_a);
     const hit = G.world.raycast(cam.position.x, cam.position.y, cam.position.z, _a.x, _a.y, _a.z, 1.0, 'solid', null, false);
@@ -425,7 +441,7 @@ export class ViewModel {
       this.holster += dt / 0.2;
       if (this.holster >= 1) { const i = this.switchTo; this.holster = 0; this.switchTo = -1; P.finishSwitch(i); return; }
     }
-    const hol = Math.max(this.holster, s.drawT > 0 ? s.drawT / 0.45 : 0);
+    const hol = Math.min(1, Math.max(this.holster, s.drawT > 0 ? s.drawT / 0.45 : 0));
     const he = hol * hol * (3 - 2 * hol);
     py -= he * 0.28; rx -= he * 0.9; rz += he * 0.35;
     // Granatwurf
@@ -456,6 +472,8 @@ export class ViewModel {
     }
     // Feuermodus-Wechsel
     if (this.modeT > 0) { this.modeT -= dt; rz += Math.sin((1 - this.modeT / 0.25) * Math.PI) * 0.12; if (parts.selector) parts.selector.rotation.z = (w.mode ? 1 : 0) * 0.8; }
+    // im Dauerfeuer drückt es die Waffe tiefer in die Schulter, der Schütze lehnt sich dagegen
+    { const q = this.load * this.load; pz += q * this.rec.back * 0.32 * (1 - a * 0.35); py -= q * 0.004 * (1 - a); rx -= q * 0.012 * (1 - a); }
     // --- Zusammensetzen
     const L = this.lagS.x, R2 = this.rotS.x, Pp = this.posS.x;
     const K = this.kickP.x, KR = this.kickR.x, B = this.buzz.x;
@@ -478,20 +496,38 @@ export class ViewModel {
     if (parts.trigger) parts.trigger.rotation.x = this.trig * 0.35;
     if (parts.hammer) parts.hammer.rotation.x = d.revolver ? -this.trig * 0.8 : (this.boltT > 0 ? -0.6 : 0);
     if (parts.drum) { set(parts.drum, -0.03 * o.drum, -0.012 * o.drum, 0); parts.drum.rotation.z = this.drumRot + o.drum * 0.4; }
-    for (const [nm, sx] of [['bipodL', -1], ['bipodR', 1]]) if (parts[nm]) { parts[nm].rotation.x = (parts[nm].userData.fold || 1) * this.bipod * Math.PI / 2; parts[nm].rotation.z = sx * this.bipod * 0.28; }
+    if (parts.bipodL) {   // Zweibein: im Liegen ausklappen, Füße auf den Boden vor dem Schützen
+      const auf = prone && !(this.holster > 0) ? 1 : 0, alt = this.zb || 0; this.zb = clamp(alt + (auf ? dt / 0.55 : -dt / 0.4), 0, 1);
+      if (alt < 0.68 && this.zb >= 0.68 && auf && G.audio) G.audio.click();
+      // ruhig liegend: die linke Hand geht vom Vorderschaft an den Kolben (die Waffe steht ja auf dem Zweibein)
+      const still = this.zb > 0.6 && !reloading && !this.throwHand && !o.lh && !o.hand && Math.hypot(s.vel.x, s.vel.z) < 0.15;
+      this.zbH = clamp((this.zbH || 0) + (still ? dt / 0.45 : -dt / 0.3), 0, 1); if (this.zbH > 0 && !o.lh && !o.hand && !this.throwHand && ud.fore) { const u = this.zbH * this.zbH * (3 - 2 * this.zbH), G0 = ud.grip; o.lh = new THREE.Vector3(lerp(ud.fore.x, G0.x, u), lerp(ud.fore.y, G0.y - 0.02, u) - Math.sin(u * Math.PI) * 0.09, lerp(ud.fore.z, G0.z + 0.17, u)); }
+      if (this.zb > 0 || alt > 0) {
+        cam.getWorldDirection(_a); const nick = Math.asin(clamp(_a.y, -1, 1)), h = parts.bipodL.userData.home; g.updateWorldMatrix(true, false); _b.set(0, h.y, h.z).applyMatrix4(g.matrixWorld);
+        const fern = -_b.z, gy = G.world.groundHeight(cam.position.x + _a.x * fern, cam.position.z + _a.z * fern, cam.position.y);
+        stelleZweibein(parts, this.zb, cam.position.y - gy + _b.y * Math.cos(nick) + fern * Math.sin(nick), nick + this.pivot.rotation.x);
+      }
+    }
     if (parts.mag) {
-      if (reloading && o.magOut) { set(parts.mag, -o.magDrop * 0.15, -o.magDrop, o.magDrop * 0.2); parts.mag.rotation.x = -o.magDrop * 2 + o.magRot; parts.mag.visible = o.magDrop < 0.6; }
+      if (reloading && o.mag) { const M = o.mag; set(parts.mag, M[0], M[1], M[2]); parts.mag.rotation.set(M[3], M[4], M[5]); parts.mag.visible = o.magVis; }
+      else if (reloading && o.magOut) { set(parts.mag, -o.magDrop * 0.15, -o.magDrop, o.magDrop * 0.2); parts.mag.rotation.x = -o.magDrop * 2 + o.magRot; parts.mag.visible = o.magDrop < 0.6; }
       else if (reloading && o.newMag) { set(parts.mag, 0, o.magIn, -o.magIn * 0.15 + o.magZ); parts.mag.rotation.x = o.magIn * 0.6 + o.magRot; parts.mag.visible = true; }
       else if (reloading && o.magRot) { set(parts.mag, 0, 0, 0); parts.mag.rotation.x = o.magRot; }   // AK: altes Magazin nach vorn herausdrehen
       else if (reloading && !o.magOut && !o.newMag && w.reloadT < w.reloadTotal * 0.9 && (model !== 'revolver' && model !== 'shotgun')) { parts.mag.visible = w.reloadT > w.reloadTotal * 0.6; set(parts.mag, 0, 0, 0); parts.mag.rotation.x = 0; }
-      else { set(parts.mag, 0, 0, 0); parts.mag.rotation.x = 0; parts.mag.visible = true; }
+      else { set(parts.mag, 0, 0, 0); parts.mag.rotation.set(0, 0, 0); parts.mag.visible = true; }
     }
-    if (parts.shell) { parts.shell.visible = !!o.shell; if (o.shell) parts.shell.position.copy(o.shell); }
+    if (parts.shell) { parts.shell.visible = !!o.shell; if (o.shell) { parts.shell.position.copy(o.shell); if (o.shellR) parts.shell.rotation.set(o.shellR[0], o.shellR[1], 0); } }
     if (parts.rocket) { const show = reloading ? !!o.rocketVis : w.mag > 0; parts.rocket.visible = show; const f = o.rocketOff; set(parts.rocket, f ? f.x : 0, f ? f.y : 0, f ? f.z : 0); }
+    if (parts.rohre) { this.dreh = ((this.dreh || 0) + (w.spin || 0) * dt * 35) % (Math.PI * 2); parts.rohre.rotation.z = -this.dreh; if (G.audio) G.audio.motor('ich', null, w.spin || 0); }   // Läufe drehen mit der Drehzahl des Motors
+    if (ud.zellen) {   // Vierfachwerfer: leere Rohre ohne Rakete, die Mündung wandert zum nächsten Rohr
+      const voll = reloading && o.neuDa ? 4 : w.mag, n = ud.zellen.length, m = ud.zellen[Math.min(n - 1, n - Math.max(1, w.mag))].userData.home, M = parts.mag;
+      ud.zellen.forEach((q, i) => { const h = q.userData.home, zu = ud.magWell; q.visible = i >= n - voll && M.visible; q.position.copy(_a.set(h.x - zu.x, h.y - zu.y, h.z - zu.z).applyEuler(M.rotation)).add(M.position); q.rotation.copy(M.rotation); });
+      ud.muzzle.position.x = m.x; ud.muzzle.position.y = m.y;
+    }
     if (this.loader) { this.loader.visible = !!o.loader; if (o.loader) this.loader.position.copy(o.loader); }
     // --- Arme (IK)
     const freeL = model === 'knife' && !this.throwHand, A = this.arms.l;
-    A.upper.visible = A.fore.visible = A.hand.root.visible = A.cuff.visible = !freeL;
+    A.upper.visible = A.fore.visible = A.hand.root.visible = !freeL;
     this.root.updateMatrixWorld(true);
     this.placeHands(g, ud, model, o, parts, freeL);
     // --- Mündungsfeuer
@@ -513,7 +549,7 @@ export class ViewModel {
     // Im Anschlag wird auch die Waffe herangezoomt: das Visier erscheint so groß wie beim Bullpup-Gewehr (Korn 0,36 m vor dem Auge) –
     // aus dem Abstand des vordersten Visierteils zum Auge folgt der Bildwinkel der Waffenansicht
     let vf = 46 * (1 - (1 - Math.min(1, d.adsFov || 0.8)) * 0.3);
-    if (d.sight !== 'scope') { const D = -((ADS_Z[model] || -0.3) + (OPTIC_PULL[ud.optic] || 0) + (ud.sightZ ?? -0.3)); vf = Math.max(d.launcher ? 40 : model === 'shotgun' ? 32 : 24, Math.min(vf, ud.optic ? 36 : 2 * Math.atan(VM_SIGHT / Math.max(0.2, D)) * 180 / Math.PI)); }
+    if (d.sight === 'none') vf = 50; else if (d.sight !== 'scope') { const D = -((ADS_Z[d.mesh] || ADS_Z[model] || -0.3) + (OPTIC_PULL[ud.optic] || 0) + (ud.sightZ ?? -0.3)); vf = Math.max(d.launcher ? 40 : model === 'shotgun' ? 32 : 24, Math.min(vf, ud.optic ? 36 : 2 * Math.atan(VM_SIGHT / Math.max(0.2, D)) * 180 / Math.PI)); }
     this.cam.fov = lerp(56, vf, a);
     this.cam.aspect = innerWidth / innerHeight; this.cam.updateProjectionMatrix();
   }
@@ -542,6 +578,6 @@ export class ViewModel {
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * rand(0.85, 1.15)).premultiply(G.camera.quaternion);
     G.effects.casing(wp, new THREE.Vector3(rand(-0.4, 0.4), rand(-1.2, -0.4), rand(-0.4, 0.4)).add(this.P.s.vel), '357', q, new THREE.Vector3(gauss() * 8, gauss() * 8, gauss() * 8));
   }
-  ejectShell() { if (this.gun.userData.ejectPort) this.ejectCasing('buck'); }
+  ejectShell() { if (this.gun.userData.ejectPort) this.ejectCasing(this.def.ammo); }
 
 }

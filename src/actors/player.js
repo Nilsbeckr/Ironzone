@@ -9,6 +9,7 @@ import { AMMO } from '../combat/ballistics.js';
 const SECONDARY = new Set(SECONDARIES), HEAVY = new Set(HEAVIES);
 export const ADS_FOV_MAX = 0.66;   // Kimme/Korn und Rotpunkt: im Anschlag mindestens so weit herangezoomt wie beim Bullpup-Gewehr (Zielfernrohre behalten ihre Vergrößerung)
 import { clamp, lerp, gauss, rand, DEG } from '../core/utils.js';
+import { ausTasche, passendeWaffe } from '../game/br.js';
 
 const _v = new THREE.Vector3(), _r = new THREE.Vector3(), _e = new THREE.Euler(0, 0, 0, 'YXZ'), _q = new THREE.Quaternion();
 
@@ -21,6 +22,8 @@ export class Player {
     this.yaw = 0; this.pitch = 0; this.scoped = false;
     this.recoilP = 0; this.recoilY = 0;
     this.punch = { p: 0, vp: 0, r: 0, vr: 0 };
+    // Rückstoß der Visierlinie: Winkel und Winkelgeschwindigkeit (hoch/seitlich), Zeit seit dem Schuss, Abstützen im Dauerfeuer (0–1), Seitendrift, Stoß auf Schulter und Kopf (m)
+    this.rc = { vp: 0, vy: 0, t: 9, brace: 0, dir: 0, back: 0, vb: 0 };
     this.eyeSmooth = 1.6; this.shake = 0; this.breath = 4; this.breathHold = false;
     this.sway = new THREE.Vector2();
     this.nadeCool = 0; this.deadT = 0; this.foot = { g: 0, y: 0, v: 0, amt: 0, run: 0, on: false, up: 0, side: 0 }; this.pendingNade = null;
@@ -49,7 +52,7 @@ export class Player {
     if (this.kc) this.kc.stop();
     this.s.spawn(x, z, yaw);
     this.spawned = true;
-    this.pitch = 0; this.yaw = yaw; this.recoilP = this.recoilY = 0;
+    this.pitch = 0; this.yaw = yaw; this.recoilP = this.recoilY = 0; Object.assign(this.rc, { vp: 0, vy: 0, t: 9, brace: 0, dir: 0, back: 0, vb: 0 });
     this.eyeSmooth = this.s.eyeY(); this.deadT = 0; this.breath = 4; this.pendingNade = null;
     this.vm.holster = 0; this.vm.switchTo = -1; this.vm.throwT = 0;
     this.buildViewModel();
@@ -60,37 +63,50 @@ export class Player {
     return out.set(-Math.sin(y) * Math.cos(p), Math.sin(p), -Math.cos(y) * Math.cos(p));
   }
 
+  /** Von einer Druckwelle umgeworfen: fliegt ein Stück, liegt benommen am Boden, rappelt sich auf */
+  sturzen(x, z, k) {
+    const s = this.s; if (!s.alive || (this.sturz && this.sturz.t < 0.5)) return; const dx = s.pos.x - x, dz = s.pos.z - z, l = Math.hypot(dx, dz) || 1, c = Math.cos(this.yaw), n = Math.sin(this.yaw), dauer = 1.7 + k * 1.3;
+    this.sturz = { t: 0, dauer, vor: -(n * dx + c * dz) / l, seit: (c * dx - n * dz) / l, k, alt: s.stance === 'prone' ? 'prone' : 'stand', auf: false };
+    s.vel.x += dx / l * (2.5 + 5 * k); s.vel.z += dz / l * (2.5 + 5 * k); s.vel.y += 1.6 + 2 * k; s.onGround = false; s.setStance('prone'); s.drawT = Math.max(s.drawT, dauer); if (s.weapon && s.weapon.cancelReload) s.weapon.cancelReload();
+    this.adsToggle = false; s.suppression = 1; this.addShake(1.5); if (G.audio && G.audio.pfeifen) G.audio.pfeifen(0.5 + 0.5 * k);
+  }
+  _sturz(dt) {
+    const S = this.sturz; if (!S) return null; S.t += dt; if (S.t > S.dauer * 0.72 && !S.auf) { S.auf = true; if (S.alt !== 'prone') this.s.setStance('crouch'); } this.s.suppression = Math.max(this.s.suppression, 1 - S.t / S.dauer);
+    if (S.t >= S.dauer) { if (S.alt !== 'prone') this.s.setStance('stand'); this.sturz = null; return null; } return S;
+  }
   addShake(k) { this.shake = Math.min(1.5, this.shake + k); }
   flinch(amount) { this.punch.vp += rand(0.5, 1) * amount * 0.012; this.punch.vr += gauss() * amount * 0.01; }
 
   update(dt) {
     const s = this.s;
-    if (!s.alive) { this.deadCam(dt); return; }
+    if (!s.alive) { this.sturz = null; this.deadCam(dt); return; }
+    if (s.fall) { s.fall.update(dt, this); return; }   // Absprung (game/absprung.js) führt Kamera und Körper
+    const liegt = this._sturz(dt);
     const set = G.settings;
     const w = s.weapon;
     // --- Blick
     const zoom = this.camera.fov / set.fov;
-    const sens = 0.0022 * set.sens * (s.adsT > 0.5 ? Math.max(zoom, 0.2) : 1) * this.aimAssist(dt);
+    const sens = 0.0022 * set.sens * (s.adsT > 0.5 ? Math.max(zoom, 0.2) : 1) * this.aimAssist(dt) * (liegt ? 0.35 : 1);
     this.yaw -= Input.mouse.dx * sens;
     this.pitch -= Input.mouse.dy * sens * (set.invert ? -1 : 1);
     this.pitch = clamp(this.pitch, -1.45, 1.45);
-    const rec = Math.min(1, dt * 7);
-    this.recoilP -= this.recoilP * rec * 0.6; this.recoilY -= this.recoilY * rec;
+    this._recoil(dt);
     // --- Haltung
-    if (Input.actHit('crouch')) s.setStance(s.stance === 'crouch' ? 'stand' : 'crouch');
-    if (Input.actHit('prone')) s.setStance(s.stance === 'prone' ? 'crouch' : 'prone');
+    if (liegt) { /* keine Haltungswechsel, solange man benommen am Boden liegt */ } else if (Input.actHit('crouch')) s.setStance(s.stance === 'crouch' ? 'stand' : 'crouch');
+    if (!liegt && Input.actHit('prone')) s.setStance(s.stance === 'prone' ? 'crouch' : 'prone');
     s.leanT = (Input.act('leanR') ? 1 : 0) - (Input.act('leanL') ? 1 : 0);
     let jump = false;
-    if (Input.actHit('jump')) { if (s.stance !== 'stand') s.setStance(s.stance === 'prone' ? 'crouch' : 'stand'); else jump = true; }
-    let sprint = Input.act('sprint');
+    if (!liegt && Input.actHit('jump')) { if (s.stance !== 'stand') s.setStance(s.stance === 'prone' ? 'crouch' : 'stand'); else jump = true; }
+    let sprint = !liegt && Input.act('sprint');
     const firing = Input.act('fire');
-    const busy = this.vm.holster > 0 || this.vm.throwT > 0;
+    const busy = this.vm.holster > 0 || this.vm.throwT > 0 || !!liegt;
     // Zielen: Taste T schaltet um (Touchpad-freundlich), rechte Maustaste hält
     if (Input.actHit('adsToggle')) this.adsToggle = !this.adsToggle;
     if (Input.actHit('ads') && this.adsToggle) this.adsToggle = false;
     if (sprint && Input.act('fwd')) this.adsToggle = false; // Sprinten beendet das Zielen
     // (kein automatisches Anlegen mehr beim Schießen in der Bewegung: gezielt wird nur mit der Zieltaste)
     s.ads = (Input.act('ads') || this.adsToggle) && !s.sprinting && s.drawT <= 0 && !busy && !w.def.melee;
+    if (w.def.anlauf && s.ads && !w.reloading && w.mag > 0) w.dreh = G.time;   // Zielen hält die Läufe in Drehung
     if (sprint && s.stance !== 'stand' && Input.act('fwd')) s.setStance('stand');
     if (firing || s.ads || Input.act('back')) sprint = false;
     this.breathHold = s.ads && (Input.act('sprint')) && this.breath > 0;
@@ -100,6 +116,7 @@ export class Player {
     let fx = 0, fz = 0;
     if (Input.act('fwd')) fz -= 1; if (Input.act('back')) fz += 1;
     if (Input.act('left')) fx -= 1; if (Input.act('right')) fx += 1;
+    if (liegt) fx = fz = 0;
     const l = Math.hypot(fx, fz);
     let wx = 0, wz = 0;
     if (l > 0) {
@@ -126,26 +143,21 @@ export class Player {
       if (Input.actHit('w3')) this.switchTo(2);
       if (Input.actHit('w4')) this.switchTo(3);
       if (Input.mouse.wheel) { const n = s.weapons.length, dir = Input.mouse.wheel > 0 ? 1 : -1; for (let k = 1; k < n; k++) { const i = (s.wi + dir * k + n * 4) % n; if (s.weapons[i]) { this.switchTo(i); break; } } }
-      this.pickHint = G.pickups ? G.pickups.nearest(s.pos.x, s.pos.y + 0.5, s.pos.z, 2.1) : null;
-      this.crateHint = G.crates ? G.crates.nearestClosed(s.pos.x, s.pos.z, 2.0) : null;
-      if (this.crateHint && this.pickHint && this.pickHint.d < this.crateHint.d) this.crateHint = null;
-      if (Input.actHit('use')) {
-        if (this.crateHint) { G.crates.open(this.crateHint.c, s); this.crateHint = null; }
-        else if (this.pickHint) this.pickUp(this.pickHint.p);
-      }
+      this.pickHint = G.pickups ? G.pickups.gemeint(s.pos, this.camPos, this.viewDir(_v), 2.1) : null;
+      if (Input.actHit('use') && this.pickHint) this.pickHint.p.art === 'waffe' ? this.pickUp(this.pickHint.p) : this.nimm(this.pickHint.p);
       if (Input.actHit('heal')) {
         if (s.useMedkit()) { G.hud && G.hud.notify('Verband wird angelegt …'); G.audio && G.audio.click(); }
         else if (G.hud && s.medkits <= 0 && G.match && G.match.mode === 'br') G.hud.notify('Kein Verbandskasten', 'bad');
       }
     }
     if (Input.actHit('mode') && w.def.modes.length > 1) { w.switchMode(); this.vm.modeSwitch(); G.audio && G.audio.click(); }
-    if (Input.actHit('reload') && !busy && w.startReload()) G.audio && G.audio.reload(w.def, w.reloadTotal, w.mag === 0);
+    if (Input.actHit('reload') && !busy && w.startReload()) G.audio && G.audio.reload(w.def, w.reloadTotal, w.mag === 0, this.vm.takt());
     // Messer: Stich mit der Feuertaste (gehalten: weiter zustechen), Treffer kurz nach dem Ausholen
     if (w.def.melee) { if (firing && s.drawT <= 0 && !busy) this.melee(w); }
     else if (firing && s.drawT <= 0 && !s.sprinting && !busy && this.vm.wallT < 0.6) {
       let n = 0;
       while (n < 3 && w.fire(s, Input.actHit('fire') && n === 0)) { n++; this.onShot(w); if (!w.auto) break; }
-      if (w.mag === 0 && Input.actHit('fire') && w.reserve > 0 && w.startReload()) G.audio && G.audio.reload(w.def, w.reloadTotal, w.mag === 0);
+      if (w.mag === 0 && Input.actHit('fire') && w.reserve > 0 && w.startReload()) G.audio && G.audio.reload(w.def, w.reloadTotal, w.mag === 0, this.vm.takt());
     }
     if (this.meleeT > 0 && (this.meleeT -= dt) <= 0) this.meleeHit();
     // leeres Einwegrohr: nach dem Schuss wegwerfen, zur nächsten Waffe wechseln
@@ -269,26 +281,60 @@ export class Player {
       const pos = s.eyePos(new THREE.Vector3()); pos.y -= 0.6;
       G.pickups.drop(old, pos, new THREE.Vector3(s.vel.x, 0.5, s.vel.z), null);
     }
-    s.weapons[slot] = w; s.wi = -1; s.setWeapon(slot); this.buildViewModel();
+    const dazu = ausTasche(s, w); s.weapons[slot] = w; s.wi = -1; s.setWeapon(slot); this.buildViewModel();
     G.audio && G.audio.click();
-    G.hud && G.hud.notify(`${w.def.name} aufgenommen`);
+    G.hud && G.hud.notify(`${w.def.name} aufgenommen${dazu.length ? ' · ' + dazu.join(', ') + ' angebracht' : ''}`);
     this.pickHint = null;
+  }
+  /** Aufsatz, Verband, Weste, Granate oder Munition vom Boden nehmen */
+  nimm(p) {
+    const s = this.s, w = s.weapon, vorher = w.def, txt = G.beute ? G.beute.nimm(s, p) : null;
+    if (!txt) { G.hud && G.hud.notify({ weste: 'Deine Weste ist noch ganz', munition: 'Deine Munition ist voll' }[p.art] || 'Deine Tasche ist voll', 'bad'); return; }
+    if (w.def !== vorher) { w.cancelReload(); w.reloadT = 0; s.setWeapon(s.wi); this.buildViewModel(); }
+    G.audio && G.audio.click(); G.hud && G.hud.notify(txt, 'good'); this.pickHint = null;
+  }
+  /** Eingesteckten Aufsatz i anbringen (Inventar offen, Tasten 5–9); der bisherige kommt in die Tasche */
+  tausche(i) {
+    const s = this.s, T = s.tasche, e = T && T[i]; if (!e) return; const w = passendeWaffe(s, e.slot, e.id); if (!w) { G.hud && G.hud.notify('Passt an keine deiner Waffen', 'bad'); return; }
+    const alt = w.montiere(e.slot, e.id); if (alt) T[i] = { slot: e.slot, id: alt }; else T.splice(i, 1);
+    if (w === s.weapon) { w.cancelReload(); w.reloadT = 0; s.setWeapon(s.wi); this.buildViewModel(); } G.audio && G.audio.click();
   }
   finishSwitch(i) { this.s.setWeapon(i); this.buildViewModel(); }
 
+  /** Rückstoß der Visierlinie als gedämpfte Drehung um die Schulter: in den ersten Hundertstelsekunden bremst nur die Trägheit und der Griff
+   *  (die Mündung schnellt hoch), nach der Reaktionszeit von knapp einer Zehntelsekunde zieht der Schütze zurück und schwingt ganz leicht nach. */
+  _recoil(dt) {
+    const R = this.rc, n = Math.max(1, Math.ceil(dt / 0.004)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      R.t += h; const w = Math.min(1, Math.max(0, (R.t - 0.03) / 0.07)), k = 30 + 110 * w, c = 17 + 2 * w;
+      R.vp += (-k * this.recoilP - c * R.vp) * h; this.recoilP += R.vp * h;
+      R.vy += (-k * 0.8 * this.recoilY - c * R.vy) * h; this.recoilY += R.vy * h;
+      R.vb += (-520 * R.back - 34 * R.vb) * h; R.back += R.vb * h;   // Schulter und Kopf geben nach (sehr kleiner Weg)
+    }
+    if (R.t > 0.16) R.brace = Math.max(0, R.brace - dt * 2.4);   // Feuerpause: der Schütze entspannt sich wieder
+  }
+
   onShot(w) {
     const d = w.def, s = this.s;
-    if (d.model === 'lmg') { this.addShake(Math.min(0.08, d.kick * 0.008)); this.vm.onFire(); return; }   // MG: Rückstoß nur nach hinten in die Schulter (leichtes Rütteln), Visierlinie bleibt stehen
+    const R = this.rc; R.t = 0;
+    R.vb += Math.min(1.1, 0.03 * d.recoilImpulse) * (s.stance === 'prone' ? 0.6 : 1);   // Stoß in die Schulter: der Kopf geht ein paar Millimeter mit
+    if (d.model === 'lmg') { R.brace = Math.min(1, R.brace + 0.25); this.addShake(Math.min(0.05, d.kick * 0.005)); this.vm.onFire(true, R.brace, 0); return; }   // MG: Rückstoß nur nach hinten in die Schulter (leichtes Rütteln), Visierlinie bleibt stehen
+    if (d.anlauf) { R.brace = Math.min(1, R.brace + 0.1); R.vp += 0.0022 * rand(0.2, 1.3) * 24 * DEG * 10; R.vy += gauss() * 0.0016 * 24 * DEG * 10; this.addShake(0.016); this.vm.onFire(true, R.brace, gauss() * 0.4); return; }   // Sechsläufiges MG: schwer genug, dass es nur drückt und rüttelt
     let k = d.kick * 0.24 * DEG; // reduzierter Rückstoß (Schütze fängt die Waffe ab); Bots behalten 0.27 (bot.js), damit sie nicht stärker werden
     if (s.stance === 'prone') k *= 0.55 * (d.proneRecoil || 1); else if (s.stance === 'crouch') k *= 0.8;   // Zweibein: im Liegen aufgestützt, Rückstoß nochmals stark gemindert
     if (s.adsT < 0.5) k *= 1.1;
-    const fa = w.auto ? (d.model === 'pistol' ? 0.27 : 0.42) : 1;   // Dauerfeuer: Rückstoß geht vor allem nach hinten in die Schulter, die Visierlinie steigt nur wenig
-    this.recoilP += k * rand(0.75, 1.1) * fa;
-    this.recoilY += gauss() * k * 0.25 * fa;
-    this.pitch += k * 0.2 * fa; // kleiner dauerhafter Hochschlag
-    this.punch.vp += k * 5 * fa; this.punch.vr += gauss() * k * 3 * fa;
-    this.addShake(Math.min(0.12, d.kick * 0.012) * (w.auto ? 0.6 : 1));
-    this.vm.onFire(w.auto);
+    // Dauerfeuer: Der erste Schuss trifft den Schützen locker und reißt am stärksten, danach stemmt er sich dagegen (brace) – die Visierlinie steigt
+    // die ersten Schüsse an und pendelt sich dann ein; der größte Teil geht nach hinten in die Schulter
+    const fa = w.auto ? (d.model === 'pistol' ? 0.42 - 0.2 * R.brace : 0.6 - 0.26 * R.brace) : 1 - 0.2 * R.brace;
+    // Seitlich wandert die Waffe, statt zu würfeln: jeder Schuss knüpft an die Richtung des vorigen an, Rechtsschützen ziehen leicht nach rechts oben
+    R.dir = R.dir * 0.62 + gauss() * 0.5 - 0.11;
+    R.vp += k * rand(0.86, 1.12) * fa * 24;   // (24: Anstoß, bei dem der Gipfel nach knapp 0,1 s genau k erreicht)
+    R.vy += R.dir * k * 0.3 * fa * 24;
+    this.pitch += k * 0.2 * fa * (1 - 0.55 * R.brace);   // ein Rest bleibt stehen, den muss man selbst ausgleichen
+    this.punch.vr -= (0.6 + gauss() * 0.5) * k * 2.2 * fa;   // der Drall des Geschosses verdreht die Waffe immer in dieselbe Richtung
+    R.brace = Math.min(1, R.brace + (w.auto ? 0.26 : 0.12));
+    this.addShake(Math.min(0.06, d.kick * 0.005) * (w.auto ? 0.6 : 1));
+    this.vm.onFire(w.auto, R.brace, R.dir);
   }
 
   /** Schrittzyklus der Ego-Ansicht: gait zählt Schritte (ganze Zahl = Fuß setzt auf). Geräusch, Kameranicken und Waffe hängen an derselben Uhr. */
@@ -335,7 +381,11 @@ export class Player {
     this.shake = Math.max(0, this.shake - dt * 2.5);
     const sh = this.shake * this.shake * 0.02;
     _e.set(this.pitch + this.recoilP + this.sway.y + P.p + F.y * 0.22 * calm + gauss() * sh, this.yaw + this.recoilY + this.sway.x + gauss() * sh, -s.lean * 0.09 + P.r - F.side * 0.28 * calm);
+    const U = this.sturz; if (U) {   // Sturz: nach hinten geworfen schaut man kurz in den Himmel, nach vorn ins Gras; der Kopf schlägt auf, dann rappelt man sich auf
+      const u = U.t, a = Math.min(1, u / 0.32), e = a * a * (3 - 2 * a), z = Math.max(0, Math.min(1, (u - U.dauer * 0.55) / (U.dauer * 0.42))), h = 1 - z * z * (3 - 2 * z), stoss = Math.exp(-(((u - 0.5) / 0.09) ** 2)), ben = Math.sin(u * 2.7) * 0.06 * h;
+      _e.x += e * h * (U.vor < 0 ? 0.85 * -U.vor : -0.45 * U.vor) - stoss * 0.16 * Math.sign(-U.vor || 1) + ben; _e.z += e * h * (-U.seit * 0.75 + (U.vor < 0 ? 0.28 : -0.34)) + ben * 0.7; cam.position.y -= e * h * 0.1; }
     cam.quaternion.setFromEuler(_e);
+    if (Math.abs(this.rc.back) > 1e-5) cam.position.add(_v.set(0, 0, 1).applyQuaternion(cam.quaternion).multiplyScalar(Math.min(0.03, this.rc.back)));   // Kopf geht mit der Schulter zurück
     this.camPos.copy(cam.position);
     // Zoom
     const def = s.weapon.def;

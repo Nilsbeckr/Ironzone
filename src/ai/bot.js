@@ -102,7 +102,7 @@ export class Bot {
     let best = null, bestScore = Infinity, bv = 0, share = 0;
     for (const e of G.soldiers) {
       if (this.target && e !== s && e.alive && e.brain && e.brain.target === this.target && e.brain.targetVisible) share++;   // wer schießt noch auf mein Ziel?
-      if (!e.alive || e.team === s.team) { this.aware.delete(e); continue; }
+      if (!e.alive || e.team === s.team || e.zivil) { this.aware.delete(e); continue; }
       if (grace && e !== s.lastThreat) continue;   // Battle Royale: Schonfrist beim Aufwachen (wer beschossen wird, wehrt sich)
       const dx = e.pos.x - s.pos.x, dz = e.pos.z - s.pos.z, d = Math.hypot(dx, dz), had = this.aware.get(e) || 0, held = had >= 1 && e === this.target && G.time - this.lastSeen < 1.5, facing = (dx * fx + dz * fz) / (d || 1);
       // Blickfeld: scharf nach vorn (±35°), aus dem Augenwinkel bis ±78° schwächer, dahinter nichts – außer er stößt fast mit ihm zusammen
@@ -116,6 +116,7 @@ export class Bot {
         let rate = this.k.spot * view * haze(d) / (0.15 + 0.8 * (D / 50) ** 2);                    // 10 m: sofort · 50 m: knapp 1 s · 100 m: gut 3 s
         rate *= (sp > 5 ? 2.2 : sp > 1 ? 1.6 : 1) * (shot ? 2.5 : 1) * (hint ? 1.6 : 1);             // Bewegung und Mündungsfeuer fallen auf; wer sucht, sieht eher
         if (e.isPlayer) rate *= 1 + 0.4 * Learn.expect(e.pos.x, e.pos.z);                          // gelernt: „dort schießt er gern“
+        if (G.mission && s.team === 1) rate *= G.mission.aufmerksam(D);                            // Kampagne: ahnungslose Wachen
         const now = had >= 1 ? had : Math.min(1, had + rate * dt); this.aware.set(e, now); if (now < 1) continue;
         this.because = shot ? 'schuss' : hint ? A.kind : sp > 5 ? 'rennen' : sp > 1 ? 'bewegung' : 'offen';
       }
@@ -159,7 +160,7 @@ export class Bot {
     if (this.targetVisible) return; const s = this.s, M = G.match;
     if (M.graceUntil && G.time < M.graceUntil) return;
     for (const e of G.soldiers) {
-      if (!e.alive || e.team === s.team) continue;
+      if (!e.alive || e.team === s.team || e.zivil) continue;
       const d = Math.hypot(e.pos.x - s.pos.x, e.pos.z - s.pos.z); if (d > 110) continue;
       if (e.weapon && G.time - e.weapon.lastShot < 0.35 && d < (e.weapon.def.suppressed ? 25 : 110)) this.suspect('schuss', e.pos, 0.12, 9);
       const sp = Math.hypot(e.vel.x, e.vel.z); if (e.stance === 'stand' && d < (sp > 5 ? 15 : sp > 2.6 ? 7 : 0)) this.suspect('schritte', e.pos, 0.15, 8);
@@ -180,23 +181,28 @@ export class Bot {
     if (s.wi === 1 && !this.targetVisible && s.weapons[0] && s.weapons[0].mag + s.weapons[0].reserve > 0) s.setWeapon(0);
     // Primärwaffe verloren (Armtreffer)? -> nächste herumliegende Waffe aufheben
     if (!s.weapons[0] && G.pickups && !s.noPickup) {
-      const near = G.pickups.nearest(s.pos.x, s.pos.y, s.pos.z, 40, (p) => PRIM.has(p.w.id) && (!p.claimed || p.claimed === s || !p.claimed.alive));
+      const near = G.pickups.nearest(s.pos.x, s.pos.y, s.pos.z, 40, (p) => PRIM.has(p.w.id) && p !== this.meide && (!p.claimed || p.claimed === s || !p.claimed.alive));
       if (near) {
         if (near.d < 1.6) { s.weapons[0] = G.pickups.take(near.p); s.setWeapon(0); this.goal = null; this.path = null; }
         else if (!this.targetVisible || near.d < 10) {
           near.p.claimed = s; this.mode = 'objective'; this.cover = null;
+          if (this.goal && this.goal.pickup === near.p && G.time - this.holT > 14) { this.meide = near.p; near.p.claimed = null; this.goal = null; return; }   // nicht zu erreichen: eine andere suchen
           if (!this.goal || this.goal.pickup !== near.p) {
-            const m = near.p.mesh.position;
+            const m = near.p.pos; this.holT = G.time;
             this.goal = { x: m.x, z: m.z, r: 1.2, pickup: near.p }; this.goalT = G.time + 15; this.setPath(m.x, m.z);
           }
           return;
         }
       }
     }
+    if (G.mission && s.wache && s.wache.flucht && G.mission.alarm) {   // Kampagne: die Zielperson läuft zum Fluchtpunkt, statt zu kämpfen
+      this.mode = 'objective'; this.cover = null; if (s.stance !== 'stand') s.setStance('stand'); if (!this.flieht || !this.goal) { this.goal = G.mission.auftrag(this); this.path = null; }
+      if ((!this.path || this.pathIdx >= this.path.length) && G.time > this.repathT) { this.setPath(this.goal.x, this.goal.z); this.repathT = G.time + 1.5; } return;
+    }
     const t = this.target, br = G.match.mode === 'br';
     // Messer: Gegner direkt anlaufen (im Zickzack, ohne Deckung) und aus der Nähe zustechen
     if (s.weapon && s.weapon.def.melee) {
-      if (t && t.alive && (this.targetVisible || G.time - this.lastSeen < 7)) {
+      if (t && t.alive && (this.targetVisible || G.time - this.lastSeen < 7) && (!br || t.pos.distanceTo(s.pos) < 8)) {   // Battle Royale: erst eine Waffe suchen, zustechen nur aus nächster Nähe
         this.mode = 'melee'; this.cover = null; this.engageR = Infinity;
         if (s.stance !== 'stand') s.setStance('stand');
         const to = this.targetVisible ? t.pos : this.lastKnown, d = to.distanceTo(s.pos);
@@ -213,14 +219,14 @@ export class Bot {
     if (passive && t !== s.lastThreat) engageR = Math.min(engageR, G.match.time < 100 ? 12 : 30);   // Plünderphase: nur Nahbegegnungen
     this.engageR = engageR;
     const tDist = t ? t.pos.distanceTo(s.pos) : Infinity;
-    // nur mit Pistole gegen einen Gewehrschützen: ausweichen und weiter nach Waffen suchen statt anzugreifen
-    if (br && t && this.targetVisible && !s.weapons[0] && t.weapons[0] && tDist > 14 && G.time > (this.evadeT || 0)) {
+    // nur mit Messer oder Pistole gegen einen Bewaffneten: ausweichen und weiter nach Waffen suchen statt anzugreifen
+    if (br && t && this.targetVisible && !s.weapons[0] && (t.weapons[0] || (w.def.melee && t.weapons[1])) && tDist > (w.def.melee ? 8 : 14) && G.time > (this.evadeT || 0)) {
       this.evadeT = G.time + 8; this.mode = 'objective'; this.cover = null; this.target = null; this.targetVisible = false;
       const dx = s.pos.x - t.pos.x, dz = s.pos.z - t.pos.z, l = Math.hypot(dx, dz) || 1, q = G.nav.randomNear(s.pos.x + dx / l * 45, s.pos.z + dz / l * 45, 12);
       this.goal = { x: q.x, z: q.z, r: 4 }; this.goalT = G.time + 12; this.setPath(q.x, q.z);
       return;
     }
-    const seen = t && (this.targetVisible || G.time - this.lastSeen < KEEP) && t.alive;
+    const seen = t && (this.targetVisible || G.time - this.lastSeen < KEEP) && t.alive && !(br && w.def.melee);
     if (seen && tDist < engageR) {
       this.mode = 'combat';
       const d = tDist;
@@ -401,10 +407,11 @@ export class Bot {
       // Tempo: außer Gefahr abwechselnd laufen und gehen; nach Feindkontakt und beim Nachsehen mit schussbereiter Waffe gehen
       if (G.time > this.runT) { this.running = !this.running; this.runT = G.time + (this.running ? rand(5, 9) : rand(4, 8)); }
       const calm = G.time - this.lastSeen > 9 && G.time - s.lastThreatTime > 9;
-      if (this.mode === 'objective' && !(g && g.run) && !this.running && far > 10 && G.time > this.haltT) { this.haltT = G.time + rand(10, 24); this.haltEnd = G.time + rand(0.9, 2); if (Math.random() < 0.5) s.setStance('crouch'); }
+      const ruhig = this.mode === 'objective' && g && g.ruhig;   // Kampagne: Streife geht gemächlich ihre Runde
+      if (this.mode === 'objective' && !(g && g.run) && !ruhig && !this.running && far > 10 && G.time > this.haltT) { this.haltT = G.time + rand(10, 24); this.haltEnd = G.time + rand(0.9, 2); if (Math.random() < 0.5) s.setStance('crouch'); }
       if (G.time > this.haltEnd) [wx, wz] = this.follow();   // sonst: kurz stehen bleiben, horchen, umsehen
-      sprint = this.mode === 'objective' && far > 14 && s.suppression < 0.3 && ((g && g.run) || (this.running && calm));
-      if (!sprint && s.stance === 'stand') { const k = this.mode === 'hunt' ? 0.8 : 0.72; wx *= k; wz *= k; }   // zügiges Gehen statt Dauerlauf
+      sprint = this.mode === 'objective' && far > 14 && s.suppression < 0.3 && ((g && g.run) || (this.running && calm && !ruhig));
+      if (!sprint && s.stance === 'stand') { const k = ruhig ? 0.4 : this.mode === 'hunt' ? 0.8 : 0.72; wx *= k; wz *= k; }   // zügiges Gehen statt Dauerlauf
     }
     // Abstand zu Kameraden
     for (const o of G.soldiers) {
@@ -502,9 +509,9 @@ export class Bot {
 
   follow() {
     const s = this.s; let wp = this.path[this.pathIdx], dx = wp.x - s.pos.x, dz = wp.z - s.pos.z, d = Math.hypot(dx, dz); const nx = this.path[this.pathIdx + 1];
-    if (d < 0.9) { this.pathIdx++; if (!nx) return [0, 0]; dx = nx.x - s.pos.x; dz = nx.z - s.pos.z; d = Math.hypot(dx, dz) || 1; return [dx / d, dz / d]; }
+    if (d < (wp.eng ? 0.32 : nx && nx.eng ? 0.5 : 0.9)) { this.pathIdx++; if (!nx) return [0, 0]; dx = nx.x - s.pos.x; dz = nx.z - s.pos.z; d = Math.hypot(dx, dz) || 1; return [dx / d, dz / d]; }
     dx /= d; dz /= d;
-    if (nx && d < 2) { const ex = nx.x - wp.x, ez = nx.z - wp.z, l = Math.hypot(ex, ez) || 1, k = (2 - d) * 0.3, qx = dx + ex / l * k, qz = dz + ez / l * k, q = Math.hypot(qx, qz) || 1; if (G.nav.walkableAt(s.pos.x + qx / q, s.pos.z + qz / q)) { dx = qx / q; dz = qz / q; } }   // Ecken ausrunden
+    if (nx && d < 2 && !wp.eng && !nx.eng) { const ex = nx.x - wp.x, ez = nx.z - wp.z, l = Math.hypot(ex, ez) || 1, k = (2 - d) * 0.3, qx = dx + ex / l * k, qz = dz + ez / l * k, q = Math.hypot(qx, qz) || 1; if (G.nav.walkableAt(s.pos.x + qx / q, s.pos.z + qz / q)) { dx = qx / q; dz = qz / q; } }   // Ecken ausrunden
     return [dx, dz];
   }
 

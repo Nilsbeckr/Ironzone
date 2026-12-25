@@ -20,7 +20,12 @@ export const WEAPONS = {
   mg: {
     name: 'Maschinengewehr', cls: 'MG', ammo: '556', v0: 915, rpm: 750, mag: 100, reserve: 300, modes: ['AUTO'],
     reload: 2.6, reloadEmpty: 2.9, spread: 0.9, hip: 22, mass: 7.5, rise: 0.85, adsTime: 0.36, adsFov: 0.7, sight: 'iron', tracer: 3,
-    model: 'lmg', sound: 'rifle', moveMul: 0.86, desc: 'Gurtgespeist, 100 Schuss, schwer',
+    model: 'lmg', sound: 'rifle', moveMul: 0.86, proneRecoil: 0.6, desc: 'Gurtgespeist, 100 Schuss, schwer',
+  },
+  minigun: {
+    name: 'Sechsläufiges MG 7,62', cls: 'MG', ammo: '762', v0: 840, rpm: 2000, mag: 300, reserve: 600, modes: ['AUTO'], anlauf: 0.55,
+    reload: 3.3, reloadEmpty: 3.3, spread: 3.4, hip: 13, mass: 22, rise: 0.85, adsTime: 0.34, adsFov: 0.78, sight: 'none', tracer: 5,
+    model: 'minigun', sound: 'heavy', moveMul: 0.7, desc: 'Elektrisch gedrehte Läufe, 2000 Schuss je Minute: braucht eine halbe Sekunde Anlauf, Zielen hält die Läufe in Drehung',
   },
   dmr: {
     name: 'Präzisionsgewehr', cls: 'DMR', ammo: '762', v0: 830, rpm: 420, mag: 20, reserve: 100, modes: ['EINZEL'],
@@ -33,9 +38,14 @@ export const WEAPONS = {
     model: 'sniper', sound: 'sniper', moveMul: 0.91, desc: 'Repetierer .338, durchschlägt Holz & Blech',
   },
   schrot: {
-    name: 'Schrotflinte', cls: 'Schrot', ammo: 'buck', v0: 400, rpm: 70, mag: 7, reserve: 35, modes: ['PUMP'], pellets: 9, pelletSpread: 22, pump: 0.75,
-    shellReload: 0.26, reload: 0.3, reloadEmpty: 0.3, spread: 2, hip: 8, mass: 3.6, rise: 2.2, adsTime: 0.2, adsFov: 0.74, sight: 'iron', tracer: 0,
-    model: 'shotgun', sound: 'shotgun', moveMul: 1.0, desc: '9 Posten 00 Buck, verheerend auf kurze Distanz',
+    name: 'Schrotflinte', cls: 'Schrot', ammo: 'slug', v0: 490, rpm: 70, mag: 7, reserve: 35, modes: ['PUMP'], pump: 0.75,
+    shellReload: 0.26, reload: 0.3, reloadEmpty: 0.3, spread: 1.1, hip: 8, mass: 3.6, rise: 2.7, adsTime: 0.2, adsFov: 0.74, sight: 'iron', tracer: 0,
+    model: 'shotgun', sound: 'shotgun', moveMul: 1.0, desc: 'Flintenlaufgeschosse: 28 g Blei je Schuss, ein Treffer in den Rumpf genügt',
+  },
+  autoflinte: {
+    name: 'Automatikflinte', cls: 'Schrot', ammo: 'buck', v0: 400, rpm: 300, mag: 20, reserve: 60, modes: ['AUTO', 'EINZEL'], pellets: 9, pelletSpread: 13,
+    reload: 1.5, reloadEmpty: 1.8, spread: 1.2, hip: 9, mass: 5.7, rise: 1.0, adsTime: 0.27, adsFov: 0.76, sight: 'iron', tracer: 0,
+    model: 'battle', mesh: 'autoflinte', klang: 'shotgun', sound: 'shotgun', moveMul: 0.92, desc: '20 Schuss Posten aus der Trommel, vollautomatisch, erstaunlich ruhig – auf kurze Entfernung verheerend',
   },
   pistole: {
     name: 'Pistole', cls: 'Pistole', ammo: '9mm', v0: 360, rpm: 450, mag: 15, reserve: 75, modes: ['EINZEL'],
@@ -65,12 +75,27 @@ export const WEAPONS = {
   amr: {
     name: 'Anti-Material-Gewehr', cls: 'Sniper', ammo: '127', v0: 860, rpm: 75, mag: 10, reserve: 30, modes: ['EINZEL'],
     reload: 2.1, reloadEmpty: 2.4, spread: 0.22, hip: 40, mass: 12.9, rise: 1.0, adsTime: 0.45, adsFov: 0.6, sight: 'iron', tracer: 0,
-    model: 'amr', sound: 'sniper', moveMul: 0.79, desc: '12,7×99 mm, durchschlägt Mauern',
+    model: 'amr', sound: 'sniper', moveMul: 0.79, proneRecoil: 0.6, desc: '12,7×99 mm, durchschlägt Mauern',
   },
   modulgewehr: {
     name: 'Modulgewehr 7,62', cls: 'Kampfgewehr', ammo: '762', v0: 790, rpm: 600, mag: 20, reserve: 120, modes: ['AUTO', 'EINZEL'],
     reload: 1.6, reloadEmpty: 1.85, spread: 0.42, hip: 17, mass: 3.9, rise: 1.25, adsTime: 0.26, adsFov: 0.62, sight: 'iron', tracer: 0,
     model: 'battle', mesh: 'modular', sound: 'heavy', moveMul: 0.94, desc: '7,62×51 mm, Schienen rundum, Klappschaft',
+  },
+  polymergewehr: {
+    name: 'Leichtgewehr', cls: 'Sturmgewehr', ammo: '556', v0: 850, rpm: 750, mag: 30, reserve: 210, modes: ['AUTO', 'EINZEL'],
+    reload: 1.1, reloadEmpty: 1.45, spread: 0.65, hip: 13, mass: 2.9, rise: 0.92, adsTime: 0.18, adsFov: 0.66, sight: 'iron', tracer: 5,
+    model: 'rifle', mesh: 'polymer', sound: 'rifle', moveMul: 0.99, desc: 'Kunststoffgehäuse, Klappschaft, Schienengriff, durchsichtiges Magazin',
+  },
+  leisegewehr: {
+    name: 'Schalldämpfergewehr', cls: 'Sturmgewehr', ammo: '9x39', v0: 295, rpm: 900, mag: 20, reserve: 160, modes: ['AUTO', 'EINZEL'], suppressed: true,
+    reload: 1.35, reloadEmpty: 1.6, spread: 0.9, hip: 15, mass: 2.96, rise: 0.62, adsTime: 0.21, adsFov: 0.78, sight: 'iron', tracer: 0,
+    model: 'ak', mesh: 'leise', sound: 'suppressed', moveMul: 1.0, desc: 'Schweres Unterschallgeschoss, fest eingebauter Schalldämpfer: kein Mündungsfeuer, kaum zu orten',
+  },
+  pdw: {
+    name: 'Kompakt-MP 5,7', cls: 'MP', ammo: '57', v0: 715, rpm: 900, mag: 50, reserve: 200, modes: ['AUTO', 'EINZEL'],
+    reload: 1.35, reloadEmpty: 1.65, spread: 1.2, hip: 8, mass: 2.8, rise: 0.8, adsTime: 0.15, adsFov: 0.68, sight: 'iron', tracer: 0,
+    model: 'smg', mesh: 'pdw', auswurf: 'unten', sound: 'smg', moveMul: 1.05, desc: '50 Schuss im Obenmagazin, sehr handlich, durchschlägt Westen',
   },
   schwerepistole: {
     name: 'Schwere Pistole .50', cls: 'Pistole', ammo: '50ae', v0: 450, rpm: 170, mag: 7, reserve: 35, modes: ['EINZEL'],
@@ -94,6 +119,11 @@ Object.assign(WEAPONS, {
     reload: 2.8, reloadEmpty: 2.8, spread: 1.0, hip: 26, mass: 6.7, rise: 0.5, adsTime: 0.4, adsFov: 0.62, sight: 'iron', tracer: 0,
     model: 'law', sound: 'launcher', moveMul: 0.9, kickOverride: 4, desc: 'Rückstoßfreies 84-mm-Einwegrohr, flache Flugbahn: zwei Rohre am Mann, leere werden weggeworfen',
   },
+  vierfachwerfer: {
+    name: 'Vierfachwerfer 66', cls: 'Werfer', ammo: 'he66', v0: 135, rpm: 130, mag: 4, reserve: 8, modes: ['EINZEL', 'AUTO'], launcher: 'quad',
+    reload: 3.4, reloadEmpty: 3.4, spread: 2.4, hip: 26, mass: 10.2, rise: 0.5, adsTime: 0.46, adsFov: 0.62, sight: 'iron', tracer: 0,
+    model: 'quad', sound: 'launcher', moveMul: 0.82, kickOverride: 3.4, desc: 'Vier 66-mm-Raketen in einem Kasten: einzeln oder als Salve, nachgeladen wird das ganze Rohrpaket',
+  },
   messer: {
     name: 'Kampfmesser', cls: 'Messer', ammo: 'knife', v0: 0, rpm: 100, mag: 1, reserve: 0, modes: ['STICH'], melee: true,
     reload: 0, reloadEmpty: 0, spread: 0, hip: 0, mass: 0.32, rise: 0, adsTime: 0.2, adsFov: 1, sight: 'none', tracer: 0,
@@ -102,10 +132,11 @@ Object.assign(WEAPONS, {
 });
 AMMO.pg85 = AMMO.pg85 || { name: 'Überkaliber-Rakete 85 mm', mass: 2.2, launcher: true };
 AMMO.he84 = AMMO.he84 || { name: '84-mm-Hohlladung', mass: 1.8, launcher: true };
+AMMO.he66 = AMMO.he66 || { name: '66-mm-Sprengrakete', mass: 1.3, launcher: true };
 AMMO.knife = { name: 'Klinge', mass: 0.3, bc: 0.01, pen: 0.2, dia: 14, jl: 40, melee: true };
-export const PRIMARIES = ['sturmgewehr', 'ak', 'bullpup', 'mp', 'mg', 'kampfgewehr', 'modulgewehr', 'dmr', 'sniper', 'amr', 'schrot'];
+export const PRIMARIES = ['sturmgewehr', 'ak', 'bullpup', 'mp', 'pdw', 'mg', 'kampfgewehr', 'modulgewehr', 'polymergewehr', 'leisegewehr', 'dmr', 'sniper', 'amr', 'schrot', 'autoflinte'];
 export const SECONDARIES = ['pistole', 'reihenpistole', 'schwerepistole', 'revolver'];
-export const HEAVIES = ['raketenwerfer', 'einwegwerfer'];
+export const HEAVIES = ['raketenwerfer', 'einwegwerfer', 'vierfachwerfer', 'minigun'];   // dritter Waffenplatz
 
 // Rückstoßimpuls ≈ Geschossimpuls + Pulvergase (Faustregel: Faktor 1.6), geteilt durch Waffenmasse
 for (const [id, w] of Object.entries(WEAPONS)) {
@@ -132,12 +163,21 @@ export class Weapon {
     this.shots = 0;
     this.bloom = 0;       // Streuzunahme durch Dauerfeuer
     this.lastShot = -9;
+    this.dreh = -9; this.spin = 0;   // drehende Läufe: Zeitpunkt der letzten Anforderung, Drehzahl 0…1
   }
   get auto() { return this.def.modes[this.mode] === 'AUTO'; }
   get reloading() { return this.reloadT > 0; }
   get busy() { return this.reloadT > 0 || this.cycleT > 0; }
 
   switchMode() { this.mode = (this.mode + 1) % this.def.modes.length; }
+
+  /** Aufsatz anbringen (id) oder abnehmen (null); liefert den bisherigen Aufsatz dieses Platzes */
+  montiere(slot, id) {
+    const alt = this.att[slot] || null, a = { ...this.att }; if (id) a[slot] = id; else delete a[slot];
+    this.def = effDef(WEAPONS[this.id], a); this.att = this.def.att || {};
+    if (slot === 'mag') { this.reloadT = 0; const m = this.def.mag; if (this.mag > m) { this.reserve += this.mag - m; this.mag = m; } }   // neues Magazin: überzählige Patronen wandern in die Tasche, nachladen füllt es ganz
+    return alt;
+  }
 
   startReload() {
     const d = this.def;
@@ -154,6 +194,7 @@ export class Weapon {
     this.cool = Math.max(this.cool - dt, -0.1);
     this.bloom = Math.max(0, this.bloom - dt * 6);
     if (this.cycleT > 0) this.cycleT -= dt;
+    if (d.anlauf) this.spin = Math.min(1, Math.max(0, this.spin + (G.time - this.dreh < 0.09 && this.reloadT <= 0 ? dt / d.anlauf : -dt / 1.4)));
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) {
@@ -181,6 +222,7 @@ export class Weapon {
     }
     if (!this.auto && !pressed) return false;
     if (this.mag <= 0) { if (pressed && G.audio) G.audio.dryFire(shooter); return false; }
+    if (d.anlauf) { this.dreh = G.time; if (this.spin < 0.97) return false; }   // Läufe erst auf Drehzahl bringen
     this.mag--; this.shots++;
     this.cool = Math.max(this.cool, -0.05) + 60 / d.rpm;
     if (d.bolt) this.cycleT = d.bolt; if (d.pump) this.cycleT = d.pump;
@@ -205,7 +247,8 @@ export class Weapon {
         { tracer: d.tracer > 0 && this.shots % d.tracer === 0, weapon: d.name, track: shooter.isPlayer && G.match && G.match.trackShots });
     }
     this.bloom = Math.min(this.bloom + d.kick * 0.7, 9);
-    if (!d.suppressed) G.effects.muzzle(o, dir, d.model === 'pistol' ? 0.6 : d.model === 'revolver' ? 0.8 : d.model === 'sniper' ? 1.4 : d.model === 'amr' ? 1.9 : d.model === 'shotgun' ? 1.3 : 1, true, shooter.isPlayer, flashKind(d));
+    if (d.anlauf && this.shots % 2) { /* bei 33 Schuss je Sekunde genügt jede zweite Feuererscheinung */ }
+    else if (!d.suppressed) G.effects.muzzle(o, dir, d.model === 'pistol' ? 0.6 : d.model === 'revolver' ? 0.8 : d.model === 'sniper' ? 1.4 : d.model === 'amr' ? 1.9 : d.model === 'shotgun' || d.pellets ? 1.65 : 1, true, shooter.isPlayer, flashKind(d));
     else G.effects.muzzleGas(o, dir, shooter.isPlayer);
     if (G.audio) { G.audio.shot(d.sound, o.x, o.y, o.z, shooter.isPlayer, d); if (shooter.isPlayer && (d.bolt || d.pump)) G.audio.cycle(d); }
     if (shooter.hr && !shooter.isPlayer) { shooter._shot = G.time; shooter.kick = (shooter.kick || 0) + 0.5 + d.rise * 0.4; shooter.hr.vx += 0.12 + d.kick * 0.1; }   // sichtbarer Rückstoß am Soldaten
