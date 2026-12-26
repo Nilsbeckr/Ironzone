@@ -611,35 +611,42 @@ export function mergeToVertexColors(group, smooth = 0) {
     const M = o.material, glass = M.transparent && M.opacity < 0.5;
     if ((glass && M.isMeshBasicMaterial) || (M.transparent && M.map) || M.userData.key === 'mark') return;   // klare Scheiben (Rotpunkt, Holo) und Leuchtpunkte weglassen: man sieht hindurch
     let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-    const ao = g.attributes.ao;
+    const ao = g.attributes.ao, wear = g.attributes.wear;
     for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
     g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
     if (smooth) g = toCreasedNormals(g, smooth);
     else if (!g.attributes.normal) g.computeVertexNormals();
     c.copy(M.color || c.set(0x888888));
-    const n = g.attributes.position.count, col = new Float32Array(n * 3), rm = new Float32Array(n * 2);
+    const n = g.attributes.position.count, col = new Float32Array(n * 3), rm = new Float32Array(n * 3);
     const rough = M.roughness ?? 0.6, metal = M.metalness ?? 0;
     for (let i = 0; i < n; i++) {
       const a = ao && i < ao.count ? 0.25 + 0.75 * ao.getX(i) : 1;
       col[i * 3] = c.r * a; col[i * 3 + 1] = c.g * a; col[i * 3 + 2] = c.b * a;
-      rm[i * 2] = Math.min(1, rough + (1 - a) * 0.3); rm[i * 2 + 1] = metal;
+      rm[i * 3] = Math.min(1, rough + (1 - a) * 0.3); rm[i * 3 + 1] = metal; rm[i * 3 + 2] = wear && i < wear.count ? wear.getX(i) : 0;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('rm', new THREE.BufferAttribute(rm, 2));
+    g.setAttribute('rm', new THREE.BufferAttribute(rm, 3));
     list.push(g);
   });
   return mergeGeometries(list);
 }
-/** Material dazu: Rauheit und Metallanteil kommen je Eckpunkt aus dem Attribut rm */
+/** Material dazu: Rauheit, Metallanteil und Kantenabrieb kommen je Eckpunkt aus dem Attribut rm; Korn, Kratzer, Handschweiß und Staub wie in der Ego-Ansicht (gunSurface), nur einfacher */
 export function vertexGunMaterial() {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = 'attribute vec2 rm; varying vec2 vRM;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vRM = rm;');
-    sh.fragmentShader = 'varying vec2 vRM;\n' + sh.fragmentShader
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vRM.x;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vRM.y;');
+    sh.uniforms.gunNoise = { value: gunNoiseTexture() };
+    sh.vertexShader = 'attribute vec3 rm; varying vec3 vRM, vGP, vGN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vRM = rm; vGP = position; vGN = normal;');
+    sh.fragmentShader = 'uniform sampler2D gunNoise; varying vec3 vRM, vGP, vGN;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 gU = vec2(vGP.z, vGP.y + vGP.x * 0.8); vec4 g0 = texture2D(gunNoise, gU * 1.7 + 0.21), g1 = texture2D(gunNoise, gU * 6.0), g2 = texture2D(gunNoise, gU * 33.0 + 0.37); float gM = step(0.3, vRM.y);
+        float gWear = clamp(smoothstep(0.5, 0.8, vRM.z * (0.42 + 0.5 * g1.a + 0.38 * g2.g)) * mix(0.6, 0.85, gM) + (smoothstep(0.5, 0.95, g1.b) * smoothstep(0.5, 0.7, g2.a)) * mix(0.14, 0.22, gM), 0.0, 1.0);
+        gWear = max(gWear, smoothstep(0.30, 0.62, vRM.z * (0.35 + 0.9 * g1.a)) * smoothstep(0.35, 0.75, g0.r) * mix(0.3, 0.55, gM));
+        diffuseColor.rgb *= (0.80 + 0.32 * g0.g) * (0.92 + 0.16 * g1.r); diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * 1.7 + 0.03, min(vec3(0.46, 0.465, 0.475), diffuseColor.rgb * 3.0 + 0.12), gM), gWear);
+        float gStaub = smoothstep(0.2, 0.95, normalize(vGN).y) * smoothstep(0.36, 0.72, g0.a * 0.6 + g1.r * 0.4) * (1.0 - gWear) * 0.22; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.145, 0.11), gStaub);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(clamp(vRM.x * (0.84 + 0.34 * g0.b) * (0.92 + 0.16 * g1.r) + (g2.g - 0.5) * 0.12, 0.05, 1.0), mix(vRM.x * 0.85, 0.3, gM), gWear);')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix(vRM.y, 0.95, gWear * gM);');
   };
-  m.customProgramCacheKey = () => 'gunvtx1';
+  m.customProgramCacheKey = () => 'gunvtx2';
   return m;
 }
 

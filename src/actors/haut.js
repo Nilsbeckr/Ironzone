@@ -11,7 +11,7 @@ const { min, max, abs, atan2, PI, hypot } = Math, clamp = (x) => (x < 0 ? 0 : x 
 
 /** Knochen: Baugruppen, dahinter die Zwischenknochen der Gelenke und je Arm ein Knochen ohne Eigendrehung: dreht sich der Oberarm um seine Achse, verteilt
  *  sich das auf den ganzen Ärmel, statt den Stoff an der Schulter zu verwringen */
-export const KNOCHEN = [...TEILE, ...GELENKE.map((g) => g[0]), 'drehL', 'drehR'];
+export const KNOCHEN = [...TEILE, ...GELENKE.map((g) => g[0]), 'drehL', 'drehR', 'zeheL', 'zeheR'];
 export const NR = Object.fromEntries(KNOCHEN.map((n, i) => [n, i]));
 const J = GELENKE.map(([n, p, c, hp, hc]) => ({ k: NR[n], p: NR[p], c: NR[c], hp, hc, f: GRENZE[n], hand: n.startsWith('handgelenk') }));
 
@@ -21,6 +21,8 @@ const NACH = {}; { const set = (t, ...n) => { NACH[t] = n.map((k) => J.find((j) 
 /** Eigendrehung: Gelenk -> [Knochen, Achse des Oberarms in der Bindehaltung] */
 export const EIGEN = {}; for (const S of ['L', 'R']) EIGEN['schulter' + S] = [NR['dreh' + S], dreh(BIND['arm' + S], 0, -1, 0), BIND['arm' + S].t, NR['arm' + S]];
 const DREH = { armL: EIGEN.schulterL, armR: EIGEN.schulterR };
+/** Zehen: je Fuß ein Knochen, der sich am Ballen gegenüber dem Stiefel biegt (Winkel in userData.zehe der Fußgruppe, gang.js): Fuß -> [Knochen, Drehpunkt, Achse, Knochen des Fußes] */
+export const ZEHEN = {}; for (const S of ['L', 'R']) ZEHEN['foot' + S] = [NR['zehe' + S], hin(BIND['foot' + S], 0, -0.05, -0.125), dreh(BIND['foot' + S], 1, 0, 0), NR['foot' + S]];
 /** Gewichte einer Ecke der Baugruppe teil, Ort in der Bindehaltung (m): schreibt drei Knochen und ihre Anteile (Summe 255) nach I, W ab Stelle o; art: 1 = alle Gelenke außer dem Handgelenk, 2 = nur der nächste Zwischenknochen (Knieschützer), 3 = auch das Handgelenk */
 const LK = [], LW = [];
 export function gewichte(teil, x, y, z, I, W, o, art = 1) {
@@ -31,6 +33,7 @@ export function gewichte(teil, x, y, z, I, W, o, art = 1) {
   }
   if (art === 2) { I[o] = bk; W[o] = 255; I[o + 1] = I[o + 2] = 0; W[o + 1] = W[o + 2] = 0; return; }
   const D = DREH[teil]; if (D && eigen === D[3]) { const t = clamp(((x - D[2][0]) * D[1][0] + (y - D[2][1]) * D[1][1] + (z - D[2][2]) * D[1][2] - 0.03) / 0.19); LK[n] = D[0]; LW[n++] = m * (1 - t); m *= t; }
+  const Z = ZEHEN[teil]; if (Z && eigen === Z[3]) { const t = ss(0.103, 0.148, -her(BIND[teil], x, y, z)[2]); if (t > 0) { LK[n] = Z[0]; LW[n++] = m * t; m *= 1 - t; } }
   LK[n] = eigen; LW[n++] = m;
   let a = -1, b = -1, c = -1; for (let i = 0; i < n; i++) { if (a < 0 || LW[i] > LW[a]) { c = b; b = a; a = i; } else if (b < 0 || LW[i] > LW[b]) { c = b; b = i; } else if (c < 0 || LW[i] > LW[c]) c = i; }
   const wa = LW[a], wb = b < 0 ? 0 : LW[b], wc = c < 0 ? 0 : LW[c], q = 255 / (wa + wb + wc), B = Math.round(wb * q), C = Math.round(wc * q);
@@ -38,7 +41,7 @@ export function gewichte(teil, x, y, z, I, W, o, art = 1) {
 }
 
 // ---------------------------------------------------------------- Netz in den Gelenken teilen
-const ST = 7;   // je Ecke: Ort, Normale, Abnutzung
+const ST = 9;   // je Ecke: Ort, Normale, Abnutzung, Abwicklung (Schnittmuster aus tools/blender/schnitt.py, in Musterkacheln)
 /** lose Dreiecke (ST Zahlen je Ecke) entlang f = 0 teilen: [f < 0, f > 0] */
 function schneide(A, f) {
   const N = [], P = [], v = [0, 0, 0], n = A.length / ST; const eck = (L, i) => { for (let k = 0; k < ST; k++) L.push(A[i * ST + k]); };
@@ -52,7 +55,7 @@ function schneide(A, f) {
   }
   return [N, P];
 }
-const lose = (g, mir) => { const P = g.attributes.position, N = g.attributes.normal, W = g.attributes.wear, I = g.index, A = new Array(I.count * ST), s = mir ? -1 : 1; for (let i = 0; i < I.count; i++) { const v = I.getX(mir ? i - (i % 3) + 2 - (i % 3) : i), o = i * ST; A[o] = P.getX(v) * s; A[o + 1] = P.getY(v); A[o + 2] = P.getZ(v); A[o + 3] = N.getX(v) * s; A[o + 4] = N.getY(v); A[o + 5] = N.getZ(v); A[o + 6] = W.getX(v); } return A; };
+const lose = (g, mir, weit = 1) => { const P = g.attributes.position, N = g.attributes.normal, W = g.attributes.wear, Q = g.attributes.uv, I = g.index, A = new Array(I.count * ST), s = mir ? -1 : 1; for (let i = 0; i < I.count; i++) { const v = I.getX(mir ? i - (i % 3) + 2 - (i % 3) : i), o = i * ST; A[o] = P.getX(v) * s; A[o + 1] = P.getY(v); A[o + 2] = P.getZ(v); A[o + 3] = N.getX(v) * s; A[o + 4] = N.getY(v); A[o + 5] = N.getZ(v); A[o + 6] = W.getX(v); A[o + 7] = Q.getX(v) * weit; A[o + 8] = Q.getY(v) * weit; } return A; };
 /** Armbinde: ein Streifen des Ärmels selbst, etwas abgehoben und an den Rändern angedrückt – liegt auf jeder Falte an und beugt sich genau wie der Stoff darunter */
 function binde(A, S) {
   const g = GRENZE['schulter' + S], P = BIND['arm' + S], l = (x, y, z) => -her(P, x, y, z)[1], r = (x, y, z) => { const p = her(P, x, y, z); return hypot(p[0], p[2]); }; [, A] = schneide(A, g); [A] = schneide(A, (...p) => r(...p) - 0.088); for (const y of [0.084, 0.087, 0.125, 0.128]) { const [a, b] = schneide(A, (...p) => l(...p) - y); A = y === 0.084 ? b : y === 0.128 ? a : a.concat(b); }
@@ -77,7 +80,8 @@ const BAHN = {
     const u = naht(winkel(a[0], a[2]), winkel(b[0], b[2]), t), v = a[1] + (b[1] - 0.45 - a[1]) * t; return [naht(u, winkel(x - s * 0.09, z - 0.004), h), (v + (y + 0.02 - v) * h) / KACHEL, 1];
   },
 };
-const bahn = (teil) => { const S = teil[teil.length - 1]; return teil === 'chest' ? BAHN.chest : /^(arm|fore)/.test(teil) ? (x, y, z) => BAHN.arm(x, y, z, S) : teil === 'hips' ? (x, y, z, m) => BAHN.bein(x, y, z, m < 0 ? 'L' : 'R') : (x, y, z) => BAHN.bein(x, y, z, S); };
+const versetzt = (f, S) => (S === 'L' ? (...p) => { const r = f(...p); r[1] += 0.71; return r; } : f);   // links andere Stelle des Stoffs als rechts
+const bahn = (teil) => { const S = teil[teil.length - 1]; return teil === 'chest' ? BAHN.chest : /^(arm|fore)/.test(teil) ? versetzt((x, y, z) => BAHN.arm(x, y, z, S), S) : teil === 'hips' ? (x, y, z, m) => versetzt((...p) => BAHN.bein(...p, m < 0 ? 'L' : 'R'), m < 0 ? 'L' : 'R')(x, y, z) : versetzt((x, y, z) => BAHN.bein(x, y, z, S), S); };
 
 /** Mit Stoffsimulation gerechnete Kleidung (tools/blender/stoff.py) liegt in stoff.bin, der Rest dort, wo er geformt wurde */
 const GERECHNET = new Set(['jacke', 'dienst', 'hose', 'hoseZ', 'oberhemd', 'sakko']), quelle = (name, datei) => (GERECHNET.has(name) ? 'stoff' : datei);
@@ -85,16 +89,16 @@ const schnitte = new Map(), stuecke = new Map(), _c = new THREE.Color();
 /** Stück der Kleidung für eine Baugruppe als lose Dreiecke in deren Koordinaten (wie formPiece in body.js). name = Form in anzug.bin, o.c/o.r = Farbe und Rauheit (Ausrüstung), sonst Uniformstoff */
 export function kleidung(FF, name, teil, lod, o = {}) {
   const key = [name, teil, lod, o.c, o.r, o.binde, o.file].join(); let g = stuecke.get(key); if (g) return g;
-  const S = teil[teil.length - 1], mir = name === 'stiefel' && S === 'L', k2 = name + lod + mir; if (!schnitte.has(k2)) schnitte.set(k2, SCHNITT[o.file ? 'hemd' : name](lose(FF.raw(quelle(name, o.file || 'anzug'), name, lod), mir), S));
+  const S = teil[teil.length - 1], mir = name === 'stiefel' && S === 'L', k2 = name + lod + mir, D = quelle(name, o.file || 'anzug'), weit = (FF.meta(D, name) || {}).uv || 0; if (!schnitte.has(k2)) schnitte.set(k2, SCHNITT[o.file ? 'hemd' : name](lose(FF.raw(D, name, lod), mir, weit || 1), S));
   const A = schnitte.get(k2)[o.binde ? 'binde' + S : teil], n = A.length / ST, B = BIND[teil], p = new Float32Array(n * 3), q = new Float32Array(n * 3), uv = new Float32Array(n * 2), w = new Float32Array(n).fill(1), col = o.c === undefined ? null : new Float32Array(n * 4), f = bahn(teil); if (col) _c.set(o.c);
   const I = { R: B.R, t: [0, 0, 0] };
   for (let t = 0; t < n; t += 3) {
     const m = A[t * ST] + A[(t + 1) * ST] + A[(t + 2) * ST], U = []; let nx = 0, ny = 0, nz = 0;
     for (let k = 0; k < 3; k++) {
       const i = t + k, a = i * ST; p.set(her(B, A[a], A[a + 1], A[a + 2]), i * 3); q.set(her(I, A[a + 3], A[a + 4], A[a + 5]), i * 3); nx += A[a + 3]; ny += A[a + 4]; nz += A[a + 5];
-      if (col) { const h = 1 + 0.35 * (o.w ?? 1) * A[a + 6]; col[i * 4] = min(1, _c.r * h); col[i * 4 + 1] = min(1, _c.g * h); col[i * 4 + 2] = min(1, _c.b * h); col[i * 4 + 3] = o.r ?? 0.86; } else U.push(f(A[a], A[a + 1], A[a + 2], m));
+      if (col) { const h = 1 + 0.35 * (o.w ?? 1) * A[a + 6]; col[i * 4] = min(1, _c.r * h); col[i * 4 + 1] = min(1, _c.g * h); col[i * 4 + 2] = min(1, _c.b * h); col[i * 4 + 3] = o.r ?? 0.86; } else if (weit) { uv[i * 2] = A[a + 7]; uv[i * 2 + 1] = A[a + 8]; } else U.push(f(A[a], A[a + 1], A[a + 2], m));
     }
-    if (col) { const ax = abs(nx), ay = abs(ny), az = abs(nz); for (let k = 0; k < 3; k++) { const i = t + k; uv[i * 2] = (ax > ay && ax > az ? p[i * 3 + 2] : p[i * 3]) / 0.28; uv[i * 2 + 1] = (ay >= ax && ay >= az ? p[i * 3 + 2] : p[i * 3 + 1]) / 0.28; } } else {
+    if (col) { const ax = abs(nx), ay = abs(ny), az = abs(nz); for (let k = 0; k < 3; k++) { const i = t + k; uv[i * 2] = (ax > ay && ax > az ? p[i * 3 + 2] : p[i * 3]) / 0.28; uv[i * 2 + 1] = (ay >= ax && ay >= az ? p[i * 3 + 2] : p[i * 3 + 1]) / 0.28; } } else if (!weit) {
       const r = U[0][2], mx = max(U[0][0], U[1][0], U[2][0]); for (let k = 0; k < 3; k++) { let u = U[k][0]; while (mx - u > r * 0.5) u += r; uv[(t + k) * 2] = u; uv[(t + k) * 2 + 1] = U[k][1]; } }   // eine Bahn schließt sich nach r Kacheln
   }
   if (o.file) for (let i = 0; i < n; i++) w[i] = A[i * ST + 6];   // Oberteile werden erst danach bemalt (zombiekoerper.js teil): Abnutzung mitgeben, die Bindung kommt dort dazu

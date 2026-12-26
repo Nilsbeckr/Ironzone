@@ -13,7 +13,7 @@ float amRand( vec2 uv ) { vec2 r = smoothstep( vec2( 0.5 ), vec2( 0.43, 0.45 ), 
 vec4 spiegelbild( vec3 p, vec3 r, float zufall ) {
   float tv = 0.0, t = 0.12 + 0.2 * zufall;
   for ( int i = 0; i < 20; i ++ ) {
-    vec4 q = imVorigen( p + r * t ); if ( q.w < 0.5 ) break; float z = textureLod( uAO, q.xy, 0.0 ).b, d = q.z - z;
+    vec4 q = imVorigen( p + r * t ); if ( q.w < 0.5 ) break; vec2 za = textureLod( uAO, q.xy, 0.0 ).ba; float z = za.y > 0.9 ? za.x : 0.0, d = q.z - z;   // unter 0.9: hinter der Ego-Waffe
     if ( z > 0.0 && d > 0.0 && d < 0.15 + ( t - tv ) * 1.4 ) {
       for ( int k = 0; k < 5; k ++ ) { float m = ( tv + t ) * 0.5; vec4 h = imVorigen( p + r * m ); float y = textureLod( uAO, h.xy, 0.0 ).b; if ( y > 0.0 && h.z > y ) { t = m; q = h; } else tv = m; }
       return vec4( min( textureLod( uVorBild, krumm( q.xy, uLinse ), 0.0 ).rgb, vec3( 60.0 ) ), amRand( q.xy ) * smoothstep( 160.0, 110.0, t ) );

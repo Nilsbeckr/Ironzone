@@ -28,6 +28,20 @@ def schreibe(ordner, name, teile):
     with open(os.path.join(z, 'index.js'), 'w') as f: f.write('// Erzeugt von tools/formen.py: Name -> Prüfsumme (hält den Browser-Cache aktuell)\nexport default ' + json.dumps(alle) + ';\n')
     print(f'{name}.bin {(len(k) + len(daten)) // 1024} KB', {t: tuple(kopf[t][s]['t'] for s in ('hi', 'lo') if s in kopf[t]) for t in kopf})
 
+def lese(ordner, name):
+    """fertige Formen wieder einlesen: {Teil: {'hi': (p, n, t, uv, w), 'lo': …, 'm': …}} – z. B. um einzelne Teile einer Datei zu ersetzen"""
+    b = open(os.path.join(ZIEL[ordner], name + '.bin'), 'rb').read(); k, = struct.unpack_from('<I', b, 0); kopf = json.loads(b[4:4 + k]); aus = {}
+    for teil, st in kopf.items():
+        aus[teil] = {}
+        for s, h in st.items():
+            if s == 'm': aus[teil]['m'] = h; continue
+            n, o0 = h['n'], 4 + k; o = o0 + h['o']; p = np.frombuffer(b, '<u2', n * 3, o).reshape(-1, 3) * h['s'] + h['lo']; o += n * 6; q = np.frombuffer(b, '<i2', n * 2, o).reshape(-1, 2) / 32767.0; o += n * 4; x, y = q.T; z = 1 - np.abs(x) - np.abs(y)
+            x, y = np.where(z < 0, (1 - np.abs(y)) * np.where(x < 0, -1, 1), x), np.where(z < 0, (1 - np.abs(x)) * np.where(y < 0, -1, 1), y); N = np.stack([x, y, z], 1); N /= np.maximum(1e-9, np.linalg.norm(N, axis=1, keepdims=True)); gross = n > 65535
+            t = np.frombuffer(b, '<u4' if gross else '<u2', h['t'] * 3, o).reshape(-1, 3).astype(np.int64); o += h['t'] * (12 if gross else 6); w = np.frombuffer(b, 'u1', n, o) / 255.0; o += n; uv = None
+            if h.get('uv'): o += (4 - (o - o0) % 4) % 4; uv = np.frombuffer(b, '<u2', n * 2, o).reshape(-1, 2) / 65535.0
+            aus[teil][s] = (p, N, t, uv, w)
+    return aus
+
 def ecken(tp, tuv, tn=None):
     """Dreiecksecken (T,3,…) zu gemeinsamen Punkten verschmelzen, getrennt an Nähten der Abwicklung"""
     q = np.concatenate([np.round(tp.reshape(-1, 3), 3), np.round(tuv.reshape(-1, 2), 5)], 1); _, i, inv = np.unique(q, axis=0, return_index=True, return_inverse=True)

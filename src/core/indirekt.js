@@ -194,8 +194,8 @@ ${ORT_GLSL}
 ${LESEN}
 float tf( vec2 uv ) { return textureLod( uTief, uv, 0.0 ).r; }
 void main() {
-  float z = tf( vUv ); if ( z < 0.0 || z > 135.0 ) { aus = vec4( 0.0 ); aus1 = vec4( 0.0, 0.0, 0.0, max( z, 0.0 ) ); return; }
-  vec3 p = ort( vUv, z ); vec2 px = uGr.zw; float zl = tf( vUv - vec2( px.x, 0.0 ) ), zr = tf( vUv + vec2( px.x, 0.0 ) ), zu = tf( vUv - vec2( 0.0, px.y ) ), zo = tf( vUv + vec2( 0.0, px.y ) );
+  float z = tf( vUv ); if ( z < -9000.0 || z > 135.0 ) { aus = vec4( 0.0 ); aus1 = vec4( 0.0, 0.0, 0.0, max( z, 0.0 ) ); return; } z = abs( z );   // negativ: Fläche hinter der Ego-Waffe (bild.js, TIEFE)
+  vec3 p = ort( vUv, z ); vec2 px = uGr.zw; float zl = abs( tf( vUv - vec2( px.x, 0.0 ) ) ), zr = abs( tf( vUv + vec2( px.x, 0.0 ) ) ), zu = abs( tf( vUv - vec2( 0.0, px.y ) ) ), zo = abs( tf( vUv + vec2( 0.0, px.y ) ) );
   vec3 dx = abs( zl - z ) < abs( zr - z ) ? p - ort( vUv - vec2( px.x, 0.0 ), zl ) : ort( vUv + vec2( px.x, 0.0 ), zr ) - p, dy = abs( zu - z ) < abs( zo - z ) ? p - ort( vUv - vec2( 0.0, px.y ), zu ) : ort( vUv + vec2( 0.0, px.y ), zo ) - p;
   vec3 n = mat3( uZuWelt ) * normalize( cross( dx, dy ) ), w = ( uZuWelt * vec4( p, 1.0 ) ).xyz; float r1 = ign( gl_FragCoord.xy, mod( uNr, 64.0 ) ), r2 = ign( gl_FragCoord.yx + 31.0, mod( uNr, 61.0 ) );
   vec3 t = normalize( abs( n.y ) < 0.8 ? cross( n, vec3( 0.0, 1.0, 0.0 ) ) : cross( n, vec3( 1.0, 0.0, 0.0 ) ) ), R0; mat3 R1; float g = licht( w, n, normalize( uZuWelt[ 3 ].xyz - w ), ( t * ( r1 - 0.5 ) + cross( n, t ) * ( r2 - 0.5 ) ) * 0.44, R0, R1 );

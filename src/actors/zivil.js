@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CAMO, GEAR, GEARCOL, HAND_POSES, FF, assemble } from './body.js';
 import { woundify } from './wounds.js';
 import { gesicht, STRAEHNEN } from './gesicht.js';
+import { AUSR } from './ausruestung.js';
 import { clothNormal } from '../core/camo.js';
 import { makeRng } from '../core/utils.js';
 import { einmal, alsTex, leinwand, relief, fleck, rundum } from './zombiekoerper.js';
@@ -63,18 +64,18 @@ const kits = new Map();
 export function figurKit({ figur, v = 0 }) {
   v %= FIGUREN[figur].length; const key = figur + v; if (kits.has(key)) return kits.get(key);
   const F = FIGUREN[figur][v], K = 0x1d1e1d, C = F.uniform === undefined ? null : GEARCOL[F.uniform % 2], haut = gesicht(F.ton, { haar: F.haar ? HAARE[F.haar[1]] : undefined, kopfhaar: F.haar ? 1.5 : 1, bart: F.bart ? 1.2 : F.glatt ? 0.25 : 1 }), hand = HAND(F.ton), kit = {}, W = { weich: 1 }, uni = F.uniform !== undefined, hf = F.haar && HAARE[F.haar[1]];
-  const g = (file, name, c, r = 0.88, o = {}) => [GEAR, file, name, { c, r, ...o }], strang = (n, o = {}) => [STRAEHNEN(), 'frisur', n + F.ton, { uv: 'eigen', c: hf, r: 0.6, w: 4.2, nah: true, ...o }];
+  const g = (file, name, c, r = 0.88, o = {}) => [GEAR, file, name, { c, r, ...o }], a = (name, o = {}) => uni && [AUSR(F.uniform), 'ausr', name, { uv: 'eigen', ...o }], strang = (n, o = {}) => [STRAEHNEN(), 'frisur', n + F.ton, { uv: 'eigen', c: hf, r: 0.6, w: 4.2, nah: true, ...o }];
   const oben = uni && F.weste ? CAMO(F.uniform, false) : STOFF(F.oben), unten = uni && F.weste ? CAMO(F.uniform, true) : STOFF(F.hose), sak = F.jacke && STOFF(F.jacke, 0.86, 0.35), hemd = (t, w = 1) => [uni ? [oben, 'anzug', F.weste ? 'jacke' : 'dienst', { teil: t }] : !(sak && t.startsWith('arm')) && [oben, 'hemden', sak && t === 'chest' ? 'einsatz' : 'oberhemd', { teil: t, weich: w }], sak && [sak, 'hemden', 'sakko', { teil: t, weich: w }]];
   const beine = uni ? 'hose' : 'hoseZ';
-  kit.hips = assemble([[unten, 'anzug', beine, { teil: 'hips' }], ...(uni ? [g('glieder', 'koppel', C.belt, 0.88, W), F.weste && g('glieder', 'koppelzeug', C.pouch), g('glieder', 'schloss', 0x26272a, 0.5)] : [g('zivil', 'guertel', F.schuh, 0.62, W), g('zivil', 'schnalle', 0x8f8a7c, 0.35, W)])]);
+  kit.hips = assemble([[unten, 'anzug', beine, { teil: 'hips' }], ...(uni ? F.weste ? [a('koppel', W)] : [g('glieder', 'koppel', C.belt, 0.88, W), g('glieder', 'schloss', 0x26272a, 0.5)] : [g('zivil', 'guertel', F.schuh, 0.62, W), g('zivil', 'schnalle', 0x8f8a7c, 0.35, W)])]);
   kit.chest = assemble([...hemd('chest'), uni && [oben, 'anzug', 'kragen', { teil: 'chest' }], !uni && [oben, 'stoff', 'kragenH', { uv: 'zyl', rep: 2, ...KRAGEN }], sak && [sak, 'stoff', 'kragenS', { uv: 'zyl', rep: 2, ...KRAGEN }], F.krawatte && g('hemden', 'krawatte', F.krawatte, 0.62, KRAGEN),
-    ...(F.weste ? [g('rumpf', 'weste', C.vest), g('rumpf', 'taschen', C.pouch), g('rumpf', 'magazine', 0x2b2c2b, 0.55), g('rumpf', 'gurte', C.strap), g('rumpf', 'schnallen', K, 0.5)] : [])]);
+    F.weste && a('weste')]);
   const kopf = [[haut, 'haupt', (F.weste ? 'k' : 'z') + F.ton, { uv: 'eigen', weich: 1 }], F.haar && strang(F.haar[0]), F.bart && strang(F.bart, W), F.brille && g('zivil', F.brille, 0x1a1a1b, 0.4), F.brille === 'sonnen' && g('zivil', 'sonnenG', 0x0c0d0f, 0.08, { w: 0 })];
   const huete = F.kopf ? [g('zivil', F.kopf[0], F.kopf[1], 0.95, { w: 0.5 }), F.kopf[0] === 'barett' && g('zivil', 'abzeichen', 0x9b8647, 0.35)] : [];
   kit.head = assemble(kopf); kit.helmet = assemble(huete); kit.headAll = assemble([...kopf, ...huete]);
   for (const s of [-1, 1]) {
     const S = s < 0 ? 'L' : 'R', mir = s < 0;
-    kit['thigh' + S] = assemble([[unten, 'anzug', beine, { teil: 'thigh' + S }], uni && !mir && g('glieder', 'holster', K, 0.7), uni && !mir && g('glieder', 'holpist', 0x2a2b2d, 0.45), uni && !mir && g('glieder', 'holriemen', C.strap, 0.88, W)]);
+    kit['thigh' + S] = assemble([[unten, 'anzug', beine, { teil: 'thigh' + S }], !mir && a('holster'), !mir && a('holriemen', W)]);
     kit['arm' + S] = assemble(hemd('arm' + S)); kit['fore' + S] = assemble(hemd('fore' + S));
     for (const [pose, form] of HAND_POSES[S]) { const w = FF.meta('hand', form).w, o = { mz: mir, d: [-w[0] / 1000, -w[1] / 1000, (mir ? 1 : -1) * w[2] / 1000] }; kit['hand' + S + pose] = F.weste ? assemble([g('hand', form, C.glove, 0.86, o), g('hand', form + 'S', K, 0.62, o)]) : assemble([[hand, 'hand', form + 'H', o], g('hand', form + 'N', [0xc79a86, 0xb98a70, 0x8a6250, 0xbf9280, 0xcfa28e, 0xd8a896, 0x9c7259][F.ton], 0.42, { ...o, nah: true })]); }
     kit['hand' + S] = kit['hand' + S + 'locker'];

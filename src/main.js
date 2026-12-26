@@ -644,7 +644,7 @@ function step(dt) {
 }
 function setupPost() {
   if (!G.scene) return;
-  post.setup(G.settings.quality, G.scene, camera, () => (G.killcam && G.killcam.active && G.running ? { scene: G.killcam.scene, cam: G.killcam.cam } : G.player && G.player.s.alive && G.player.vmRoot.visible && G.running ? { scene: G.player.vmScene, cam: G.player.vmCam, ego: true } : null));
+  post.setup(G.settings.quality, G.scene, camera, () => (G.killcam && G.killcam.active && G.running ? { scene: G.killcam.scene, cam: G.killcam.cam } : G.player && G.player.s.alive && G.player.vmRoot.visible && G.running ? { scene: G.player.vmScene, cam: G.player.vmCam, ego: true, halt: G.player.vm.gun } : null));
   bildLook();
 }
 /** Kameralook (Einstellungen): 0 klares Bild, 1 dezent, 2 Körperkamera (Weitwinkel, blasse Farben, ausbrennende Lichter, dunkle Bildecken). Nachts kühler, weniger gesättigt, stärkere Vignette */
@@ -654,7 +654,7 @@ const LOOK = [
   { woelbung: 0.75, wisch: 1 / 75, leuchten: 0.08, kam: [1, 0.02, 0.0085, 1], vig: 0.12, mitte: -1.35, lokal: [0.16, 0.06], kurve: [1.95, 1.5] }];
 function bildLook() {
   const g = post.grade; if (!g) return; const u = g.material.uniforms, L = LOOK[G.settings.kamera ?? 2] || LOOK[2], n = G.night; post.woelbung = L.woelbung; post.wisch = L.wisch; post.leuchten = L.leuchten; u.uKam.value.set(...L.kam); u.uMitte.value = L.mitte;
-  if (n) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34 + L.vig; u.uKurve.value.set(1.2, 1.16); u.uBlende.value.set(-0.7, 0.45); u.uLokal.value.set(0, 0, 0.9, 1.6); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24 + L.vig; u.uKurve.value.set(...L.kurve); u.uBlende.value.set(-1.8, 4.6); u.uLokal.value.set(L.lokal[0], L.lokal[1], 0.9, 1.6); }
+  if (n) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34 + L.vig; u.uKurve.value.set(1.2, 1.16); u.uBlende.value.set(-1.0, 0.15); u.uLokal.value.set(0, 0, 0.9, 1.6); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24 + L.vig; u.uKurve.value.set(...L.kurve); u.uBlende.value.set(-1.8, 4.6); u.uLokal.value.set(L.lokal[0], L.lokal[1], 0.9, 1.6); }
 }
 function render(dt) {
   // Startbildschirm: 3D-Waffenschau hinter dem Menü

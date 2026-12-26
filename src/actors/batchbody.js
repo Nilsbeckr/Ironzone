@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { weld } from '../core/weld.js';
 import { GELENKE, PUNKT, BIND } from './bindung.js';
-import { KNOCHEN, NR, EIGEN, gebunden, bindung } from './haut.js';
+import { KNOCHEN, NR, EIGEN, ZEHEN, gebunden, bindung } from './haut.js';
 import { woundify } from './wounds.js';
 import { bewegtStoff } from '../core/geteilt.js';
 
@@ -63,7 +63,7 @@ function ohneDrehung(M, p, c, o, a, P) {
 class Skelett extends THREE.Skeleton {
   /** teile = [Gruppe, Name, Nummer] */
   constructor(teile, n, root, extras) {
-    super(new Array(n).fill(DUMMY), new Array(n).fill(ID)); this.teile = teile; this.root = root; this.extras = extras; this.da = new Uint8Array(n); this.ruht = 0;   // 1 = noch einmal rechnen, dann 2 = Lage bleibt (liegender Körper)
+    super(new Array(n).fill(DUMMY), new Array(n).fill(ID)); this.teile = teile; this.root = root; this.extras = extras; this.da = new Uint8Array(n); this.zehen = teile.filter((t) => ZEHEN[t[1]]); this.ruht = 0;   // 1 = noch einmal rechnen, dann 2 = Lage bleibt (liegender Körper)
   }
   update() {
     if (this.ruht === 2) return; if (this.ruht) this.ruht = 2;
@@ -81,6 +81,12 @@ class Skelett extends THREE.Skeleton {
       const X = P[0], Y = P[1], Z = P[2], jx = ((M[u] + M[v]) * X + (M[u + 4] + M[v + 4]) * Y + (M[u + 8] + M[v + 8]) * Z + M[u + 12] + M[v + 12]) / 2, jy = ((M[u + 1] + M[v + 1]) * X + (M[u + 5] + M[v + 5]) * Y + (M[u + 9] + M[v + 9]) * Z + M[u + 13] + M[v + 13]) / 2, jz = ((M[u + 2] + M[v + 2]) * X + (M[u + 6] + M[v + 6]) * Y + (M[u + 10] + M[v + 10]) * Z + M[u + 14] + M[v + 14]) / 2;
       const a = (1 - 2 * (y * y + z * z)) * f, b = 2 * (x * y - z * w) * f, cc = 2 * (x * z + y * w) * f, d = 2 * (x * y + z * w) * f, e = (1 - 2 * (x * x + z * z)) * f, g = 2 * (y * z - x * w) * f, h = 2 * (x * z - y * w) * f, i = 2 * (y * z + x * w) * f, j = (1 - 2 * (x * x + y * y)) * f;
       M[o] = a; M[o + 1] = d; M[o + 2] = h; M[o + 3] = 0; M[o + 4] = b; M[o + 5] = e; M[o + 6] = i; M[o + 7] = 0; M[o + 8] = cc; M[o + 9] = g; M[o + 10] = j; M[o + 11] = 0; M[o + 12] = jx - a * X - b * Y - cc * Z; M[o + 13] = jy - d * X - e * Y - g * Z; M[o + 14] = jz - h * X - i * Y - j * Z; M[o + 15] = 1;
+    }
+    for (const [g, name, b] of this.zehen) {   // Zehen: Lage des Fußes, am Ballen um den Winkel w gebogen
+      const [z, P, A] = ZEHEN[name], w = da[b] === 1 ? g.userData.zehe || 0 : 0, u = b * 16, o = z * 16; if (!w) { M.copyWithin(o, u, u + 16); M[o + 3] = 0; continue; }
+      const s = Math.sin(w), k = 1 - Math.cos(w), x = A[0], y = A[1], q = A[2], r0 = 1 - k * (y * y + q * q), r1 = k * x * y - s * q, r2 = k * x * q + s * y, r3 = k * x * y + s * q, r4 = 1 - k * (x * x + q * q), r5 = k * y * q - s * x, r6 = k * x * q - s * y, r7 = k * y * q + s * x, r8 = 1 - k * (x * x + y * y);
+      const tx = P[0] - r0 * P[0] - r1 * P[1] - r2 * P[2], ty = P[1] - r3 * P[0] - r4 * P[1] - r5 * P[2], tz = P[2] - r6 * P[0] - r7 * P[1] - r8 * P[2];
+      for (let i = 0; i < 3; i++) { const a = M[u + i], e = M[u + 4 + i], c = M[u + 8 + i]; M[o + i] = a * r0 + e * r3 + c * r6; M[o + 4 + i] = a * r1 + e * r4 + c * r7; M[o + 8 + i] = a * r2 + e * r5 + c * r8; M[o + 12 + i] = a * tx + e * ty + c * tz + M[u + 12 + i]; } M[o + 3] = 0; M[o + 7] = M[o + 11] = 0; M[o + 15] = 1;
     }
     // Wundhöhlen und -ränder liegen auf der verformten Haut, nicht auf dem starren Teil
     for (const e of this.extras) { if (da[e.b] !== 1) continue; const E = _b.elements; E.fill(0); for (let k = 0; k < 3; k++) { const w = e.W[k] / 255, o = e.I[k] * 16; if (w > 0) for (let i = 0; i < 16; i++) E[i] += M[o + i] * w; } e.o.matrixWorld.multiplyMatrices(_b, e.M); }

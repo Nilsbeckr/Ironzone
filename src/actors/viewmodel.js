@@ -12,7 +12,7 @@ import { aermelstoff } from './handstoff.js';
 import { Hand, gloveMaterials, rightFrame, leftFrame, frameQuat, foreArm, layFore, haltung } from './hands.js';
 import { formPiece, HAND_Y } from './body.js';
 import { caseMesh, CAL, ejectState, spin } from '../combat/casings.js';
-import { RETICLES, reticleMesh } from '../combat/guns/sights.js';
+import { RETICLES, reticleMesh, GLASLICHT } from '../combat/guns/sights.js';
 import { stelleZweibein } from '../combat/guns/rifles.js';
 import { Flash, flashKind } from '../combat/muzzle.js';
 import { posenwerte, plan, spiele, revolver, patrone, rohr } from './nachladen.js';
@@ -133,8 +133,8 @@ export class ViewModel {
     this.root = new THREE.Group(); this.scene.add(this.root);
     this.ret = reticleMesh(); this.scene.add(this.ret); this.retKind = null;
     this.pivot = new THREE.Group(); this.root.add(this.pivot);
-    const camo = camoTexture(player.s.look ?? player.s.team, false, 3, true).clone(); camo.repeat.set(1, 1); camo.needsUpdate = true;   // Ärmel im Tarnmuster des Spielers (Battle Royale: ohne Teamfarbe)
-    camo.anisotropy = 8; this.sleeve = aermelstoff(camo);
+    const camo = camoTexture(player.s.look ?? player.s.team, false, true);   // Ärmel im Tarnmuster des Spielers (Battle Royale: ohne Teamfarbe)
+    this.sleeve = aermelstoff(camo);
     this.arms = { r: this.makeArm(1), l: this.makeArm(-1) };
     this.posS = new Spring(380, 26); this.rotS = new Spring(300, 21);
     // schneller Stoß (in wenigen Hundertstelsekunden am weitesten hinten/oben), darüber die langsame Körperbewegung von posS/rotS
@@ -369,7 +369,8 @@ export class ViewModel {
       // Umgebungslicht und Spiegelungen aus dem Himmel der Karte, in die Blickrichtung gedreht
       if (this.scene.environment !== A.envMap) { this.scene.environment = A.envMap; this.scene.environmentIntensity = G.scene.environmentIntensity * 0.9; this.hemi.intensity = 0; this.fill.intensity = 0.42; this.fill.color.set(0xf1f2f4); this.fill.position.set(-0.8, 0.9, 1.2); }   // leichte Aufhellung von der Kameraseite: die Waffe bleibt lesbar
       _e2.setFromQuaternion(G.camera.quaternion, 'YXZ'); this.scene.environmentRotation.set(-_e2.x, -_e2.y, -_e2.z, 'YXZ');
-      if (G.night) { this.fill.intensity = 0.05; const F = G.flashlight; this.spill.intensity = F ? F.k * 0.3 : 0; }   // nachts keine Aufhellung, nur das zurückgeworfene Lampenlicht
+      if (G.night) { this.fill.intensity = 0.05; const F = G.flashlight; this.spill.intensity = F ? F.k * F.adapt * (0.035 + 0.6 / (1 + (F.weit / 1.7) ** 2)) : 0; }   // nachts keine Aufhellung, nur das zurückgeworfene Lampenlicht: vor einer nahen Wand viel, ins Freie fast nichts
+      GLASLICHT.setScalar(G.night ? 0.02 : 1);
     }
     // --- Federn: Mausträgheit, Landung, Rückstoß
     const tr = 0.0042 * (1 - s.adsT * 0.6) * (1 - 0.35 * (G.settings.kamera ?? 2)); this.lagS.v.y += -Input.mouse.dx * tr; this.lagS.v.x += -Input.mouse.dy * tr;   // mit der Körperkamera führt die Waffe, statt nachzuhängen (player.js, _nachziehen)

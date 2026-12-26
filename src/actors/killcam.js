@@ -75,7 +75,7 @@ export class Killcam {
   }
 
   _arms(g, k) {
-    const ud = g.userData, camo = camoTexture(k.look ?? k.team, false, 3, true).clone(); camo.repeat.set(1, 1); camo.needsUpdate = true;
+    const ud = g.userData, camo = camoTexture(k.look ?? k.team, false, true);
     const sleeve = aermelstoff(camo);
     if (!this.gloveM) this.gloveM = gloveMaterials();
     const model = ud.model;

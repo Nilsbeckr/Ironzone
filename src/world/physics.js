@@ -117,7 +117,8 @@ export class PhysicsWorld {
     return this.addPrism(pts, y0, y0 + sy, mat, opts);
   }
 
-  /** Rampe: rechteckiger Grundriss, Oberseite steigt entlang lokaler +z von hLow auf hHigh. */
+  /** Rampe: rechteckiger Grundriss, Oberseite steigt entlang lokaler +z von hLow auf hHigh.
+   *  opts.tritt = { n, vor, ab }: sichtbar ist eine Treppe mit n Stufen (vor: Stufe am unteren Ende in Stufenlängen, ab: Tritt gegenüber i/n der Höhe) – die Füße stehen auf den Stufen (fussHoehe), gelaufen wird auf der Rampe */
   addRamp(cx, y0, cz, sx, sz, yaw, hLow, hHigh, mat = MAT.concrete, opts = {}) {
     const c = Math.cos(yaw), s = Math.sin(yaw), hx = sx / 2, hz = sz / 2;
     const pts = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([x, z]) => [cx + x * c + z * s, cz - x * s + z * c]);
@@ -125,7 +126,8 @@ export class PhysicsWorld {
     const slope = (hHigh - hLow) / sz;
     const a = slope * s, b = slope * c;
     const cc = y0 + (hLow + hHigh) / 2 - a * cx - b * cz;
-    return this.addPrism(pts, y0, { a, b, c: cc }, mat, opts);
+    const col = this.addPrism(pts, y0, { a, b, c: cc }, mat, opts); if (opts.tritt) { const { n, vor, ab } = opts.tritt; col.tritt = { a: s / sz * n, b: c / sz * n, c: (0.5 - (cx * s + cz * c) / sz) * n + vor, n, y: y0 + ab, h: hHigh / n }; }
+    return col;
   }
 
   addCyl(x, y0, z, r, h, mat = MAT.wood, opts = {}) {
@@ -199,6 +201,18 @@ export class PhysicsWorld {
       if (!c.solid) return;
       if (!this.insideFoot(c, x, z, margin)) return;
       const t = this.topAt(c, x, z);
+      if (t <= maxY && t > g) g = t;
+    });
+    return g;
+  }
+
+  /** Boden unter einem Fuß: wie groundHeight, aber ohne Rand um die Kanten und mit den sichtbaren Stufen von Treppen */
+  fussHoehe(x, z, maxY) {
+    let g = this.heightAt(x, z);
+    this.stamp++;
+    this._cellsAABB(x, z, x, z, (c) => {
+      if (!c.solid || !this.insideFoot(c, x, z, 0.004)) return;
+      let t = this.topAt(c, x, z); const q = c.tritt; if (q) { const i = Math.floor(x * q.a + z * q.b + q.c); if (i < 1) return; t = q.y + Math.min(i, q.n) * q.h; }
       if (t <= maxY && t > g) g = t;
     });
     return g;

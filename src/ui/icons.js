@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { platzhalter } from '../core/schatten.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildAttachment, buildGunModel, buildGrenadeModel } from '../combat/guns/index.js';
+import { GLASLICHT } from '../combat/guns/sights.js';
 import { WEAPONS } from '../combat/weapons.js';
 import { attKey, hasAtt } from '../combat/attachments.js';
 
@@ -45,7 +46,7 @@ function shoot(id, g, sicht = null) {   // sicht: [Drehung, Neigung, Breite, Hö
   if (w / h > aspect) h = w / aspect; else w = h * aspect;
   cam.left = ctr.x - w / 2; cam.right = ctr.x + w / 2; cam.top = ctr.y + h / 2; cam.bottom = ctr.y - h / 2;
   cam.updateProjectionMatrix();
-  r.clear(); r.render(scene, cam);
+  const gl = GLASLICHT.r; GLASLICHT.setScalar(1); r.clear(); r.render(scene, cam); GLASLICHT.setScalar(gl);   // Visierglas nachts gedimmt: im Bild nicht
   const url = canvas.toDataURL('image/png');
   scene.remove(pivot);
   pivot.traverse((o) => { if (o.geometry) o.geometry.dispose(); });

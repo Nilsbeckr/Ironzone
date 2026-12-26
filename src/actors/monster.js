@@ -216,7 +216,7 @@ export class Monster {
     const bx = this.pos.x, bz = this.pos.z;
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
     G.world.pushOut(this.pos, 0.6, 2.0, 0.6);
-    if (dt > 0) { this.vel.x = (this.pos.x - bx) / dt; this.vel.z = (this.pos.z - bz) / dt; }
+    if (dt > 0) { const v0 = Math.hypot(this.vel.x, this.vel.z), x = (this.pos.x - bx) / dt, z = (this.pos.z - bz) / dt, l = Math.hypot(x, z), k = l > v0 ? v0 / (l || 1) : 1; this.vel.x = x * k; this.vel.z = z * k; }   // aus einem Hindernis geschoben werden gibt keinen Schwung
     const B = G.map.bounds; this.pos.x = clamp(this.pos.x, B.minX, B.maxX); this.pos.z = clamp(this.pos.z, B.minZ, B.maxZ);
     this.pos.y = G.world.groundHeight(this.pos.x, this.pos.z, this.pos.y + 1.2);
     // Spieler wegschieben (der Körper ist groß)

@@ -5,6 +5,7 @@ import { buildGunModel } from '../combat/guns/index.js';
 import { WEAPONS } from '../combat/weapons.js';
 import { AMMO } from '../combat/ballistics.js';
 import { effDef, attKey } from '../combat/attachments.js';
+import { GLASLICHT } from '../combat/guns/sights.js';
 
 // Startbildschirm: dunkles Studio mit Drehteller, die detaillierten Waffenmodelle wechseln sich ab (Überblendung),
 // Staub schwebt im Scheinwerferlicht, die Kamera kreist langsam. Rendert in den Hauptcanvas hinter dem Menü.
@@ -71,7 +72,7 @@ export class Showcase {
   bare(id) { this.bares = this.bares || {}; return this.bares[id] || (this.bares[id] = buildGunModel(WEAPONS[id].mesh || WEAPONS[id].model, false)); }
 
   render(dt) {
-    this.t += dt;
+    this.t += dt; GLASLICHT.setScalar(1);   // Visierglas hell, auch nach einer Nachtkarte
     if (this.t > HOLD && !this.hold) { this.t = 0; this.next(); }
     // Überblenden: am Anfang aus der Tiefe einschweben, am Ende abtauchen
     const a = Math.min(1, this.t / 0.6), b = this.hold ? 1 : Math.min(1, (HOLD - this.t) / 0.5), e = Math.min(a, b);

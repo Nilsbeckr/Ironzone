@@ -73,7 +73,10 @@ for b in range(bilder):
         w = x - start; k = nn * np.einsum('ij,ij->i', w, nn)[:, None]; w = w - k; l = np.linalg.norm(w, axis=1); x = start + k + w * np.minimum(1, V['gleit'] / np.maximum(l, 1e-6))[:, None]   # Reibung: der Stoff rutscht nur wenig über den Körper
         x = x + (start - x) * halt
     v = (x - alt) / dt
-wild = np.linalg.norm(x - ruhe, axis=1) > 45; x[wild] = ruhe[wild]; tief = np.einsum('ij,ij->i', x - ruhe, nn); L0, L1 = (np.linalg.norm(P[paare[:, 0]] - P[paare[:, 1]], axis=1) for P in (ruhe, x)); fr = fest[paare].max(1) < 0.05
+wild = np.linalg.norm(x - ruhe, axis=1) > 45; x[wild] = ruhe[wild]
+for _ in range(6):   # einzelne ausgerissene Maschen zwischen ihre Nachbarn zurückholen
+    m = np.zeros_like(x); z = np.zeros(n); [np.add.at(m, paare[:, k], x[paare[:, 1 - k]]) for k in (0, 1)]; z = np.bincount(paare.ravel(), minlength=n); m /= np.maximum(z, 1)[:, None]; k = np.linalg.norm(x - m, axis=1) > 0.42 * h; x[k] = m[k]
+tief = np.einsum('ij,ij->i', x - ruhe, nn); L0, L1 = (np.linalg.norm(P[paare[:, 0]] - P[paare[:, 1]], axis=1) for P in (ruhe, x)); fr = fest[paare].max(1) < 0.05
 sag('Kanten länger um', round(float((L1[fr].sum() / L0[fr].sum() - 1) * 100), 1), '% Falten Mittel', round(float(np.abs(tief).mean()), 1), 'größte', round(float(tief.max()), 1), round(float(tief.min()), 1))
 # verfeinern (Punkte der Ruheform laufen mit), Nähte und Öffnungen auftragen
 def fein(P, q):
@@ -105,7 +108,8 @@ if K['tief']:   # Saum: Rand 1. umlegen (Dicke des Stoffs) – ein Streifen nach
                     if v not in neu: neu[v] = len(X) + len(Z); Z.append(X[v] - N[v] * K['tief']); ZL.append(L[v])
                 TT += [[b, a, neu[a]], [b, neu[a], neu[b]]]
     X = np.concatenate([X, np.array(Z)]); L = np.concatenate([L, np.array(ZL)]); T = np.concatenate([T, np.array(TT)])
-k = (L[T, 3] > 0).all(1); T = T[~k]; u, inv = np.unique(T, return_inverse=True); X, L, T = X[u], L[u], inv.reshape(-1, 3); sag('fein', len(T), 'Dreiecke')
+k = (L[T, 3] > 0).all(1) & ('ganz' not in V); T = T[~k];   # 'ganz': nichts wegschneiden (Unterlage für ausruestung.py)
+u, inv = np.unique(T, return_inverse=True); X, L, T = X[u], L[u], inv.reshape(-1, 3); sag('fein', len(T), 'Dreiecke')
 N = normalen(X, T)
 # Wölbung: Faltenrücken heller abgewetzt, Täler dunkler
 def woelbung(P, N, T, n=3):

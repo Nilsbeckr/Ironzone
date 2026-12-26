@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { bindung, gewichte, NR } from './haut.js';
 import { BIND, hin, dreh } from './bindung.js';
 import { wundflaeche } from './stumpf.js';
+import { clothNormal, gewebe } from '../core/camo.js';
 
 // Wunden: (1) Wundballistik – wie viel Energie ein Geschoss im Gewebe abgibt, Größe von Ein- und Austritt, Zerstörungsgrad am Kopf.
 // (2) Darstellung – jede Figur trägt bis zu 24 Wunden, gespeichert je Baugruppe (Rumpf, Kopf, Oberarm …), die im Shader auf Stoff, Haut und Ausrüstung
@@ -89,21 +90,39 @@ diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.35 + 0.03, wFray *
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.009, 0.007) * (0.55 + 0.9 * wNz(vWP * 420.0)), wFlesh * 0.85);   // Gewebe im Lochrand: dunkel, nicht leuchtend rot
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.010, 0.001, 0.001), min(wHole, 1.0));
 `;
+// Stoffe mit der Faltenkarte (camo.js clothNormal: RG Neigung, B Tal bis Rücken): Falten, Gewebe aus der Nähe, Schmutz nach dem Ort am Körper (vWP = Bindehaltung), Flaum im Streiflicht.
+// Ausrüstung (wGear) mit hoher Rauheit ist Nylon, mit niedriger Kunststoff oder Metall und bleibt glatt
+const FALTEN_FARBE = `
+vec2 stUv = vNormalMapUv; vec3 stK = texture2D(normalMap, stUv).rgb, stW = texture2D(tWebe, stUv * 15.0).rgb; float stG = texture2D(normalMap, stUv * 0.31 + 0.17, 2.5).b, stD = texture2D(normalMap, vWP.xy * vec2(1.7, 1.3) + vWP.z * 1.1, 1.5).b, stS = 1.0;
+#ifdef USE_COLOR_ALPHA
+ stS = smoothstep(0.66, 0.84, vColor.a);
+#endif
+{ float zug = mix(0.6, 1.15, smoothstep(0.42, 0.58, stG)) * stS, tal = (stK.b - 0.5) * zug; vec3 c = diffuseColor.rgb;
+  c *= 1.0 + (tal < 0.0 ? tal * 1.15 : tal * 0.45); c *= 1.0 + (stW.b - 0.42) * 0.55 * stS;
+  c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * 1.12, clamp(tal * 0.9, 0.0, 0.35));                 // Faltenrücken abgewetzt und ausgeblichen
+  float bein = smoothstep(-0.42, -0.95, vWP.y), knie = exp(-pow((vWP.y + 0.46) / 0.075, 2.0)) * smoothstep(0.03, -0.05, vWP.z), dreck = clamp((bein * 0.85 + knie * 0.75) * smoothstep(0.30, 0.62, stD + 0.18 * bein) + 0.22 * smoothstep(0.52, 0.72, stD), 0.0, 1.0);
+  c = mix(c, vec3(0.185, 0.150, 0.108) * (0.55 + 0.9 * stK.b), dreck * (wGear > 0.5 ? 0.42 : 0.55)); diffuseColor.rgb = c; }
+`, FALTEN_NORMALE = `
+ { vec2 q = (stK.xy * 2.0 - 1.0) * normalScale * mix(0.6, 1.15, smoothstep(0.42, 0.58, stG)) + (stW.xy * 2.0 - 1.0) * 0.42; normal = normalize(tbn * vec3(q, sqrt(max(0.04, 1.0 - dot(q, q)))));
+   float stF = 1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0); stF *= stF; diffuseColor.rgb *= 1.0 + 0.55 * stF * stF * stS; }
+`;
 /** Material um die Wunddarstellung erweitern (U = eigene Wunddaten; ohne: keine Wunden). kind = Untergrund: cloth, helm, gear, skin.
  *  Alle so erweiterten Materialien teilen sich ein Programm. */
 const KIND = { cloth: [1, 0], helm: [0.6, 1], gear: [0.3, 1], skin: [0.15, 0] };
+/** eigene Shaderteile eines Materials, unter dem Namen mat.userData.plus (übersteht clone()): uniforms(), kopf, map, rau, normale, ende (siehe ausruestung.js) */
+export const PLUS = {};
 export function woundify(mat, U = ZERO, kind = null) {
   mat._w = U;
   if (kind) mat.userData.wk = kind;
-  const [abs, gear] = KIND[mat.userData.wk] || KIND.cloth;
+  const [abs, gear] = KIND[mat.userData.wk] || KIND.cloth, falten = !!mat.normalMap && mat.normalMap === clothNormal(), plus = PLUS[mat.userData.plus];
   mat.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, mat._w); sh.uniforms.wAbs = { value: abs }; sh.uniforms.wGear = { value: gear };
+    Object.assign(sh.uniforms, mat._w); sh.uniforms.wAbs = { value: abs }; sh.uniforms.wGear = { value: gear }; if (falten) sh.uniforms.tWebe = { value: gewebe() }; if (plus) Object.assign(sh.uniforms, plus.uniforms());
     sh.vertexShader = 'uniform mat4 wInv; varying vec3 vWP;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n #ifdef USE_SKINNING\n vWP = position;\n#else\n vWP = (wInv * modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif');
-    sh.fragmentShader = 'uniform float wAbs; uniform float wGear;\n' + PARS + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + BODY)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n#ifdef USE_COLOR_ALPHA\n roughnessFactor = vColor.a;\n#endif\n roughnessFactor = mix(roughnessFactor, mix(0.42, 0.26, 1.0 - wAbs), max(wBlood * 0.85, wFlesh));')   // nasses Blut glänzt, auf Nylon und Haut stärker
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n#ifdef USE_COLOR_ALPHA\n normal = normalize(mix(nonPerturbedNormal, normal, smoothstep(0.66, 0.84, vColor.a)));\n#endif\n vec3 wV1 = dFdx(vViewPosition), wV2 = dFdy(vViewPosition); vec2 wB = vec2(dot(wBump, dFdx(vWP)), dot(wBump, dFdy(vWP)));\n if (dot(wBump, wBump) > 1e-6) { vec3 wR1 = cross(wV2, normal), wR2 = cross(normal, wV1); float wDt = dot(wV1, wR1); normal = normalize(normal + (wR1 * wB.x + wR2 * wB.y) / (abs(wDt) > 1e-12 ? wDt : 1e-12) * 0.85); }');   // Lochrand steht auf: Neigung aus der Bindehaltung über die Ableitungen in die Ansicht übertragen
+    sh.fragmentShader = 'uniform float wAbs; uniform float wGear;\n' + (falten ? 'uniform sampler2D tWebe;\n' : '') + (plus ? plus.kopf : '') + PARS + (plus ? sh.fragmentShader.replace('#include <map_fragment>', () => plus.map).replace('#include <aomap_fragment>', () => '#include <aomap_fragment>\n' + plus.ende) : sh.fragmentShader).replace('#include <color_fragment>', '#include <color_fragment>\n' + (falten ? FALTEN_FARBE : '') + BODY)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n#ifdef USE_COLOR_ALPHA\n roughnessFactor = vColor.a;\n#endif\n' + (plus ? plus.rau : '') + ' roughnessFactor = mix(roughnessFactor, mix(0.42, 0.26, 1.0 - wAbs), max(wBlood * 0.85, wFlesh));')   // nasses Blut glänzt, auf Nylon und Haut stärker
+      .replace('#include <normal_fragment_maps>', (falten ? FALTEN_NORMALE : plus ? plus.normale : '#include <normal_fragment_maps>') + '\n#ifdef USE_COLOR_ALPHA\n normal = normalize(mix(nonPerturbedNormal, normal, smoothstep(0.66, 0.84, vColor.a)));\n#endif\n vec3 wV1 = dFdx(vViewPosition), wV2 = dFdy(vViewPosition); vec2 wB = vec2(dot(wBump, dFdx(vWP)), dot(wBump, dFdy(vWP)));\n if (dot(wBump, wBump) > 1e-6) { vec3 wR1 = cross(wV2, normal), wR2 = cross(normal, wV1); float wDt = dot(wV1, wR1); normal = normalize(normal + (wR1 * wB.x + wR2 * wB.y) / (abs(wDt) > 1e-12 ? wDt : 1e-12) * 0.85); }');   // Lochrand steht auf: Neigung aus der Bindehaltung über die Ableitungen in die Ansicht übertragen
   };
-  mat.customProgramCacheKey = () => 'wound7';
+  mat.customProgramCacheKey = () => 'wound8' + falten + (mat.userData.plus || '');
   return mat;
 }
 

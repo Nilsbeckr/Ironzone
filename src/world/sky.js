@@ -109,13 +109,13 @@ void main(){
     // Nacht: Horizont im Dunst etwas heller (Mondlicht im Nebel), Zenit fast schwarz-blau
     col = mix(hz, uZenith, pow(h, 0.42));
     // Sterne: je Himmelszelle höchstens einer, Helligkeit und Funkeln zufällig, am Horizont im Dunst verschluckt
-    vec3 sc = d * 230.0, ce = floor(sc); vec3 sf = sc - ce - 0.5;
+    vec3 sc = d * 300.0, ce = floor(sc); vec3 sf = sc - ce - 0.5;
     float sr = hash(ce.xy + ce.z * 17.13);
-    if (sr > 0.972) {
+    if (sr > 0.975) {
       vec3 so = vec3(hash(ce.xy + 3.1 + ce.z), hash(ce.zy + 7.7), hash(ce.xz + 1.3)) - 0.5;
-      float sd = length(sf - so * 0.5), b = (sr - 0.972) / 0.028;
+      float sd = length(sf - so * 0.5), b = (sr - 0.975) / 0.025; b *= b;   // viele schwache, wenige helle
       float tw = 0.7 + 0.3 * sin(uTime * (1.5 + sr * 9.0) + sr * 91.0);
-      col += mix(vec3(1.0, 0.86, 0.72), vec3(0.78, 0.86, 1.0), hash(ce.xz)) * smoothstep(0.3, 0.0, sd) * (0.25 + b * b * 2.2) * tw * smoothstep(0.03, 0.3, h) * uDisc;
+      col += mix(vec3(1.0, 0.86, 0.72), vec3(0.78, 0.86, 1.0), hash(ce.xz)) * smoothstep(0.28, 0.0, sd) * (0.05 + b * b * 1.1) * tw * smoothstep(0.05, 0.42, h) * uDisc;
     }
     // Mond: Scheibe mit Maren (dunkle Flecken), Hof im Dunst
     float ma = acos(clamp(dot(d, uSun), -1.0, 1.0));

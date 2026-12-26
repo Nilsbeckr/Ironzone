@@ -2,7 +2,7 @@
 // Bindehaltung (src/actors/bindung.js, hier in mm). haut.js teilt die Netze an den Gelenken in Baugruppen und bindet die Ecken weich an die Knochen.
 import { U, SU, D, I, box, both, ss, mix, clamp, cone, grow } from '../sdf.mjs';
 import { schlauch, falten, relief, auf, quer, und, noise, naht, legen } from '../stoff.mjs';
-import { rumpf, becken, oberschenkel, unterschenkel, oberarm, unterarm } from './koerper.mjs';
+import { rumpf, becken, oberschenkel, unterschenkel, oberarm, unterarm, oberarmS, unterarmS } from './koerper.mjs';
 import { schaft, fuss, aussen, seite } from './glieder.mjs';
 import { platte } from './rumpf.mjs';
 import { BIND, GRENZE } from '../../../src/actors/bindung.js';
@@ -77,6 +77,10 @@ const tascheArm = (x, y, z) => ss(38, 46, x) * ss(-212, -200, y) * ss(-68, -80, 
 const festArm = arme((x, y, z) => max(0.75 * tascheArm(x, y, z), 0.8 * ss(-262, -280, y) * ss(18, 34, z)), (x, y, z) => max(ss(-236, -250, y), 0.85 * ss(-44, -28, y) * ss(14, 30, z)));
 const weste = (x, y, z) => max(ss(34, 12, plattenlage(x, y, z)), ss(520, 545, y), ss(96, 74, y));
 const naehteArm = arme((x, y, z) => naht(z > 0 ? x : 99, 3, 1.6), (x, y, z) => naht(z > 0 ? x : 99, 3, 1.6) + naht(y + 226, 3.5, 2.2));
+// Kampfhemd der Soldaten: schlanke Schultern und Arme, Oberarmtaschen, Bündchen
+const schulterS = both(SU(26, cone([30, 545, 24], [150, 460, 26], 30, 37), ell(178, 430, 20, 54, 55, 57))), leibS = an('chest', SU(30, rumpf, schulterS, brustform, blatt));
+const armeS = ['L', 'R'].map((S) => { const sp = (f) => (S === 'L' ? (x, y, z) => f(-x, y, z) : f); return SU(20, an('arm' + S, sp(SU(4, oberarmS, auf(oberarmS, 5.5, aussen(-196, -84, 40), 3.5), auf(oberarmS, 8, aussen(-106, -78, 42), 3)))), an('fore' + S, sp(U(unterarmS, auf(unterarmS, 3, quer(-262, -224), 2.5))))); });
+const jackeS = (x, y, z) => SU2(leibS(x, y, z), min(armeS[0](x, y, z), armeS[1](x, y, z)), 34), jackeSG = D(7, jackeS, ausschnitt);
 const jackeG = D(7, jackeR, ausschnitt), jackeN = (x, y, z) => { const A = x < 0 ? AL : AR, g = A.gS(x, y, z); return 1.8 * ss(-3, 4, g) * ss(34, 10, g) + naehteArm(x, y, z, 0); };
 const beine = (o, u) => { const f = ['L', 'R'].map((S) => { const sp = (f) => (S === 'L' ? (x, y, z) => f(-x, y, z, S) : (x, y, z) => f(x, y, z, S)); return { gH: gr('huefte' + S), gK: gr('knie' + S), o: an('thigh' + S, sp(o)), u: an('shin' + S, sp(u)) }; }); return (x, y, z, sonst) => { const A = f[x < 0 ? 0 : 1]; if (A.gH(x, y, z) < 0) return sonst; return A.gK(x, y, z) > 0 ? A.u(x, y, z) : A.o(x, y, z); }; };
 const tascheBein = (x, y, z) => ss(40, 52, x) * ss(-362, -350, y) * ss(-182, -192, y) * ss(74, 60, abs(z - 6)), knieV = (y, z) => ss(6, -14, z) * ss(-104, -86, y) * ss(76, 60, y);
@@ -86,9 +90,9 @@ const nahtBein = beine((x, y, z) => (abs(z - 6) < 60 ? naht(z - 6, 2.4, 1.6) * s
 const nahtZivil = beine(() => 0, zivilU), festZivil = beine(() => 0, () => 0), grundHose = (BL, BR) => (x, y, z) => SU2(huefte(x, y, z), SU2(BL.d(x, y, z), BR.d(x, y, z), 7), 26);
 const hoseZG = grundHose(bein('L', -1, true), bein('R', 1, true)), klinge = (x, y, z) => (y < -600 ? unten[x < 0 ? 0 : 1](x, y, z) : -1e3);
 export const GRUND = {
-  jacke: { b: [-512, 512, -50, 662, -352, 168], f: jackeG, naht: jackeN, fest: (x, y, z) => festArm(x, y, z, weste(x, y, z)), weg: (x, y, z) => max(-U(plattenlage, (x, y, z) => y - 62)(x, y, z), 62 - y), aus: (x, y, z) => festArm(x, y, z, -1) < 0 ? 4 : 17, weite: 0.1 },
+  jacke: { b: [-512, 512, -50, 662, -352, 168], f: jackeSG, naht: jackeN, fest: (x, y, z) => festArm(x, y, z, weste(x, y, z)), weg: (x, y, z) => max(-U(plattenlage, (x, y, z) => y - 62)(x, y, z), 62 - y), aus: (x, y, z) => festArm(x, y, z, -1) < 0 ? 4 : 12, weite: 0.055 },
   dienst: { b: [-512, 512, -50, 662, -352, 168], f: D(7, jackeR, ausschnittD), naht: (x, y, z) => jackeN(x, y, z) + taschen(x, y, z) + (y > 480 ? 4 * ss(1.4, -1.6, klappen[x < 0 ? 0 : 1](x, y, z)) : 0), fest: (x, y, z) => festArm(x, y, z, max(ss(520, 545, y), ss(96, 74, y))), weg: (x, y, z) => 62 - y, aus: () => 17, weite: 0.07 },
-  hose: { b: [-262, 262, -816, 134, -170, 156], f: grundHose(BL, BR), naht: (x, y, z) => hoseNaht(x, y, z) + nahtBein(x, y, z, 0), fest: (x, y, z) => festBein(x, y, z, ss(46, 66, y)), weg: (x, y, z) => y - 96, aus: (x, y, z) => 18, weite: 0.1 },
+  hose: { b: [-262, 262, -816, 134, -170, 156], f: grundHose(BL, BR), naht: (x, y, z) => hoseNaht(x, y, z) + nahtBein(x, y, z, 0), fest: (x, y, z) => festBein(x, y, z, ss(46, 66, y)), weg: (x, y, z) => y - 96, aus: (x, y, z) => 14, weite: 0.06 },
   hoseZ: { b: [-262, 262, -990, 134, -190, 156], f: hoseZG, naht: (x, y, z) => hoseNaht(x, y, z) + nahtBein(x, y, z, 0) + nahtZivil(x, y, z, 0), fest: (x, y, z) => festZivil(x, y, z, ss(46, 66, y)), weg: (x, y, z) => y - 96, loch: klinge, tief: 3, aus: () => 17, weite: 0.055 },
 };
 

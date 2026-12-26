@@ -18,7 +18,7 @@ const treppeModell = (B, L, H) => modellBauen(`stahltreppe${B}_${L}_${H}`, 26, (
   const st = N(), gi = N(), ge = N(), f = N(), n = round(H / 0.19), a = [0, 0.02, -L / 2], b = [0, H - 0.04, L / 2];
   for (const s of [-1, 1]) { const x = s * (B / 2 + 0.03); dazu(st, stab([x, a[1], a[2]], [x, b[1], b[2]], 0.06, 0.24, 0.006)); dazu(ge, gelaender([[x, 0.12, -L / 2], [x, H, L / 2]])); }
   for (let i = 1; i <= n; i++) { const t = (i - 0.4) / n; dazu(gi, kasten(-B / 2, B / 2, i / n * H - 0.05, i / n * H - 0.012, -L / 2 + t * L - 0.13, -L / 2 + t * L + 0.13, 0.004)); }
-  dazu(f, stab([0, 0, -L / 2], [0, H - 0.05, L / 2], B, 0.1, 0)); return { nah: [[st, 0x6b706c, S.paint], [gi, 0x8b8f8e, S.steel], [ge, 0xb08a2a, S.paint]], fern: [[f, 0x7a7e7c, S.steel]] };
+  dazu(f, stab([0, 0, -L / 2], [0, H - 0.05, L / 2], B, 0.1, 0)); return { nah: [[st, 0x6b706c, S.paint], [gi, 0x5a5e5b, S.steel], [ge, 0xb08a2a, S.paint]], fern: [[f, 0x5c605d, S.steel]] };
 });
 /** Steg: Länge L längs x, Breite B, Belag bei y = 0; gel = Seiten mit Geländer ([-1, 1]) */
 const stegModell = (L, B, gel, stuetzen) => modellBauen(`stahlsteg${L}_${B}_${gel}_${stuetzen}`, 30, () => {
@@ -26,7 +26,7 @@ const stegModell = (L, B, gel, stuetzen) => modellBauen(`stahlsteg${L}_${B}_${ge
   for (let x = -L / 2 + 0.05; x < L / 2; x += 0.09) dazu(gi, kasten(x - 0.012, x + 0.012, -0.03, 0, -B / 2 + 0.04, B / 2 - 0.04, 0.001)); for (const z of [-0.33, 0, 0.33]) dazu(gi, kasten(-L / 2, L / 2, -0.045, -0.03, z * B - 0.012, z * B + 0.012, 0.001));
   for (const s of gel) dazu(ge, gelaender([[-L / 2, 0, s * (B / 2 - 0.04)], [L / 2, 0, s * (B / 2 - 0.04)]]));
   if (stuetzen) { const n = max(1, round(L / 5)); for (let i = 0; i <= n; i++) { const x = -L / 2 + 0.2 + (L - 0.4) * i / n; for (const s of [-1, 1]) { dazu(st, doppelT([x, -stuetzen, s * (B / 2 - 0.1)], [x, -0.2, s * (B / 2 - 0.1)], 0.16, 0.15, 0.01, [1, 0, 0])); dazu(f, stab([x, -stuetzen, s * (B / 2 - 0.1)], [x, -0.2, s * (B / 2 - 0.1)], 0.14, 0.14, 0)); } dazu(st, stange([x, -stuetzen + 0.4, -B / 2 + 0.1], [x, -0.3, B / 2 - 0.1], 0.02, 5)); } }
-  return { nah: [[st, 0x6b706c, S.paint], [gi, 0x8b8f8e, S.steel], [ge, 0xb08a2a, S.paint]], fern: [[f, 0x7a7e7c, S.steel]] };
+  return { nah: [[st, 0x6b706c, S.paint], [gi, 0x5a5e5b, S.steel], [ge, 0xb08a2a, S.paint]], fern: [[f, 0x5c605d, S.steel]] };
 });
 
 // ---------------------------------------------------------------- Stahlhalle
@@ -103,7 +103,7 @@ const offenModell = (zu) => modellBauen('containeroffen' + zu, 26, () => {
 
 export const GROSSBAUTEN = {
   /** Stahltreppe: Fuß bei lokal z = −L/2, oben bei z = +L/2 */
-  stahltreppe(x, y, z, yaw, H, { B = 1.1, L = +(H * 1.35).toFixed(1) } = {}) { this._anlage(treppeModell(B, L, +H.toFixed(2)), x, y, z, yaw, { treffer: false }); this.world.addRamp(x, y, z, B, L, yaw, 0, H, MAT.metal, { bullet: false, sight: false }); return L; },
+  stahltreppe(x, y, z, yaw, H, { B = 1.1, L = +(H * 1.35).toFixed(1) } = {}) { this._anlage(treppeModell(B, L, +H.toFixed(2)), x, y, z, yaw, { treffer: false }); this.world.addRamp(x, y, z, B, L, yaw, 0, H, MAT.metal, { bullet: false, sight: false, tritt: { n: round(H / 0.19), vor: 0.9, ab: -0.012 } }); return L; },
   /** Laufsteg längs lokal x, Belag auf Höhe y; stuetzen = Höhe der Stützen (0: aufgehängt/aufgelegt) */
   steg(x, y, z, L, B = 1.4, yaw = 0, { gel = [-1, 1], stuetzen = 0 } = {}) {
     this._anlage(stegModell(+L.toFixed(1), B, gel, +stuetzen.toFixed(1)), x, y, z, yaw, { treffer: false }); this.world.addBox(x, y - 0.16, z, L, 0.16, B, yaw, MAT.metal, { sight: false }); const f = this.frame(x, z, yaw, 0);
@@ -180,7 +180,7 @@ Object.assign(GROSSBAUTEN, {
   /** schlanker runder Turm mit Umgang */
   rundturm(x, z, r, H, farbe) { const y = this.ground(x, z) - 0.3; this.box(x, y, z, r * 2.7, 3.2, r * 2.7, 0.0, farbe, MAT.adobe); this.cyl(x, y + 3.2, z, r * 1.12, H - 3.2, farbe, 20, MAT.adobe, { rTop: r }); this._anlage(turmkopf(r), x, y + H, z, 0, { farbe, mat: MAT.adobe }); },
   /** gemauerte Treppe auf ein Flachdach: Fuß bei lokal −z, H = Endhöhe über y */
-  lehmtreppe(x, y, z, yaw, H, farbe, B = 1.15) { H = +H.toFixed(1); const L = round(H / 0.2) * 0.29; this._anlage(lehmtreppe(H, B), x, y, z, yaw, { farbe, mat: MAT.adobe, sight: true }); this.world.addRamp(x, y, z, B, L, yaw, 0.1, H, MAT.adobe, LAUF); return L; },
+  lehmtreppe(x, y, z, yaw, H, farbe, B = 1.15) { H = +H.toFixed(1); const L = round(H / 0.2) * 0.29; this._anlage(lehmtreppe(H, B), x, y, z, yaw, { farbe, mat: MAT.adobe, sight: true }); this.world.addRamp(x, y, z, B, L, yaw, 0.1, H, MAT.adobe, { ...LAUF, tritt: { n: round(H / 0.2), vor: 1, ab: 0 } }); return L; },
   /** Holzbohlen von Dach zu Dach (Punkte auf Höhe y) */
   bohlen(x0, z0, x1, z1, y, B = 0.9) { const L = hypot(x1 - x0, z1 - z0), yaw = Math.atan2(x1 - x0, z1 - z0); for (let i = 0; i < 3; i++) { const o = (i - 1) * B / 3; this.box((x0 + x1) / 2 + cos(yaw) * o, y + (i % 2) * 0.012, (z0 + z1) / 2 - sin(yaw) * o, B / 3 - 0.02, 0.06, L + (i % 2) * 0.3, yaw, [0x8a6c48, 0x9c7c54, 0x7d6040][i], MAT.wood, { collide: false }); } this.world.addBox((x0 + x1) / 2, y - 0.02, (z0 + z1) / 2, B, 0.09, L, yaw, MAT.wood); },
   /** Sonnentuch quer über die Gasse, Länge L längs lokal x */
