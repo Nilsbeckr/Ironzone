@@ -147,13 +147,14 @@ menu = new StartMenu({
 function syncSettingsUI() {
   const s = G.settings;
   $('sens').value = s.sens; $('sens-val').textContent = s.sens.toFixed(2);
-  $('fov').value = s.fov; $('fov-val').textContent = s.fov + '°';
+  $('fov').value = s.fov; $('fov-val').textContent = s.fov + '°'; $('kamera').value = String(s.kamera ?? 2);
   $('vol').value = s.vol; $('vol-val').textContent = Math.round(s.vol * 100) + '%';
   $('schuss').value = s.schuss || 'echt'; $('quality').value = s.quality; $('rscale').value = s.rscale; $('invert').checked = s.invert; $('aimassist').checked = s.aimAssist !== false; $('dynres').checked = s.dynres !== false;
   $('fpst').value = String(s.fps || 60); $('showfps').checked = !!s.showFps; $('fpsbox').classList.toggle('hidden', !s.showFps);
 }
 $('sens').oninput = (e) => { G.settings.sens = +e.target.value; syncSettingsUI(); saveSettings(); };
 $('fov').oninput = (e) => { G.settings.fov = +e.target.value; syncSettingsUI(); saveSettings(); };
+$('kamera').onchange = (e) => { G.settings.kamera = +e.target.value; bildLook(); saveSettings(); };
 $('vol').oninput = (e) => { G.settings.vol = +e.target.value; G.audio.setVolume(G.settings.vol); syncSettingsUI(); saveSettings(); };
 $('schuss').onchange = (e) => { G.settings.schuss = e.target.value; saveSettings(); };
 $('schuss-probe').onclick = (e) => { e.preventDefault(); G.audio.init(); const w = G.player && G.player.weapon, d = w && w.def && !w.def.melee ? w.def : WEAPONS.sturmgewehr; for (let i = 0; i < 4; i++) setTimeout(() => G.audio.shot(d.sound, 0, 0, 0, true, d), i < 3 ? i * 95 : 1000); };   // kurzer Feuerstoß, dann ein Einzelschuss
@@ -644,10 +645,17 @@ function step(dt) {
 function setupPost() {
   if (!G.scene) return;
   post.setup(G.settings.quality, G.scene, camera, () => (G.killcam && G.killcam.active && G.running ? { scene: G.killcam.scene, cam: G.killcam.cam } : G.player && G.player.s.alive && G.player.vmRoot.visible && G.running ? { scene: G.player.vmScene, cam: G.player.vmCam, ego: true } : null));
-  nightGrade();
+  bildLook();
 }
-/** Nachtbild: kühler, weniger gesättigt, stärkere Vignette */
-function nightGrade() { const g = post.grade; if (!g) return; const u = g.material.uniforms; if (G.night) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34; u.uKurve.value.set(1.2, 1.16); u.uBlende.value.set(-0.7, 0.45); u.uLokal.value.set(0, 0, 0.9, 1.6); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24; u.uKurve.value.set(1.7, 1.3); u.uBlende.value.set(-1.8, 4.6); u.uLokal.value.set(0.32, 0.2, 0.9, 1.6); } }
+/** Kameralook (Einstellungen): 0 klares Bild, 1 dezent, 2 Körperkamera (Weitwinkel, blasse Farben, ausbrennende Lichter, dunkle Bildecken). Nachts kühler, weniger gesättigt, stärkere Vignette */
+const LOOK = [
+  { woelbung: 0, wisch: 0, leuchten: 0.055, kam: [0, 0, 0, 0], vig: 0, mitte: -1.68, lokal: [0.32, 0.2], kurve: [1.7, 1.3] },
+  { woelbung: 0.5, wisch: 1 / 130, leuchten: 0.065, kam: [0, 0.008, 0.004, 0.55], vig: 0.06, mitte: -1.55, lokal: [0.24, 0.14], kurve: [1.8, 1.4] },
+  { woelbung: 0.75, wisch: 1 / 75, leuchten: 0.08, kam: [1, 0.02, 0.0085, 1], vig: 0.12, mitte: -1.35, lokal: [0.16, 0.06], kurve: [1.95, 1.5] }];
+function bildLook() {
+  const g = post.grade; if (!g) return; const u = g.material.uniforms, L = LOOK[G.settings.kamera ?? 2] || LOOK[2], n = G.night; post.woelbung = L.woelbung; post.wisch = L.wisch; post.leuchten = L.leuchten; u.uKam.value.set(...L.kam); u.uMitte.value = L.mitte;
+  if (n) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34 + L.vig; u.uKurve.value.set(1.2, 1.16); u.uBlende.value.set(-0.7, 0.45); u.uLokal.value.set(0, 0, 0.9, 1.6); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24 + L.vig; u.uKurve.value.set(...L.kurve); u.uBlende.value.set(-1.8, 4.6); u.uLokal.value.set(L.lokal[0], L.lokal[1], 0.9, 1.6); }
+}
 function render(dt) {
   // Startbildschirm: 3D-Waffenschau hinter dem Menü
   if (!G.running && !$('menu').classList.contains('hidden')) { if (!showcase || menu.page !== 'arms') return;   // sonst zeigt das Menü Bilder, die Grafikkarte hat Pause

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MAT } from './physics.js';
 import { G } from '../core/context.js';
 import { baueBodenkarte, bodenTex, strassenTex } from './bodenkarte.js';
+import { spiegelnd } from '../core/spiegel.js';
 
 // Prozedurale PBR-Oberflächen: je Oberfläche eine kachelbare 512er-Textur mit
 //   A: Farbton (Multiplikator auf die Grundfarbe, oder – über die Maske im Alphakanal – eine feste Farbe, z. B. Mörtel, Rost, Moos)
@@ -357,6 +358,7 @@ const MOOS = { value: 1 };   // Moos auf Felsen (Wüste 0)
 export function setMoos(v) { MOOS.value = v; }
 export function setGroundMap(T, map = null) {
   baueBodenkarte(T, map, G.settings.quality >= 2);
+  const boden = G.scene?.getObjectByName('terrain'); if (boden?.material && G.settings.quality >= 2 && (map?.env?.nass ?? 0.3) > 0 && !map?.innen) spiegelnd(boden.material);   // Pfützen spiegeln, was im Bild ist
   if (GROUND.tex.value) GROUND.tex.value.dispose(); const n = 256, d = new Uint16Array(n * n), half = T ? T.half : 100;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) d[j * n + i] = THREE.DataUtils.toHalfFloat(T ? T.heightAt((i + 0.5) / n * 2 * half - half, (j + 0.5) / n * 2 * half - half) : -50);
   const t = new THREE.DataTexture(d, n, n, THREE.RedFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; GROUND.tex.value = t; GROUND.half.value = half;

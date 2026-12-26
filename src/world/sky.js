@@ -227,7 +227,7 @@ export class Atmosphere {
       uTime: { value: 0 }, uDisc: { value: 1 }, uCover: { value: 0.70 - (env.clouds ?? 0.4) * 0.34 }, uCirrus: { value: env.cirrus ?? 0.7 },
       uWind: { value: new THREE.Vector2(0.004, 0.0025) },
     };
-    if (photo) Object.assign(U, { uPhoto: { value: photo }, uGain: { value: gain }, uSpread: { value: env.skySpread ?? 1.6 }, uRot: { value: env.skyU - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) } });
+    if (photo) Object.assign(U, { uPhoto: { value: photo }, uGain: { value: gain * 1.3 }, uSpread: { value: (env.skySpread ?? 1.6) * 2.4 }, uRot: { value: env.skyU - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) } });
     this.skyMat = new THREE.ShaderMaterial({
       uniforms: U, defines: photo ? { PHOTO: 1 } : env.night ? { NIGHT: 1 } : {}, vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
       fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
@@ -238,7 +238,7 @@ export class Atmosphere {
     // Umgebungslicht aus dem Himmel (ohne Sonnenscheibe – die Sonne ist ein eigenes Licht)
     if (renderer) {
       const pm = new THREE.PMREMGenerator(renderer), s2 = new THREE.Scene();
-      const m2 = this.skyMat.clone(); m2.uniforms = { ...U, uDisc: { value: 0 } };
+      const m2 = this.skyMat.clone(); m2.uniforms = { ...U, uDisc: { value: 0 }, ...(photo ? { uGain: { value: gain }, uSpread: { value: env.skySpread ?? 1.6 } } : {}) };   // Das Himmelsfoto hat weniger Helligkeitsumfang als der echte Himmel: Zu sehen ist er heller (Verhältnis zum besonnten Boden wie im Freien gemessen), das Umgebungslicht ist schon darauf abgestimmt
       if (!env.night) m2.fragmentShader = m2.fragmentShader.replace(/\}\s*$/, ' gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722))), gl_FragColor.rgb, 0.62); }');   // Weißabgleich: Schatten sind auf Fotos nur leicht bläulich
       s2.add(new THREE.Mesh(this.sky.geometry, m2));
       this.envMap = pm.fromScene(s2, 0, 1, 3000).texture; pm.dispose(); m2.dispose();

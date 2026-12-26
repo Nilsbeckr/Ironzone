@@ -12,11 +12,19 @@ export const TEIL = {
   uMip: new Float32Array([0, 1, 0, 0]),   // Schärfe der Texturen: Verschiebung der Verkleinerungsstufe (x) und Faktor für Ableitungen (y). Die zeitliche Hochskalierung (bild.js) sammelt feinere Punkte ein, als ein einzelnes Bild hat – also dürfen auch die Texturen feiner sein
   uEgo: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),   // Raum der Ego-Waffe -> Welt (nur wenn uBild.w an ist)
   uAO: stell(),                        // r: Umgebungsverdeckung, g: Kontaktschatten, b: Entfernung, a: gültig
-  uVorBild: stell(),                   // fertiges voriges Bild (HDR)
+  uVorBild: stell(),                   // fertiges voriges Bild (HDR), schon durch das Objektiv verzeichnet (LINSE_GLSL)
+  uLinse: new Float32Array([0, 0, 0, 0]),   // Objektiv des vorigen Bildes, siehe LINSE_GLSL
 };
-/** Stellvertreter auf eine echte Textur (Zieltextur eines Durchgangs) zeigen lassen */
+/** Weitwinkelobjektiv: Gerechnet wird ein gerades Bild, der Schirm zeigt ein gewölbtes (wie eine Fischaugen- oder Körperkamera: Die Mitte ist größer, Linien am Rand biegen sich, dafür wird am Rand nichts in die Breite gezogen).
+ *  Werte: x Öffnung a (Bogenmaß an der Bildecke, 0 = aus), y tan(a), z/w halbe Bildbreite und -höhe, so dass die Ecke bei 1 liegt. Ecken bleiben Ecken. */
+export const LINSE_GLSL = `
+vec2 gerade( vec2 uv, vec4 L ) { vec2 n = uv * 2.0 - 1.0; float r = length( n * L.zw ); return L.x > 0.0 && r > 1e-5 ? 0.5 + 0.5 * n * tan( L.x * r ) / ( r * L.y ) : uv; }   // Schirm -> gerechnetes Bild
+vec2 krumm( vec2 uv, vec4 L ) { vec2 n = uv * 2.0 - 1.0; float r = length( n * L.zw ); return L.x > 0.0 && r > 1e-5 ? 0.5 + 0.5 * n * atan( r * L.y ) / ( r * L.x ) : uv; }   // gerechnetes Bild -> Schirm`;
+/** Dasselbe für Anzeigen über dem Bild: Bildraum (-1 … 1) des gerechneten Bildes -> Schirm */
+export function durchLinse(x, y, L = TEIL.uLinse) { const r = Math.hypot(x * L[2], y * L[3]); if (!(L[0] > 0) || r < 1e-5) return [x, y]; const k = Math.atan(r * L[1]) / (r * L[0]); return [x * k, y * k]; }
 /** Stellvertreter leeren, bevor seine Textur gelöscht wird */
 export function leere(renderer, stand) { renderer.properties.get(stand).__webglTexture = undefined; }
+/** Stellvertreter auf eine echte Textur (Zieltextur eines Durchgangs) zeigen lassen */
 export function zeig(renderer, stand, tex) { const q = renderer.properties.get(tex).__webglTexture; if (q) { const p = renderer.properties.get(stand); p.__webglTexture = q; p.__webglInit = true; } }
 const LIT = ['standard', 'physical', 'lambert', 'phong', 'toon'];
 /** Uniform allen beleuchteten Materialien mitgeben (vor dem ersten Übersetzen aufrufen) */

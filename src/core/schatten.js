@@ -36,6 +36,10 @@ const vec2 SCH5[ 5 ] = vec2[ 5 ]( vec2( 0.316, 0.0 ), vec2( - 0.404, 0.370 ), ve
 float schattenLage( vec3 l, vec3 n, vec4 K, float lage, float zufall, float weit ) {
   n *= n.z < 0.0 ? - 1.0 : 1.0; l += n * K.w * mix( 1.5, 0.6, n.z ) + vec3( 0.0, 0.0, min( K.w, 0.004 ) + K.w * 0.25 );
   vec2 g = - n.xy / max( n.z, 0.17 ), uv = ( l.xy - K.xy ) * K.z + 0.5; float w = zufall * 6.2831853, cs = cos( w ), sn = sin( w ), s = 0.0, c = 0.0; mat2 D = mat2( cs, sn, - sn, cs );
+  #ifdef LAUB
+  // Halme und Blätter: zwei verstreute Abgriffe genügen, die zeitliche Glättung macht daraus einen weichen Rand
+  { float a = ( ${Z0.toFixed(1)} - l.z ) * uSchZ.y; vec2 o = D * vec2( max( K.w * 1.1, 0.02 ), 0.0 ); return 0.5 * ( texture( uSch, vec4( uv + o * K.z, lage, a ) ) + texture( uSch, vec4( uv - o * K.z, lage, a ) ) ); }
+  #endif
   for ( int i = 0; i < 4; i ++ ) { vec2 o = D * SCH5[ i ] * weit * 1.2; float h = texture( uSchRoh, vec3( uv + o * K.z, lage ) ).r, d = ${Z0.toFixed(1)} - h * ${(Z0 * 2).toFixed(1)} - ( l.z + dot( g, o ) ); if ( d > 0.01 + K.w * 1.2 ) { s += d; c += 1.0; } }
   float ref = ( ${Z0.toFixed(1)} - l.z ) * uSchZ.y, mitte = texture( uSch, vec4( uv, lage, ref ) );
   if ( c < 0.5 || ( c > 3.5 && mitte < 0.01 && s < 4.0 * 1.2 ) ) return mitte;   // rundum frei oder dicht hinter dem Hindernis: der weiche Filter bringt nichts

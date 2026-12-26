@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { rand } from '../core/utils.js';
+import { spiegelnd } from '../core/spiegel.js';
 
 /** Glas, wie es wirklich bricht:
  *  - Sprungbild: Einschussloch mit zermahlenem Rand, Radialrissen und Ringrissen (Fensterscheibe, die hält; Windschutzscheibe aus Verbundglas)
@@ -28,6 +29,7 @@ export function glassMaterial(o = {}) {
       gl_FragColor = vec4((totalDiffuse + totalEmissiveRadiance) * diffuseColor.a + totalSpecular, gA);`)
       .replace('#include <fog_fragment>', THREE.ShaderChunk.fog_fragment.replace(/fogColor, fogFactor \)/, 'fogColor * gl_FragColor.a, fogFactor )').replace('atmoHaze(fogColor, fDir, fSun), fogFactor', 'atmoHaze(fogColor, fDir, fSun) * gl_FragColor.a, fogFactor'));
   };
+  if (o.spiegel && G.settings.quality >= 2) spiegelnd(m);
   m.customProgramCacheKey = () => 'glas-v1';
   return m;
 }

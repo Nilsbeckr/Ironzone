@@ -4,6 +4,7 @@ import { PhysicsWorld, MAT } from '../physics.js';
 import { Terrain } from '../terrain.js';
 import { Builder } from '../builder.js';
 import { makeRng, makeNoise, clamp } from '../../core/utils.js';
+import { spiegelnd } from '../../core/spiegel.js';
 
 /** Erzeugt Terrain + Physikwelt + Builder für eine Karte */
 export function createWorld({ size, res, height, color, flats = [], groundMat = MAT.ground, seed = 1, natur = null }) {
@@ -103,16 +104,10 @@ export function makePointFlag(p) {
   pole.castShadow = true; grp.add(pole);
   const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.05, 22, 8), fahnentuch());
   cloth.position.set(0.9, 7.4, 0); cloth.castShadow = true; cloth.onBeforeRender = () => { FAHNE.value = G.time; }; grp.add(cloth);
-  // Bodenring
-  const ring = new THREE.Mesh(new THREE.RingGeometry(p.r - 0.25, p.r, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false }));
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.15; grp.add(ring);
-  if (G.map?.innen) { grp.scale.setScalar(0.34); ring.scale.setScalar(1 / 0.34); }   // Zimmerfahne
+  if (G.map?.innen) grp.scale.setScalar(0.34);   // Zimmerfahne
   grp.position.set(fx, y, fz);
-  ring.position.x = (p.x - fx) / grp.scale.x; ring.position.z = (p.z - fz) / grp.scale.x;   // Bodenring bleibt um den Punkt zentriert
   G.scene.add(grp);
-  p.flag = { grp, cloth, ring, y: G.world.groundHeight(p.x, p.z, T.heightAt(p.x, p.z) + 1.0) };
-  // Ring an das Terrain anpassen: einfach etwas höher legen
-  ring.position.y = G.map?.innen ? 0.06 : 0.3;
+  p.flag = { grp, cloth, y: G.world.groundHeight(p.x, p.z, T.heightAt(p.x, p.z) + 1.0) };
   return grp;
 }
 
@@ -188,11 +183,15 @@ export function addWater(level, size, color = 0x3a7fa8, { gischt = 1, kreis = nu
         if (uSpS > 0.0) { vec3 V0 = normalize(vWaterPos - cameraPosition), nW = normalize(vec3(wn.x, 1.0, wn.y)), Rw = reflect(V0, nW); Rw.y = max(Rw.y, 0.015); float tt = 0.9, tv = 0.0, treff = 0.0; vec3 sf = vec3(0.0);
           for (int i = 0; i < 20; i++) { vec3 p = vWaterPos + Rw * tt; vec4 q = texture2D(uSp, p.xz * uSpS + 0.5); float un = q.a * 40.0 - (p.y - uPegel); if (un > 0.0) { treff = 1.0; vec3 p2 = vWaterPos + Rw * (tv + tt) * 0.5; vec4 q2 = texture2D(uSp, p2.xz * uSpS + 0.5); sf = pow(q.rgb, vec3(2.2)) * (0.45 + 0.75 * smoothstep(0.0, 0.8, (p.y - uPegel) / max(q.a * 40.0, 0.5))); treff = smoothstep(0.0, 0.6, un); break; } tv = tt; tt *= 1.27; }
           float Fw = 0.02 + 0.98 * pow(1.0 - clamp(dot(-V0, nW), 0.0, 1.0), 5.0); treff *= 1.0 - smoothstep(60.0, 105.0, tt);
+          #ifdef SPIEGEL
+          treff *= 1.0 - spA;   // was im Bild zu sehen ist, spiegelt sich genau; die Höhenkarte füllt nur den Rest
+          #endif
+
           reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, sf * uSpL * Fw, treff); reflectedLight.directSpecular *= 1.0 - treff; }`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(0.06, 0.7, foam);')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = normalize((viewMatrix * vec4(normalize(vec3(wn.x, 1.0, wn.y)), 0.0)).xyz);');
   };
-  mat.customProgramCacheKey = () => 'water3';
+  if (G.settings.quality >= 2) spiegelnd(mat); mat.customProgramCacheKey = () => 'water4';
   const m = new THREE.Mesh(g, mat);
   m.position.y = level; m.receiveShadow = true; m.name = 'water'; m.renderOrder = 1; m.userData.noAO = true;
   m.userData.animate = (t) => { U.uTime.value = t; if (!U.uSp.value && G.flora?.batches && G.atmo) { const k = spiegelkarte(level); U.uSp.value = k.t; U.uSpS.value = k.s; } if (G.atmo) { const n = G.atmo.night ? 0.03 : 0.42; U.uSpL.value.copy(G.atmo.sunCol).multiplyScalar(0.17).add(new THREE.Color(n, n * 1.06, n * 1.14)); } };

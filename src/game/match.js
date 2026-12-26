@@ -482,7 +482,7 @@ export class Match {
       // Flaggenhöhe & Farbe
       const f = p.flag;
       const col = teamStoff(p.owner);
-      f.cloth.material.color.setHex(col); f.ring.material.color.setHex(col);
+      f.cloth.material.color.setHex(col);
       f.cloth.position.y = 1.4 + Math.abs(p.progress) * 6;
       f.cloth.rotation.y = Math.sin(G.time * 2 + p.x) * 0.15 + Math.atan2(G.wind.z, -G.wind.x) * 0.0;
     }

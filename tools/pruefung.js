@@ -34,6 +34,11 @@ export async function bild(name, a, { B = 0, aus = null, q = 0.92 } = {}) {
   const d = c.getContext('2d').getImageData(0, 0, w, h).data; let m = 0, v = 0, k = 0; for (let i = 0; i < d.length; i += 4 * 97) { const l = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; m += l; v += l * l; k++; } m /= k; v = Math.sqrt(Math.max(0, v / k - m * m));
   await schick(name + '.jpg', await new Promise((r) => c.toBlob(r, 'image/jpeg', q))); return { name, licht: G().post.messwert ? +G().post.messwert().toFixed(2) : undefined, hell: +m.toFixed(1), streuung: +v.toFixed(1), w, h };
 }
+/** laufendes Spiel fotografieren, so wie es gerade aussieht. vor(i) wird vor jedem der n Schritte gerufen (Tasten, Maus); hud: Anzeigen sind im Foto nicht dabei, sie liegen als HTML darüber */
+export async function jetzt(name, { B = 1400, n = 1, dt = 1 / 60, vor = null, q = 0.92, aus = [0, 0, 1, 1] } = {}) {
+  const g = G(); g.paused = false; for (let i = 0; i < n; i++) { if (i % 6 === 5) await pause(1); if (vor) vor(i); g.debugStep(1, dt); }   // nach dem letzten Schritt keine Pause: der Browser leert die Zeichenfläche
+  const s = leinwand(), [ax, ay, ab, ah] = [aus[0] * s.width, aus[1] * s.height, aus[2] * s.width, aus[3] * s.height], w = B, h = Math.round(B * ah / ab), c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(s, ax, ay, ab, ah, 0, 0, w, h); await schick(name + '.jpg', await new Promise((r) => c.toBlob(r, 'image/jpeg', q))); return name;
+}
 /** alle festen Ansichten der Karte; ohne Liste: Blick von den Punkten bzw. Startplätzen der Karte */
 export function ansichten() {
   const g = G(), id = g.map.id; if (ANSICHTEN[id]) return ANSICHTEN[id]; const P = (g.map.points && g.map.points.length ? g.map.points : g.map.orte || g.map.bases || []).slice(0, 3), aus = [];
@@ -49,7 +54,7 @@ export function messung(n = 24, runden = 3) {
   const a = r.info.autoReset; r.info.autoReset = false; r.info.reset(); g.frame += g.frame % 2; g.debugStep(0, 1 / 60); const i = { rufe: r.info.render.calls, dreiecke: r.info.render.triangles }; r.info.autoReset = a; g.timeScale = ts; z.sort((p, q) => p - q);
   return { ms: +z[z.length >> 1].toFixed(2), ...i, intern: `${Math.round(innerWidth * g.post.pr)}x${Math.round(innerHeight * g.post.pr)}`, aus: `${leinwand().width}x${leinwand().height}` };
 }
-window.PR = { bereit, still, stelle, bild, alle, ansichten, messung, ANSICHTEN };
+window.PR = { bereit, still, stelle, bild, jetzt, alle, ansichten, messung, ANSICHTEN };
 
 async function auto() {
   const t0 = performance.now(), erg = { karte: Q.get('map'), modus: Q.get('mode') || '', mission: Q.get('mission') || '' }; window.__fehlerliste = [];

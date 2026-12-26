@@ -26,7 +26,7 @@ export class Player {
     // Rückstoß der Visierlinie: Winkel und Winkelgeschwindigkeit (hoch/seitlich), Zeit seit dem Schuss, Abstützen im Dauerfeuer (0–1), Seitendrift, Stoß auf Schulter und Kopf (m)
     this.rc = { vp: 0, vy: 0, t: 9, brace: 0, dir: 0, back: 0, vb: 0 };
     this.eyeSmooth = 1.6; this.shake = 0; this.breath = 4; this.breathHold = false;
-    this.sway = new THREE.Vector2();
+    this.sway = new THREE.Vector2(); this.nach = { x: 0, y: 0, zx: 0, zy: 0, kipp: 0, vx: 0, vy: 0 };   // Körperkamera: wie weit die Kamera noch hinter der Blickrichtung ist (updateCamera)
     this.nadeCool = 0; this.deadT = 0; this.foot = { g: 0, y: 0, v: 0, amt: 0, run: 0, on: false, up: 0, side: 0 }; this.pendingNade = null;
     this.wasGround = true; this.landed = 0;
     this.adsToggle = false; this.assistT = 0; this.assistTarget = null; this.assistVis = false;
@@ -256,7 +256,7 @@ export class Player {
     const s = this.s, i = s.wi, g = this.vm.gun;
     if (g && G.effects.dropProp) {
       const m = cloneGun(g), cam = G.camera; g.updateMatrixWorld(true);
-      m.position.copy(cam.localToWorld(g.getWorldPosition(new THREE.Vector3()))); m.quaternion.copy(cam.quaternion).multiply(g.getWorldQuaternion(new THREE.Quaternion()));
+      this.vm.inWelt(g, m.position, m.quaternion);
       G.effects.dropProp(m, new THREE.Vector3(1.2, 0.8, 0).applyQuaternion(cam.quaternion).add(s.vel));
     }
     s.weapons[i] = null;
@@ -379,7 +379,8 @@ export class Player {
     for (let i = 0; i < n; i++) { P.vp += (-170 * P.p - 17 * P.vp) * h; P.vr += (-150 * P.r - 15 * P.vr) * h; P.p += P.vp * h; P.r += P.vr * h; }
     this.shake = Math.max(0, this.shake - dt * 2.5);
     const sh = this.shake * this.shake * 0.02;
-    _e.set(this.pitch + this.recoilP + this.sway.y + P.p + F.y * 0.22 * calm + gauss() * sh, this.yaw + this.recoilY + this.sway.x + gauss() * sh, -s.lean * 0.09 + P.r - F.side * 0.28 * calm);
+    const N = this._nachziehen(dt), kw = N.k;
+    _e.set(N.zy - N.vy + P.p + F.y * (0.22 + 0.3 * kw) * calm + gauss() * sh, N.zx - N.vx + gauss() * sh, -s.lean * 0.09 + P.r - F.side * (0.28 + 0.5 * kw) * calm + N.kipp);
     const U = this.sturz; if (U) {   // Sturz: nach hinten geworfen schaut man kurz in den Himmel, nach vorn ins Gras; der Kopf schlägt auf, dann rappelt man sich auf
       const u = U.t, a = Math.min(1, u / 0.32), e = a * a * (3 - 2 * a), z = Math.max(0, Math.min(1, (u - U.dauer * 0.55) / (U.dauer * 0.42))), h = 1 - z * z * (3 - 2 * z), stoss = Math.exp(-(((u - 0.5) / 0.09) ** 2)), ben = Math.sin(u * 2.7) * 0.06 * h;
       _e.x += e * h * (U.vor < 0 ? 0.85 * -U.vor : -0.45 * U.vor) - stoss * 0.16 * Math.sign(-U.vor || 1) + ben; _e.z += e * h * (-U.seit * 0.75 + (U.vor < 0 ? 0.28 : -0.34)) + ben * 0.7; cam.position.y -= e * h * 0.1; }
@@ -397,12 +398,24 @@ export class Player {
     const right = _v.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     const lateral = s.vel.x * right.x + s.vel.z * right.z;
     cam.updateMatrixWorld();
+    { const k = Math.tan(this.vmCam.fov * Math.PI / 360) / Math.tan(cam.fov * Math.PI / 360); this.vmCam.rotation.set(-Math.atan(Math.tan(N.vy) * k), -Math.atan(Math.tan(N.vx) * k), 0, 'YXZ'); this.vmCam.updateMatrixWorld(); }   // beide Ansichten haben verschiedene Bildwinkel: gleiche Stelle im Bild
     this.vm.update(dt, { bob: F.g * Math.PI, bobAmt: F.amt, stepY: F.y, stepUp: F.up, lateral, sprint: s.sprinting, firing, scoped, landed: this.landed });
     // Zielfernrohr: Einblenden beim Ansetzen, Versatz der Austrittspupille aus der Lage der Waffe (Wackeln, Rückstoß, Schritte)
     this.scopeT = scoped ? Math.min(1, (this.scopeT || 0) + dt * 6) : 0;
     const eo = this.vm.eyeOff, k = (22 + (1 - (def.adsFov || 0.3)) * 14) * 0.5;   // stärkere Vergrößerung = kleinere Austrittspupille = empfindlicher; halbe Stärke (Spielerwunsch)
     this.scopeOff = this.scopeOff || { x: 0, y: 0 };
     if (eo) { this.scopeOff.x = clamp(eo.x * k, -0.3, 0.3); this.scopeOff.y = clamp(eo.y * k, -0.3, 0.3); }
+  }
+
+  /** Körperkamera: Geschossen wird immer dahin, wohin man zielt (viewDir) – die Waffe zeigt sofort dorthin, die am Körper getragene Kamera zieht erst einen Augenblick später nach
+   *  und schwankt mit Atem und Schritten. Der Unterschied (vx, vy) dreht die Ego-Ansicht der Waffe, damit Visier und Treffer zusammenbleiben. Im Anschlag klein, im Zielfernrohr null. */
+  _nachziehen(dt) {
+    const N = this.nach, s = this.s, F = this.foot, k = N.k = (G.settings.kamera ?? 2) / 2, a = s.adsT, zx = this.yaw + this.recoilY + this.sway.x, zy = this.pitch + this.recoilP + this.sway.y, fern = this.scoped ? 0 : 1;
+    let dx = zx - N.zx, dy = zy - N.zy; N.zx = zx; N.zy = zy; if (Math.abs(dx) > 1.2 || Math.abs(dy) > 1.2) { dx = dy = 0; N.x = N.y = 0; }   // Einstieg oder Sprung der Blickrichtung
+    const q = Math.exp(-dt * lerp(13, 24, a)), g = 0.092 * k * (1 - 0.72 * a) * fern; N.x = (N.x + dx) * q; N.y = (N.y + dy) * q; const l = Math.hypot(N.x, N.y); if (l > g) { const m = g / Math.max(l, 1e-6); N.x *= m; N.y *= m; }
+    const t = G.time, b = F.amt, u = 0.0042 * k * (1 - 0.8 * a) * fern * (0.5 + 1.3 * b + 1.4 * s.suppression);
+    N.vx = N.x + (Math.sin(t * 0.83) * 0.6 + Math.sin(t * 1.71 + 1.3) * 0.4 + Math.sin(t * 4.3 + 0.7) * 0.3 * b) * u; N.vy = N.y + (Math.sin(t * 1.07 + 2.1) * 0.55 + Math.sin(t * 2.03 + 0.4) * 0.35 + Math.sin(t * 5.1) * 0.3 * b) * u;
+    const r = clamp(dx / Math.max(dt, 1e-3), -5, 5), quer = s.vel.x * Math.cos(this.yaw) - s.vel.z * Math.sin(this.yaw); N.kipp = lerp(N.kipp, (r * 0.011 - quer * 0.0075) * k * (1 - 0.8 * a) * fern, Math.min(1, dt * 6)); return N;
   }
 
   /** Todeskamera: schaut auf den Gegner bzw. folgt dem Ragdoll */

@@ -15,6 +15,15 @@ export function schritte(n = 24) {
   return ab(T, null, n);
 }
 
+/** Kosten je Vollbildschritt, verlässlicher als Weglassen: jeden Schritt m-mal zusätzlich rechnen lassen und den Mehraufwand teilen (nichts wird ausgelassen, also wartet die Messung immer auf alles).
+ *  schritt: { name: Schritt-Objekt } – ohne Angabe alle Schritte von Bildkette, indirektem Licht und Lichtschächten */
+export async function mehrfach(n = 10, m = 6, L = null) {
+  const T = {}; if (!L) { L = {}; for (const [w, o] of [['', G.post], ['gi_', G.indirekt], ['dunst_', G.post.dunst]]) for (const k in o || {}) if (o[k] && o[k].rechne && o[k].m) L[w + k] = o[k]; }
+  const { Schritt } = await import('../src/core/bild.js'), THREE = await import('three'), zwei = new THREE.WebGLRenderTarget(1, 1), leer = new Schritt('void main() { aus = vec4( 0.0 ); }');
+  const aus = { base: tp(n) }; for (const [k, s] of Object.entries(L)) { const alt = s.rechne; let r = 0; s.rechne = function (...a) { r++; for (let i = 0; i <= m; i++) { alt.apply(this, a); if (i < m) leer.rechne(a[0], zwei); } };   // dazwischen ein anderes Ziel: sonst zeichnet die Grafikkarte von übereinanderliegenden Vollbildern nur das letzte
+    r = 0; const t = tp(n); delete s.rechne; if (r) aus[k] = +((t - aus.base) / m).toFixed(3); } aus.base2 = tp(n); return aus;
+}
+
 /** Kosten einzelner Objektgruppen (Differenz bei ausgeblendeter Gruppe, samt ihrem Schatten) */
 export function gruppen(L = null, n = 24) {
   const stoff = (o) => (Array.isArray(o.material) ? o.material[0] : o.material), key = (o) => { try { return stoff(o)?.customProgramCacheKey?.() || ''; } catch { return ''; } };

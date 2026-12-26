@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TEIL, zeig, leere, RAUSCH_GLSL } from './geteilt.js';
+import { TEIL, zeig, leere, RAUSCH_GLSL, LINSE_GLSL } from './geteilt.js';
 
 // Vom gerechneten Bild zum fertigen Foto. Ablauf je Bild:
 //   Szene (leicht verwackelt, HDR, mit Tiefe) + Ego-Waffe im selben Durchgang
@@ -90,7 +90,8 @@ void main() {
 }`;
 
 // Zeitliche Glättung mit Hochskalierung. Gerechnet wird in gestauchten Helligkeiten (sonst flackern Glanzlichter) und getrennt nach Helligkeit und Farbe (YCoCg)
-const ZEIT = `uniform sampler2D uJetzt, uTiefe, uAlt, uDunst, uDunstZ; uniform vec4 uP; uniform mat4 uZurueck; uniform vec2 uEin, uAus, uVersatz, uNF; uniform float uNeu, uBel, uDunstAn; uniform mat4 uZuWelt, uVorVP; uniform vec4 uWo[ 24 ], uWoher[ 24 ]; uniform int uZahl;
+const ZEIT = `uniform sampler2D uJetzt, uTiefe, uAlt, uDunst, uDunstZ; uniform vec4 uP; uniform mat4 uZurueck; uniform vec2 uEin, uAus, uVersatz, uNF; uniform float uNeu, uBel, uDunstAn; uniform mat4 uZuWelt, uVorVP; uniform vec4 uWo[ 24 ], uWoher[ 24 ], uLinse, uLinseAlt; uniform int uZahl;
+${LINSE_GLSL}
 vec3 rein( vec3 c ) { c = max( c, 0.0 ) * uBel; c /= 1.0 + hell( c ); return vec3( dot( c, vec3( 0.25, 0.5, 0.25 ) ), dot( c, vec3( 0.5, 0.0, - 0.5 ) ), dot( c, vec3( - 0.25, 0.5, - 0.25 ) ) ); }
 vec3 raus( vec3 t ) { vec3 c = max( vec3( t.x + t.y - t.z, t.x + t.z, t.x - t.y - t.z ), 0.0 ); return c / max( 1.0 - hell( c ), 2e-3 ) / uBel; }
 vec4 verlauf( vec2 uv ) {   // Catmull-Rom aus fünf Abgriffen: bleibt über viele Bilder scharf
@@ -106,7 +107,8 @@ vec4 dunst( vec2 uv, float z ) {
   return S / W;
 }
 void main() {
-  vec2 p = vUv * uEin + uVersatz; ivec2 m = ivec2( floor( p ) ), rand = ivec2( uEin ) - 1; vec2 f = p - vec2( m ) - 0.5; float s = uAus.y / uEin.y, S2 = 2.29 * s * s;
+  // Das Objektiv verzeichnet gleich hier, beim Einsammeln: so wird das Bild nur einmal abgetastet und bleibt scharf
+  vec2 su = gerade( vUv, uLinse ), p = su * uEin + uVersatz; ivec2 m = ivec2( floor( p ) ), rand = ivec2( uEin ) - 1; vec2 f = p - vec2( m ) - 0.5; float s = uAus.y / uEin.y * ( length( vUv - 0.5 ) + 1e-4 ) / ( length( su - 0.5 ) + 1e-4 ), S2 = 2.29 * s * s;
   vec3 S = vec3( 0.0 ), m1 = vec3( 0.0 ), m2 = vec3( 0.0 ), mn = vec3( 1e9 ), mx = vec3( - 1e9 ), nah = vec3( 0.0 ); float W = 0.0, wn = - 1.0, zm = 2.0, zc = 2.0, am = 1.0; ivec2 zi = m;
   for ( int y = - 1; y <= 1; y ++ ) for ( int x = - 1; x <= 1; x ++ ) {
     ivec2 q = clamp( m + ivec2( x, y ), ivec2( 0 ), rand ); vec4 c = texelFetch( uJetzt, q, 0 ); vec3 t = rein( c.rgb ); float d = texelFetch( uTiefe, q, 0 ).r; vec2 o = vec2( x, y ) - f; float w = exp( - dot( o, o ) * S2 );
@@ -114,7 +116,7 @@ void main() {
   }
   vec3 jetzt = W > 1e-3 ? S / W : nah; m1 /= 9.0; vec3 sg = sqrt( max( m2 / 9.0 - m1 * m1, 0.0 ) );
   if ( uDunstAn > 0.5 && zc > ${VORN.toFixed(3)} ) {   // Lichtschächte liegen in Viertelgröße vor und werden erst hier eingerechnet
-    vec4 D = dunst( vUv, meter( zc ) ); vec3 a0 = raus( jetzt ) * D.a + D.rgb, a1 = raus( m1 ) * D.a + D.rgb; vec3 n0 = rein( a0 ), v1 = rein( a1 ) - m1; mn += v1; mx += v1; m1 += v1; jetzt = n0;
+    vec4 D = dunst( su, meter( zc ) ); vec3 a0 = raus( jetzt ) * D.a + D.rgb, a1 = raus( m1 ) * D.a + D.rgb; vec3 n0 = rein( a0 ), v1 = rein( a1 ) - m1; mn += v1; mx += v1; m1 += v1; jetzt = n0;
   }
   // Wo war dieser Punkt im vorigen Bild? Maßgeblich ist der vorderste Nachbar, damit Kanten mitwandern
   bool waffe = zm < ${VORN.toFixed(3)}, kennt = false; vec2 dv = vec2( 0.0 );
@@ -123,8 +125,8 @@ void main() {
       vec3 q = ( uZuWelt * o ).xyz; for ( int i = 0; i < uZahl; i ++ ) { vec3 d = q - uWo[ i ].xyz; if ( dot( d.xz, d.xz ) < uWo[ i ].w * uWo[ i ].w && abs( d.y - 0.9 ) < 1.7 ) { float a = uWoher[ i ].w, cs = cos( a ), sn = sin( a ); c = uVorVP * vec4( uWoher[ i ].xyz + vec3( d.x * cs + d.z * sn, d.y, d.z * cs - d.x * sn ), 1.0 ); kennt = true; break; } }
     }
     dv = c.xy / c.w * 0.5 + 0.5 - ( vec2( zi ) + 0.5 - uVersatz ) / uEin; }
-  vec2 uv = vUv + dv; float weg = length( dv * uAus ); bool drin = uNeu < 0.5 && uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0;
-  vec4 A = drin ? verlauf( uv ) : vec4( 0.0 ); if ( ! drin || A.a <= 0.0 ) { aus = vec4( raus( mix( nah, jetzt, 0.7 ) ), 0.4 ); return; }
+  vec2 uv = krumm( su + dv, uLinseAlt ); float weg = length( dv * uAus ); bool drin = uNeu < 0.5 && uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0;
+  vec4 A = drin ? verlauf( uv ) : vec4( 0.0 ); if ( ! drin || A.a <= 0.0 ) { aus = vec4( raus( mix( m1, jetzt, 0.55 ) ), 0.4 ); return; }   // ohne Vorgeschichte lieber weich als mit sichtbarem Punktraster
   // Altes auf das begrenzen, was die Nachbarschaft jetzt zeigt: verhindert Schlieren hinter Bewegtem. Steht das Bild still, darf der Spielraum größer sein (feine Halme flimmern sonst)
   float g = mix( 1.75, 1.0, smoothstep( 0.05, 2.5, weg ) ); if ( am < 0.5 ) g = 0.9; vec3 lo = max( m1 - sg * g, mn ), hi = min( m1 + sg * g, mx ), alt = rein( A.rgb ), mi = ( lo + hi ) * 0.5, e = ( hi - lo ) * 0.5 + 1e-5, dd = ( alt - mi ) / e; float ma = max( abs( dd.x ), max( abs( dd.y ), abs( dd.z ) ) ); if ( ma > 1.0 ) alt = mi + ( alt - mi ) / ma;
   float wmax = am < 0.5 ? ( kennt ? 5.0 : 2.2 ) : waffe ? 6.0 : mix( 15.0, 9.0, smoothstep( 1.0, 24.0, weg ) ), wa = min( A.a, wmax ) * ( 1.0 - 0.45 * clamp( ma - 1.0, 0.0, 1.0 ) ), wj = clamp( W, 0.06, 1.2 );
@@ -154,28 +156,43 @@ void main() {
   aus = vec4( S / W, m.g, 0.0, 1.0 );
 }`;
 
-const ENTWICKELN = `uniform sampler2D tDiffuse, tBloom, tHell, tUmgebung; uniform vec4 uLokal; uniform float uBloom, uTeil, uSat, uContrast, uVignette, uHurt, uSupp, uFlash, uTime, uSharp, uScope, uScopeR, uAspect, uAuto, uMitte; uniform vec3 uTint; uniform vec2 uPx, uScopeOff, uKurve, uBlende;
+// Objektiv und Sensor (uKam): x Bildkreis kleiner als das Bild (dunkle Ecken), y Rauschen des Sensors, z Farbsaum und Unschärfe zum Rand hin, w Farbentwicklung einer Körperkamera
+const ENTWICKELN = `uniform sampler2D tDiffuse, tBloom, tHell, tUmgebung, tTief; uniform vec4 uLokal, uKam, uLinse; uniform mat3 uSchwenk; uniform vec2 uTan; uniform float uWisch, uNr; uniform float uBloom, uTeil, uSat, uContrast, uVignette, uHurt, uSupp, uFlash, uTime, uSharp, uScope, uScopeR, uAspect, uAuto, uMitte; uniform vec3 uTint; uniform vec2 uPx, uScopeOff, uKurve, uBlende;
 #include <tonemapping_pars_fragment>
+${LINSE_GLSL}
 uint pcg( uint v ) { uint s = v * 747796405u + 2891336453u, w = ( ( s >> ( ( s >> 28u ) + 4u ) ) ^ s ) * 277803737u; return ( w >> 22u ) ^ w; }
 /** Filmkorn, -1 bis 1 (kleine Werte häufiger); ganze Zahlen statt Sinus und Brüche, sonst entsteht ein Webmuster */
 float korn( ivec2 p, int bild ) { uint h = pcg( uint( p.x ) + pcg( uint( p.y ) + pcg( uint( bild ) ) ) ); return float( h & 65535u ) / 65535.0 + float( h >> 16u ) / 65535.0 - 1.0; }
 vec3 zu( vec3 c ) { return c / ( 1.0 + hell( c ) ); }
+/** Farben wie aus einer Überwachungs- oder Körperkamera: blass, Grün geht ins Olive und Trockene, Himmelblau ins Graue */
+vec3 blass( vec3 c, float k ) {
+  float l = hell( c ), g = clamp( ( c.g - max( c.r, c.b ) ) / max( c.g, 1e-4 ) * 2.5, 0.0, 1.0 ), b = clamp( ( c.b - max( c.r, c.g ) ) / max( c.b, 1e-4 ) * 1.6, 0.0, 1.0 );
+  c = mix( c, l * vec3( 1.10, 0.99, 0.78 ), g * 0.42 * k ); c = mix( c, l * vec3( 0.93, 1.0, 1.12 ), b * 0.55 * k ); return mix( vec3( hell( c ) ), c, 1.0 - 0.22 * k );
+}
 void main() {
   // Zielfernrohr: Bild nur im Okular (Radius in Bildhöhen), zum Rand hin Verzeichnung und Farbsaum; die Austrittspupille wandert mit dem Auge
-  vec2 uv = vUv, sp = ( vUv - 0.5 ) * vec2( uAspect, 1.0 ), dc = vUv - 0.5, cofs = dc * dot( dc, dc ) * 0.0022; float sr = length( sp ) / uScopeR;
-  if ( uScope > 0.0 ) { uv = 0.5 + sp * ( 1.0 - 0.07 * sr * sr ) / vec2( uAspect, 1.0 ); cofs = sp / vec2( uAspect, 1.0 ) * smoothstep( 0.5, 1.0, sr ) * 0.008; }
-  // Schärfen: kontrastabhängig (RCAS), damit harte Kanten keine Säume bekommen
-  vec3 roh = textureLod( tDiffuse, uv, 0.0 ).rgb; roh.r = textureLod( tDiffuse, uv + cofs, 0.0 ).r; roh.b = textureLod( tDiffuse, uv - cofs, 0.0 ).b;
+  vec2 uv = vUv, sp = ( vUv - 0.5 ) * vec2( uAspect, 1.0 ), dc = vUv - 0.5; float sr = length( sp ) / uScopeR, ra = length( sp ) * 2.0 / length( vec2( uAspect, 1.0 ) ), r2 = ra * ra;   // ra: Bildmitte 0, Ecke 1
+  vec2 saum = dc * r2 * ( 0.0011 + r2 * uKam.z ), wi = vec2( 0.0 );
+  if ( uScope > 0.0 ) { uv = 0.5 + sp * ( 1.0 - 0.07 * sr * sr ) / vec2( uAspect, 1.0 ); saum = sp / vec2( uAspect, 1.0 ) * smoothstep( 0.5, 1.0, sr ) * 0.008; }
+  // Schwenk: Während der Verschluss offen ist, wandert das Bild weiter. Die Waffe bewegt sich mit der Kamera und bleibt scharf
+  if ( uWisch > 0.0 ) { vec2 q = gerade( uv, uLinse ); if ( textureLod( tTief, q, 0.0 ).r > 0.0 ) { vec3 d = uSchwenk * vec3( ( q * 2.0 - 1.0 ) * uTan, - 1.0 ); wi = ( krumm( 0.5 - 0.5 * d.xy / ( d.z * uTan ), uLinse ) - uv ) * uWisch; wi *= min( 1.0, 0.045 / max( length( wi ), 1e-5 ) ); } }
+  float weit = length( saum / uPx ), wl = length( wi / uPx ); bool weich = max( weit, wl ) > 1.2; vec3 roh = textureLod( tDiffuse, uv, 0.0 ).rgb;
+  if ( weich ) {   // Farbsaum, Randunschärfe und Schwenk in einem: Proben entlang der Strecke, Rot zählt außen mehr, Blau innen
+    vec3 S = vec3( 0.0 ), W = vec3( 0.0 ); float v = korn( ivec2( gl_FragCoord.xy ), int( uNr ) ) * 0.5 * smoothstep( 6.0, 20.0, max( weit, wl ) ), bunt = 0.9 * weit / ( weit + wl ); int n = wl > 34.0 ? 14 : 8; float st = 2.0 / float( n );   // unregelmäßig versetzt: ein festes Raster wäre als Netz zu sehen
+    for ( int i = 0; i < n; i ++ ) { float t = ( float( i ) + 0.5 + v ) * st - 1.0; vec2 q = uv + saum * t + wi * t * 0.5; vec3 w = vec3( 1.0 + bunt * t, 1.0, 1.0 - bunt * t ); if ( wl > 1.2 && textureLod( tTief, gerade( q, uLinse ), 0.0 ).r < 0.0 ) w *= 0.02; S += min( textureLod( tDiffuse, q, 0.0 ).rgb, vec3( 400.0 ) ) * w; W += w; }
+    roh = S / W;
+  }
   float bel = exp2( clamp( ( uMitte - texelFetch( tHell, ivec2( 0 ), 0 ).r ) * uAuto, uBlende.x, uBlende.y ) );
   if ( uLokal.x + uLokal.y > 0.0 ) {   // dunkle Bereiche (Hauseingang) etwas aufhellen, sehr helle (Blick aus dem Fenster) etwas zurücknehmen
     float L = log2( max( hell( roh ), 1e-4 ) ), S = 0.0, W = 0.0; vec2 g = uv * vec2( textureSize( tUmgebung, 0 ) ) - 0.5, f = fract( g ); ivec2 b = ivec2( floor( g ) ), rand = textureSize( tUmgebung, 0 ) - 1;
     for ( int i = 0; i < 4; i ++ ) { ivec2 o = ivec2( i & 1, i >> 1 ); float v = texelFetch( tUmgebung, clamp( b + o, ivec2( 0 ), rand ), 0 ).r; vec2 q = mix( 1.0 - f, f, vec2( o ) ); float w = ( q.x * q.y + 0.02 ) * ( exp( - ( v - L ) * ( v - L ) * 0.25 ) + 0.01 ); S += v * w; W += w; }
     float e = uMitte - log2( bel ) - S / W; bel *= exp2( clamp( max( e - uLokal.z, 0.0 ) * uLokal.x + min( e + uLokal.w, 0.0 ) * uLokal.y, - 1.5, 1.8 ) );
   }
-  { vec3 e = zu( roh * bel ), b = zu( textureLod( tDiffuse, uv + vec2( 0.0, - uPx.y ), 0.0 ).rgb * bel ), d = zu( textureLod( tDiffuse, uv + vec2( - uPx.x, 0.0 ), 0.0 ).rgb * bel ), f = zu( textureLod( tDiffuse, uv + vec2( uPx.x, 0.0 ), 0.0 ).rgb * bel ), h = zu( textureLod( tDiffuse, uv + vec2( 0.0, uPx.y ), 0.0 ).rgb * bel );
+  if ( ! weich ) { // Schärfen: kontrastabhängig (RCAS), damit harte Kanten keine Säume bekommen
+    vec3 e = zu( roh * bel ), b = zu( textureLod( tDiffuse, uv + vec2( 0.0, - uPx.y ), 0.0 ).rgb * bel ), d = zu( textureLod( tDiffuse, uv + vec2( - uPx.x, 0.0 ), 0.0 ).rgb * bel ), f = zu( textureLod( tDiffuse, uv + vec2( uPx.x, 0.0 ), 0.0 ).rgb * bel ), h = zu( textureLod( tDiffuse, uv + vec2( 0.0, uPx.y ), 0.0 ).rgb * bel );
     vec3 mn = min( min( b, d ), min( f, h ) ), mx = max( max( b, d ), max( f, h ) ), l0 = min( mn, e ) / max( 4.0 * mx, 1e-4 ), l1 = ( 1.0 - max( mx, e ) ) / min( 4.0 * mn - 4.0, - 1e-4 ), l = max( - l0, l1 );
-    float w = max( - 0.1875, min( max( l.r, max( l.g, l.b ) ), 0.0 ) ) * uSharp; vec3 t = max( ( w * ( b + d + f + h ) + e ) / ( 4.0 * w + 1.0 ), 0.0 ); roh = t / max( 1.0 - hell( t ), 2e-3 ); }
-  vec3 lb = textureLod( tBloom, uv, 0.0 ).rgb * uTeil * bel, col = mix( roh, lb, uBloom ) * uTint; float l = hell( col );
+    float w = max( - 0.1875, min( max( l.r, max( l.g, l.b ) ), 0.0 ) ) * uSharp; vec3 t = max( ( w * ( b + d + f + h ) + e ) / ( 4.0 * w + 1.0 ), 0.0 ); roh = t / max( 1.0 - hell( t ), 2e-3 ); } else roh *= bel;
+  vec3 lb = textureLod( tBloom, uv, 0.0 ).rgb * uTeil * bel, col = mix( roh, lb, uBloom ); if ( uKam.w > 0.0 ) col = blass( col, uKam.w ); col *= uTint; float l = hell( col );
   col = mix( vec3( l ), col, uSat * ( 1.0 - uHurt * 0.65 - uSupp * 0.4 ) );
   vec2 d = vUv - 0.5; float r = length( d * vec2( 1.25, 1.0 ) ); col *= mix( 1.0, smoothstep( 0.95, 0.25, r ), uVignette + uSupp * 0.3 + uHurt * 0.2 );
   col = mix( col, col * vec3( 1.35, 0.5, 0.45 ), uHurt * smoothstep( 0.2, 0.75, r ) ); col += uFlash;
@@ -183,7 +200,8 @@ void main() {
     float tube = smoothstep( 1.0, 0.965, sr ), pr = length( sp - uScopeOff ) / ( uScopeR * 0.985 ), pupil = smoothstep( 1.0, 0.8, pr ); col *= tube * pupil * mix( 1.0, 0.62, smoothstep( 0.62, 1.0, sr ) ) * 0.94;
     float rim = smoothstep( 1.0, 1.02, sr ) * smoothstep( 1.11, 1.04, sr ); col += rim * vec3( 0.022, 0.024, 0.027 ) * ( 0.6 + 0.8 * max( 0.0, dot( normalize( sp + 1e-5 ), vec2( - 0.6, 0.8 ) ) ) ); col = mix( vec3( 0.0 ), col, clamp( uScope * 1.6 - 0.25, 0.0, 1.0 ) );
   }
-  float gr = korn( ivec2( gl_FragCoord.xy ), int( uTime * 60.0 ) ); col += gr * 0.014 * ( 0.25 + sqrt( max( l, 0.0 ) ) * 0.5 );   // Filmkorn
+  if ( uKam.x > 0.0 && uScope <= 0.0 ) { float R = mix( 1.16, 0.972, uKam.x ); col *= smoothstep( vec3( R + 0.040, R + 0.030, R + 0.022 ), vec3( R - 0.030, R - 0.042, R - 0.054 ), vec3( ra ) ); }   // Bildkreis: Rot reicht am weitesten, daher der orange Saum
+  { ivec2 p = ivec2( gl_FragCoord.xy ); int n = int( uTime * 60.0 ); float gr = korn( p, n ), k = 0.014 + uKam.y * smoothstep( 0.0, 4.0, log2( bel ) ); vec3 bu = vec3( gr ); if ( uKam.y > 0.0 ) bu = mix( bu, vec3( korn( p + 911, n ), gr, korn( p + 377, n ) ), 0.5 ); col += bu * k * ( 0.25 + sqrt( max( l, 0.0 ) ) * 0.5 ); }   // Filmkorn; je dunkler die Szene, desto mehr muss der Sensor verstärken
   col = AgXToneMapping( max( col, 0.0 ) ); float tl = hell( col ); col = max( mix( vec3( tl ), col, mix( 0.78, 1.17, smoothstep( 0.0, 0.20, tl ) ) ), 0.0 );   // tiefe Schatten blasser (Film): schwarze Waffen bleiben schwarz statt blau
   col = mix( pow( col, vec3( uKurve.x ) ), col * pow( max( tl, 1e-4 ), uKurve.x - 1.0 ), 0.45 ) * uKurve.y; col = clamp( col, 0.0, 1.0 );
   aus = vec4( mix( pow( col, vec3( 0.41666 ) ) * 1.055 - 0.055, col * 12.92, vec3( lessThanEqual( col, vec3( 0.0031308 ) ) ) ), 1.0 );
@@ -191,10 +209,10 @@ void main() {
 
 export const QUALITY_NAMES = ['Niedrig', 'Mittel', 'Hoch', 'Ultra'];
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
-const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _q = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _r = new THREE.Matrix3(), _v = new THREE.Vector3(), _q = new THREE.Vector3();
 
 export class Bild {
-  constructor(renderer) { this.r = renderer; this.an = false; this.q = -1; this.ipr = 0; this.nr = 0; this.sharp = 0.6; this.mip = 0.5; this.schnitt = true; this.dunst = null; this.schatten = null; this.indirekt = null; this.vorVP = new THREE.Matrix4(); this.wo = new Float32Array(24 * 4); this.woher = new Float32Array(24 * 4); this.figuren = []; this.letzte = new Map(); }
+  constructor(renderer) { this.r = renderer; this.an = false; this.q = -1; this.ipr = 0; this.nr = 0; this.sharp = 0.6; this.mip = 0.5; this.woelbung = 0; this.wisch = 0; this.vorR = new THREE.Matrix3(); this.schnitt = true; this.dunst = null; this.schatten = null; this.indirekt = null; this.vorVP = new THREE.Matrix4(); this.wo = new Float32Array(24 * 4); this.woher = new Float32Array(24 * 4); this.figuren = []; this.letzte = new Map(); }
   /** interne Pixeldichte der Szene (Ausgabe: Pixeldichte des Renderers) */
   get pr() { return this.ipr || this.r.getPixelRatio(); }
 
@@ -205,12 +223,12 @@ export class Bild {
     const { uP, uP2, uZurueck, uNF, uNeu, uNr } = this.G;
     this.tiefPass = new Schritt(TIEFE, { uTiefe: T(), uNF, uTeiler: Z(2) });
     if (q >= 2) { this.aoPass = new Schritt(AO, { uTief: T(), uAlt: T(), uZurueck, uP, uP2, uGr: V(4), uSonne: V(3), uNr, uRad: Z(1.35), uNeu, uKontakt: Z(1) }); this.aoGlatt = new Schritt(GLATT, { uAo: T(), uGr: V(4) }); }
-    this.zeit = new Schritt(ZEIT, { uJetzt: T(), uTiefe: T(), uAlt: T(), uDunst: T(), uDunstZ: T(), uDunstAn: Z(0), uP, uZurueck, uEin: V(2), uAus: V(2), uVersatz: V(2), uNF, uNeu, uBel: Z(1), uZuWelt: M4(), uVorVP: { value: this.vorVP }, uWo: { value: this.wo }, uWoher: { value: this.woher }, uZahl: Z(0) });
+    this.zeit = new Schritt(ZEIT, { uJetzt: T(), uTiefe: T(), uAlt: T(), uDunst: T(), uDunstZ: T(), uDunstAn: Z(0), uP, uZurueck, uEin: V(2), uAus: V(2), uVersatz: V(2), uNF, uNeu, uBel: Z(1), uZuWelt: M4(), uVorVP: { value: this.vorVP }, uWo: { value: this.wo }, uWoher: { value: this.woher }, uZahl: Z(0), uLinse: V(4), uLinseAlt: { value: TEIL.uLinse } });
     this.klein = new Schritt(KLEIN, { uT: T(), uPx: V(2), uErst: Z(0) }); this.gross = new Schritt(GROSS, { uT: T(), uPx: V(2), uK: Z(1) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation, transparent: true });
     this.messen = new Schritt(MESSEN, { uT: T(), uAlt: T(), uDt: Z(0), uNeu, uGrenz: { value: new THREE.Vector2(-8, 3) } });
     this.dev = new Schritt(ENTWICKELN, {
       tDiffuse: T(), tBloom: T(), tHell: T(), uBloom: Z(0.055), uTeil: Z(1), uSat: Z(1), uContrast: Z(1), uVignette: Z(0.24), uKurve: { value: new THREE.Vector2(1.65, 1.28) }, toneMappingExposure: Z(1), uSharp: Z(0.6), uTime: Z(0), uPx: V(2), uTint: { value: new THREE.Vector3(1.02, 1.0, 0.97) },
-      uHurt: Z(0), uSupp: Z(0), uFlash: Z(0), uScope: Z(0), uScopeR: Z(0.33), uScopeOff: V(2), uAspect: Z(16 / 9), uAuto: Z(0.85), uMitte: Z(-1.68), uBlende: { value: new THREE.Vector2(-1.8, 4.6) }, tUmgebung: T(), uLokal: { value: new THREE.Vector4(0.32, 0.2, 0.9, 1.6) } });   // uLokal: Aufhellen, Abdunkeln (Anteil), ab wie vielen Blendenstufen darunter / darüber
+      uHurt: Z(0), uSupp: Z(0), uFlash: Z(0), uScope: Z(0), uScopeR: Z(0.33), uScopeOff: V(2), uAspect: Z(16 / 9), uAuto: Z(0.85), uMitte: Z(-1.68), tTief: T(), uKam: V(4), uLinse: V(4), uSchwenk: { value: new THREE.Matrix3() }, uTan: V(2), uWisch: Z(0), uNr: Z(0), uBlende: { value: new THREE.Vector2(-1.8, 4.6) }, tUmgebung: T(), uLokal: { value: new THREE.Vector4(0.32, 0.2, 0.9, 1.6) } });   // uLokal: Aufhellen, Abdunkeln (Anteil), ab wie vielen Blendenstufen darunter / darüber
     this.umg = new Schritt(UMGEBUNG, { uT: T(), uSchritt: Z(1), uErst: Z(1) }); this.grade = { material: this.dev.m };
     this.hell = [ziel(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), ziel(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })];
     this.setSize(innerWidth, innerHeight); this.schnitt = true;
@@ -232,7 +250,7 @@ export class Bild {
   }
 
   /** Zielfernrohr-Durchsicht: on (0…1), Radius in Bildhöhen, Versatz der Austrittspupille (Bildhöhen) */
-  setScope(on, r, ox, oy) { if (!this.an) return false; const u = this.dev.u; u.uScope.value = on; u.uScopeR.value = r; u.uScopeOff.value.set(ox, oy); u.uAspect.value = innerWidth / innerHeight; return true; }
+  setScope(on, r, ox, oy) { if (!this.an) return false; const u = this.dev.u; u.uScope.value = on; u.uScopeR.value = r; u.uScopeOff.value.set(ox, oy); return true; }
   setEffects(hurt, supp, flash) { if (!this.an) return; const u = this.dev.u; u.uHurt.value = hurt; u.uSupp.value = supp; u.uFlash.value = flash; }
 
   /** gemessene mittlere Helligkeit (log2), für die Prüfwerkzeuge */
@@ -265,7 +283,9 @@ export class Bild {
     }
     if (GI) GI.rechne(this, cam, u);
     const D = this.dunst && !this.dunstAus ? this.dunst.rechne(this, cam, neu) : null;
-    { const [a, b] = this.alt, Z = this.zeit.u; Z.uJetzt.value = this.szene.texture; Z.uTiefe.value = this.szene.depthTexture; Z.uAlt.value = b.texture; Z.uDunst.value = D ? D.textures[0] : null; Z.uDunstZ.value = D ? D.textures[1] : null; Z.uDunstAn.value = D ? 1 : 0; Z.uVersatz.value.set(jx, jy); Z.uBel.value = r.toneMappingExposure; this._bewegung(this.figuren, cam); this.zeit.rechne(r, a); this.alt = [b, a]; this.fertig = a; }
+    { const [a, b] = this.alt, Z = this.zeit.u; Z.uJetzt.value = this.szene.texture; Z.uTiefe.value = this.szene.depthTexture; Z.uAlt.value = b.texture; Z.uDunst.value = D ? D.textures[0] : null; Z.uDunstZ.value = D ? D.textures[1] : null; Z.uDunstAn.value = D ? 1 : 0; Z.uVersatz.value.set(jx, jy); Z.uBel.value = r.toneMappingExposure; this._bewegung(this.figuren, cam);
+      const tx = 1 / P.elements[0], ty = 1 / P.elements[5], ecke = Math.hypot(tx, ty), w = this.woelbung * Math.atan(ecke), L = Z.uLinse.value; if (w > 0.01) L.set(w, Math.tan(w), tx / ecke, ty / ecke); else L.set(0, 0, 0, 0); if (neu) L.toArray(TEIL.uLinse);
+      this.zeit.rechne(r, a); L.toArray(TEIL.uLinse); this.alt = [b, a]; this.fertig = a; }
     wackeln(cam, -1); this.vorVP.copy(VP); zeig(r, TEIL.uVorBild, this.fertig.texture);
 
     const K = this.klein.u, M = this.mips; let q = this.fertig; for (let i = 0; i < M.length; i++) { K.uT.value = q.texture; K.uPx.value.set(1 / q.width, 1 / q.height).multiplyScalar(i ? 1 : 1.6); K.uErst.value = i ? 0 : 1; this.klein.rechne(r, M[i]); q = M[i]; }
@@ -273,12 +293,14 @@ export class Bild {
     { const Q = this.umg.u; let q = M[1]; for (let i = 0; i < 5; i++) { Q.uT.value = q.texture; Q.uErst.value = i ? 0 : 1; Q.uSchritt.value = [1, 2, 4, 8, 3][i]; const z = this.umgZ[i & 1]; this.umg.rechne(r, z); q = z; } this.dev.u.tUmgebung.value = q.texture; }
     const U = this.gross.u; for (let i = M.length - 1; i > 0; i--) { U.uT.value = M[i].texture; U.uPx.value.set(1 / M[i].width, 1 / M[i].height); U.uK.value = 0.85; this.gross.rechne(r, M[i - 1]); }
     let sum = 0; for (let i = 0; i < M.length; i++) sum += 0.85 ** i;
-    const E = this.dev.u; E.uTime.value += dt || 0; E.tDiffuse.value = this.fertig.texture; E.tBloom.value = M[0].texture; E.toneMappingExposure.value = r.toneMappingExposure; E.uSharp.value = this.sharp; E.uBloom.value = this.leuchten ?? 0.055; E.uTeil.value = 1 / sum; this.dev.rechne(r, null);
+    const E = this.dev.u; E.uAspect.value = this.AW / this.AH; E.uLinse.value.fromArray(TEIL.uLinse); E.uTan.value.set(1 / P.elements[0], 1 / P.elements[5]); E.uNr.value = this.nr % 64;
+    _r.setFromMatrix4(cam.matrixWorld); E.uSchwenk.value.multiplyMatrices(this.vorR, _r); const sw = E.uSchwenk.value.elements, dreht = Math.hypot(sw[2], sw[6], sw[1]); E.uWisch.value = this.wisch > 0 && !neu && dreht > 0.0015 && dt > 0 && (this.aoPass || GI) ? Math.min(1, this.wisch / dt) : 0; E.tTief.value = this.tief.texture; this.vorR.setFromMatrix4(cam.matrixWorldInverse);
+    E.uTime.value += dt || 0; E.tDiffuse.value = this.fertig.texture; E.tBloom.value = M[0].texture; E.toneMappingExposure.value = r.toneMappingExposure; E.uSharp.value = this.sharp; E.uBloom.value = this.leuchten ?? 0.055; E.uTeil.value = 1 / sum; this.dev.rechne(r, null);
     r.autoClear = auto;
   }
 
   dispose() {
-    TEIL.uMip[0] = 0; TEIL.uMip[1] = 1; if (!this.an) return; this.an = false; leere(this.r, TEIL.uAO); leere(this.r, TEIL.uVorBild); for (const t of [this.szene, this.tief, ...(this.ao || []), this.aoZ, ...(this.alt || []), ...(this.mips || []), ...(this.hell || []), ...(this.umgZ || [])]) if (t) { t.dispose(); t.depthTexture?.dispose(); }
+    TEIL.uMip[0] = 0; TEIL.uMip[1] = 1; TEIL.uLinse.fill(0); if (!this.an) return; this.an = false; leere(this.r, TEIL.uAO); leere(this.r, TEIL.uVorBild); for (const t of [this.szene, this.tief, ...(this.ao || []), this.aoZ, ...(this.alt || []), ...(this.mips || []), ...(this.hell || []), ...(this.umgZ || [])]) if (t) { t.dispose(); t.depthTexture?.dispose(); }
     for (const s of [this.tiefPass, this.aoPass, this.aoGlatt, this.zeit, this.klein, this.gross, this.messen, this.dev, this.umg]) if (s) s.weg();
     this.szene = this.tief = this.aoZ = this.aoPass = this.aoGlatt = this.grade = null; this.ao = this.alt = this.mips = this.umgZ = null; this.W = this.H = this.AW = this.AH = 0; this._bt = 0; TEIL.uBild[0] = 0;
   }

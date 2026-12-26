@@ -257,7 +257,7 @@ export class ViewModel {
   throwTube(g) {
     if (!G.effects || !G.effects.dropProp) return;
     const cam = G.camera, m = cloneGun(g); g.updateMatrixWorld(true);
-    m.position.copy(cam.localToWorld(g.getWorldPosition(new THREE.Vector3()))); m.quaternion.copy(cam.quaternion).multiply(g.getWorldQuaternion(new THREE.Quaternion()));
+    this.inWelt(g, m.position, m.quaternion);
     G.effects.dropProp(m, new THREE.Vector3(1.6, -0.6, 0.4).applyQuaternion(cam.quaternion).add(this.P.s.vel));
   }
 
@@ -332,7 +332,7 @@ export class ViewModel {
       _cv.copy(c.p).applyMatrix4(this.cam.matrixWorldInverse).applyMatrix4(this.cam.projectionMatrix);
       const out = Math.abs(_cv.x) > 1.08 || Math.abs(_cv.y) > 1.08 || c.p.z > -0.05;
       if (c.t > 0.6 || (out && c.t > 0.05)) {
-        const wp = cam.localToWorld(c.p.clone());
+        const wp = this.zurWelt(c.p.clone());
         const wv = c.v.clone().applyQuaternion(cam.quaternion).add(this.P.s.vel);
         const wq = c.q.clone().premultiply(cam.quaternion), ww = c.w.clone().applyQuaternion(cam.quaternion);
         G.effects.casing(wp, wv, c.ammo, wq, ww);
@@ -346,7 +346,7 @@ export class ViewModel {
     const cam = G.camera;
     part.updateMatrixWorld(true);
     const mesh = part.clone(true);
-    const wp = cam.localToWorld(part.getWorldPosition(new THREE.Vector3()));
+    const wp = this.zurWelt(part.getWorldPosition(new THREE.Vector3()));
     mesh.position.copy(wp);
     mesh.quaternion.copy(cam.quaternion).multiply(part.getWorldQuaternion(new THREE.Quaternion()));
     G.effects.dropProp(mesh, new THREE.Vector3(0, -1.5, 0).applyQuaternion(cam.quaternion).add(this.P.s.vel));
@@ -367,13 +367,12 @@ export class ViewModel {
       this.shade = (this.shade ?? 1) + ((this.shadeTarget ?? 1) - (this.shade ?? 1)) * Math.min(1, dt * 7);
       this.sun.color.copy(A.sunCol); this.sun.intensity = this.shade;
       // Umgebungslicht und Spiegelungen aus dem Himmel der Karte, in die Blickrichtung gedreht
-      if (this.scene.environment !== A.envMap) { this.scene.environment = A.envMap; this.scene.environmentIntensity = G.scene.environmentIntensity * 1.25; this.hemi.intensity = 0; this.fill.intensity = 1.15; this.fill.color.set(0xf1f2f4); this.fill.position.set(-0.8, 0.9, 1.2); }   // leichte Aufhellung von der Kameraseite: die Waffe bleibt lesbar
+      if (this.scene.environment !== A.envMap) { this.scene.environment = A.envMap; this.scene.environmentIntensity = G.scene.environmentIntensity * 0.9; this.hemi.intensity = 0; this.fill.intensity = 0.42; this.fill.color.set(0xf1f2f4); this.fill.position.set(-0.8, 0.9, 1.2); }   // leichte Aufhellung von der Kameraseite: die Waffe bleibt lesbar
       _e2.setFromQuaternion(G.camera.quaternion, 'YXZ'); this.scene.environmentRotation.set(-_e2.x, -_e2.y, -_e2.z, 'YXZ');
       if (G.night) { this.fill.intensity = 0.05; const F = G.flashlight; this.spill.intensity = F ? F.k * 0.3 : 0; }   // nachts keine Aufhellung, nur das zurückgeworfene Lampenlicht
     }
     // --- Federn: Mausträgheit, Landung, Rückstoß
-    this.lagS.v.y += -Input.mouse.dx * 0.0042 * (1 - s.adsT * 0.6);
-    this.lagS.v.x += -Input.mouse.dy * 0.0042 * (1 - s.adsT * 0.6);
+    const tr = 0.0042 * (1 - s.adsT * 0.6) * (1 - 0.35 * (G.settings.kamera ?? 2)); this.lagS.v.y += -Input.mouse.dx * tr; this.lagS.v.x += -Input.mouse.dy * tr;   // mit der Körperkamera führt die Waffe, statt nachzuhängen (player.js, _nachziehen)
     if (ctx.landed) this.landS.v.y -= Math.min(1.2, ctx.landed * 0.11);
     for (let i = this.cyc.length - 1; i >= 0; i--) { const e = this.cyc[i]; if ((e.t -= dt) > 0) continue; this.cyc.splice(i, 1); this.kickP.v.z += e.z * Math.sqrt(this.kickP.k) * (1 - s.adsT * 0.3); this.kickR.v.x += e.r * Math.sqrt(this.kickR.k) * (1 - s.adsT * 0.5); }
     this.load = Math.max(0, this.load - dt * 3.2);
@@ -526,7 +525,7 @@ export class ViewModel {
     this.heat = Math.max(0, this.heat - dt * (0.6 + this.heat * 0.08));
     if (this.heat > 5 && G.time - (w.lastShot || 0) > 0.25 && (this.wispT -= dt) <= 0) {
       this.wispT = rand(0.05, 0.12);
-      const p = G.camera.localToWorld(ud.muzzle.getWorldPosition(_c));
+      const p = this.zurWelt(ud.muzzle.getWorldPosition(_c));
       G.effects.barrelWisp(p.x, p.y + 0.02, p.z, Math.min(1.4, (this.heat - 5) / 10 + 0.4));
     }
     this.flashLight.intensity = Math.max(0, this.flashLight.intensity - dt * 120);
@@ -551,8 +550,13 @@ export class ViewModel {
       if (wf.ring === 1) { if (alt !== 1) this.splintRel.copy(r.matrix).invert().multiply(n.matrix).multiply(P.splint.matrix); s.matrix.multiplyMatrices(r.matrix, this.splintRel); } else s.matrix.multiplyMatrices(n.matrix, P.splint.matrix);
     }
     if (!los) return; const cam = G.camera, k = Math.tan(cam.fov * Math.PI / 360) / Math.tan(this.cam.fov * Math.PI / 360);   // die Welt hat einen anderen Bildwinkel als die Ego-Ansicht: gleiche Stelle im Bild
-    this.P.nadeLos(typ, cam.localToWorld(new THREE.Vector3(h.position.x * k, h.position.y * k, h.position.z)), cam.getWorldQuaternion(new THREE.Quaternion()).multiply(n.quaternion));
+    const p = h.position.clone().applyMatrix4(this.cam.matrixWorldInverse); p.x *= k; p.y *= k; this.P.nadeLos(typ, cam.localToWorld(p), new THREE.Quaternion().copy(this.cam.quaternion).invert().premultiply(cam.quaternion).multiply(n.quaternion));
   }
+
+  /** Punkt aus dem Raum der Ego-Waffe in die Welt (die Waffenkamera kann gegen die Weltkamera gedreht sein, player.js _nachziehen) */
+  zurWelt(p) { return G.camera.localToWorld(p.applyMatrix4(this.cam.matrixWorldInverse)); }
+  /** Lage eines Teils der Ego-Waffe in der Welt */
+  inWelt(o, p, q) { this.zurWelt(o.getWorldPosition(p)); q.copy(this.cam.quaternion).invert().premultiply(G.camera.quaternion).multiply(o.getWorldQuaternion(_qa)); }
 
   /** Leuchtabsehen weit vorn auf der Visierachse (wirkt wie im Unendlichen, das Gehäuse schneidet es auf das Fenster zu);
    *  sichtbar nur, solange das Auge nahe der Achse ist – aus der Hüfte sieht man keinen Punkt in der Luft */
@@ -573,7 +577,7 @@ export class ViewModel {
 
   ejectCasingRevolver() {
     const ep = this.gun.userData.ejectPort;
-    const wp = G.camera.localToWorld(this.gun.localToWorld(_a.copy(ep)).clone());
+    const wp = this.zurWelt(this.gun.localToWorld(_a.copy(ep)).clone());
     // Ausstoßerstange: alle sechs fallen mit dem Boden nach oben aus der geschwenkten Trommel
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI * rand(0.85, 1.15)).premultiply(G.camera.quaternion);
     G.effects.casing(wp, new THREE.Vector3(rand(-0.4, 0.4), rand(-1.2, -0.4), rand(-0.4, 0.4)).add(this.P.s.vel), '357', q, new THREE.Vector3(gauss() * 8, gauss() * 8, gauss() * 8));

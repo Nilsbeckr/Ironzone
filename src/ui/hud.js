@@ -2,6 +2,7 @@ import { wasserHoehe } from '../world/wasser.js';
 import * as THREE from 'three';
 import { G, FARBE, istEigen, teamFarbe, teamCss } from '../core/context.js';
 import { Input } from '../core/input.js';
+import { TEIL, durchLinse } from '../core/geteilt.js';
 import { beuteText } from '../game/br.js';
 
 const $ = (id) => document.getElementById(id);
@@ -182,7 +183,8 @@ export class HUD {
     // Fadenkreuz (Streuung -> Pixel)
     const cam = G.camera;
     const spread = s.alive && w ? s.spreadMrad(w) * 0.001 : 0;
-    const px = Math.max(3, spread / Math.tan(cam.fov * Math.PI / 360) * innerHeight / 2);
+    const ts = Math.tan(cam.fov * Math.PI / 360), LI = TEIL.uLinse, px = Math.max(3, spread / ts * innerHeight / 2 * (LI[0] > 0 ? LI[1] / LI[0] : 1)), N = P.nach, [zx, zy] = durchLinse(-Math.tan(N.vx) / ts / cam.aspect, Math.tan(N.vy) / ts);   // die Körperkamera zieht nach: das Fadenkreuz steht da, wohin die Waffe zeigt
+    E.crosshair.style.transform = `translate(${(zx * innerWidth / 2).toFixed(1)}px,${(-zy * innerHeight / 2).toFixed(1)}px)`;
     const ch = E.crosshair.children;
     ch[0].style.top = (-px - 5) + 'px'; ch[1].style.top = px + 'px'; ch[2].style.left = (-px - 5) + 'px'; ch[3].style.left = px + 'px';
     E.crosshair.style.opacity = s.alive && (s.adsT < 0.6 || w && w.def.sight === 'none') && !s.sprinting ? 1 : 0;
