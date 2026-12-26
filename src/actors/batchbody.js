@@ -106,7 +106,7 @@ export class BodyBatch {
     for (const m of [...s.lodM].sort((a, b) => ord(a) - ord(b))) {   // feste Reihenfolge: gleiche Teile ergeben dasselbe (geteilte) Netz
       const g = m.parent; if (!g) continue; const name = g.userData.teil || '';
       if (!nr.has(g)) { const b = BIND[name] ? NR[name] : frei++; nr.set(g, b); teile.push([g, name, b]); }
-      const L = m.userData.lod || [m.geometry, m.geometry], mat = m.material, b = nr.get(g); m.visible = false;
+      const L = m.userData.lod || [m.geometry, m.geometry], mat = m.material, b = nr.get(g); m.visible = false; m.userData.nurTreffer = true;
       let e = byMat.get(mat); if (!e) byMat.set(mat, (e = { hi: [], lo: [] })); e.hi.push({ geo: L[0], teil: name, b }); e.lo.push({ geo: L[1], teil: name, b });
     }
     this.teile = teile; this.n = frei; this.skel = new Skelett(teile, frei, s.root, this.extras);

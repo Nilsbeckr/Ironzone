@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { G } from './context.js';
-import { werk, spaeter } from './textur.js';
+import { werk, prog, spaeter } from './textur.js';
 import { textur } from './laden.js';
 
 // Uniformstoffe. Die Muster (assets/figur/tarn0 weiche Verläufe mit Zweigen und Lichtpunkten, tarn1 Fleckdruck; tools/blender/tarn.py) sind Masken: welcher der fünf
@@ -18,6 +18,8 @@ const TONES = {   // [Muster, Grund, zweiter Grund, Flecken, dunkel, hell]
   7: [0, 0x555a3f, 0x50563c, 0x4b5138, 0x41462f, 0x5d6247],   // oliv
 };
 export const BR_LOOKS = 6;   // Tarnmuster 2..7
+const TARN = prog('tarn', `uniform sampler2D uM; uniform vec3 uT[ 5 ]; uniform vec3 uG; layout( location = 0 ) out vec4 aus;
+    void main() { vec3 m = textureLod( uM, gl_FragCoord.xy / uG.xy, uG.z ).rgb, f = mix( mix( uT[ 0 ], uT[ 1 ], m.r ), uT[ 2 ], m.g ); float q = m.b * 2.0 - 1.0; f = mix( mix( f, uT[ 3 ], max( - q, 0.0 ) ), uT[ 4 ], max( q, 0.0 ) ); aus = vec4( f, 1.0 ); }`);
 const cache = new Map(), MASKE = [], CLOTH = spaeter();
 /** Masken der Muster und die Falten laden (main.js wartet vor den ersten Figuren darauf) */
 export const ladeStoffe = () => Promise.all([textur('figur/tarn0.webp'), textur('figur/tarn1.webp'), textur('figur/knitter.webp', { aniso: 8, ziel: CLOTH })]).then((L) => { MASKE[0] = L[0]; MASKE[1] = L[1]; });
@@ -27,8 +29,7 @@ export const ladeStoffe = () => Promise.all([textur('figur/tarn0.webp'), textur(
 export function camoTexture(team, dark = false, nah = false) {
   const key = team + (dark ? 'd' : 'l') + (nah ? 'n' : ''); if (cache.has(key)) return cache.get(key);
   const [art, ...ton] = TONES[team], w = nah ? 1024 : 512, T = ton.flatMap((v) => new THREE.Color(v).multiplyScalar(dark ? 0.62 : 0.76).toArray());
-  const t = werk(G.renderer).male('tarn', `uniform sampler2D uM; uniform vec3 uT[ 5 ]; uniform vec3 uG; layout( location = 0 ) out vec4 aus;
-    void main() { vec3 m = textureLod( uM, gl_FragCoord.xy / uG.xy, uG.z ).rgb, f = mix( mix( uT[ 0 ], uT[ 1 ], m.r ), uT[ 2 ], m.g ); float q = m.b * 2.0 - 1.0; f = mix( mix( f, uT[ 3 ], max( - q, 0.0 ) ), uT[ 4 ], max( q, 0.0 ) ); aus = vec4( f, 1.0 ); }`,
+  const t = werk(G.renderer).male('tarn', TARN,
   { uM: MASKE[art], uT: T, uG: [w, w * 2, nah ? 0 : 1] }, w, w * 2, { srgb: true, aniso: 8 }); t.repeat.set(1, 0.5); cache.set(key, t); return t;
 }
 

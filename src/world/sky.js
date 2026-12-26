@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
-import { werk, KOPF } from '../core/textur.js';
+import { werk, prog } from '../core/textur.js';
 import { bild, luft } from '../core/laden.js';
 
 // Atmosphäre: Himmel mit Rayleigh-ähnlichem Verlauf, Sonnenscheibe und Mie-Schein, zwei Wolkenschichten (Haufen- und
@@ -77,10 +77,11 @@ export async function ladeHimmel(karte, nacht = false) {
   for (const [n, f] of soll) if (!BILDER.has(n)) BILDER.set(n, f(n)); const L = await Promise.all([...soll.keys()].map((n) => BILDER.get(n)));
   return { foto: L[karte.himmel && !nacht ? 0 : -1] || null, berge: art && L.at(-1) && L.at(-2) ? [L.at(-2), L.at(-1)] : null };
 }
+const HORIZONT = prog('horizont', 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { vec2 g = vec2( textureSize( uQ, 0 ) ), z = floor( gl_FragCoord.xy ); vec3 s = vec3( 0.0 ); for ( int j = 0; j < 8; j ++ ) for ( int i = 0; i < 24; i ++ ) s += texelFetch( uQ, ivec2( vec2( ( z.x + ( float( i ) + 0.5 ) / 24.0 ) / 32.0, 0.01 + ( z.y + ( float( j ) + 0.5 ) / 8.0 ) / 16.0 * 0.09 ) * g ), 0 ).rgb; aus = vec4( s / 192.0, 1.0 ); }');
 async function ladeFoto(n) {
   const b = await bild(`sky/${n}.jpg`); if (!b) return null; await luft(); const W = werk(G.renderer).auf(), q = W.bild(b, { stufen: 1 }), z = W.leer(32, 16, 'RGBA32F'); b.close();
   // mittlere Horizontfarbe: daraus entsteht der Dunst, damit ferne Geländeteile in den Himmel übergehen
-  const h = W.hol(W.rechne('horizont', KOPF + 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { vec2 g = vec2( textureSize( uQ, 0 ) ), z = floor( gl_FragCoord.xy ); vec3 s = vec3( 0.0 ); for ( int j = 0; j < 8; j ++ ) for ( int i = 0; i < 24; i ++ ) s += texelFetch( uQ, ivec2( vec2( ( z.x + ( float( i ) + 0.5 ) / 24.0 ) / 32.0, 0.01 + ( z.y + ( float( j ) + 0.5 ) / 8.0 ) / 16.0 * 0.09 ) * g ), 0 ).rgb; aus = vec4( s / 192.0, 1.0 ); }', z, { uQ: q }));
+  const h = W.hol(W.rechne('horizont', HORIZONT, z, { uQ: q }));
   const t = W.packe(q, { srgb: true, wickeln: 's', aniso: 1 }); W.loesche(q, z); W.zu(); W.leeren(); const d = await h, s = new THREE.Color(0, 0, 0), c = new THREE.Color(); for (let i = 0; i < d.length; i += 4) s.add(c.setRGB(d[i], d[i + 1], d[i + 2], THREE.SRGBColorSpace));
   t.userData = { hz: s.multiplyScalar(4 / d.length), u: SONNE_U[n] ?? 0.6 }; return t;
 }

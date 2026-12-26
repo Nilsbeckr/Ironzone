@@ -20,7 +20,7 @@ const SLOTS = 340, CRUMBS = 1600, CRACKS = 220;
  *  spiegelt es immer mehr und lässt immer weniger durch (Fresnel) – so wirkt eine Scheibe von schräg wie ein Spiegel, von vorn klar. */
 export function glassMaterial(o = {}) {
   const m = new THREE.MeshStandardMaterial({ color: o.color ?? 0x0b1312, roughness: o.roughness ?? 0.02, metalness: 0, envMapIntensity: o.env ?? 1.3, transparent: true, opacity: o.opacity ?? 1,
-    depthWrite: false, side: THREE.DoubleSide, vertexColors: !!o.vertexColors });
+    depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, vertexColors: !!o.vertexColors });   // ein Durchgang: three zeichnet sonst Rück- und Vorderseite getrennt und stellt das Material dafür zweimal je Bild um
   m.blending = THREE.CustomBlending; m.blendEquation = THREE.AddEquation; m.blendSrc = THREE.OneFactor; m.blendDst = THREE.OneMinusSrcAlphaFactor;   // vormultipliertes Alpha
   m.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
@@ -105,7 +105,7 @@ export class GlassFX {
   constructor(scene) {
     this.scene = scene;
     // ---- Sprungbilder (Einschüsse in Scheiben, die halten)
-    this.crMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: crackTexture(), transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.3, emissive: 0x15191b }), CRACKS);
+    this.crMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: crackTexture(), transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, roughness: 0.3, emissive: 0x15191b }), CRACKS);
     for (let i = 0; i < CRACKS; i++) this.crMesh.setMatrixAt(i, ZERO);
     this.crMesh.frustumCulled = false; this.crMesh.renderOrder = 3; this.crOwner = new Array(CRACKS).fill(null); this.crIdx = 0; scene.add(this.crMesh);
     // ---- Krümel (Sicherheitsglas, feiner Splitt): glänzende, blass grüne Würfel

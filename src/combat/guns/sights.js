@@ -71,5 +71,5 @@ export function lensMaterial(tint = [150, 185, 255], rect = false) {
     h.addColorStop(0, 'rgba(255,255,255,0.1)'); h.addColorStop(1, 'rgba(255,255,255,0)');
     x.fillStyle = h; x.beginPath(); x.arc(c, c, c * 0.95, Math.PI * 1.05, Math.PI * 1.6); x.arc(c, c, c * 0.72, Math.PI * 1.6, Math.PI * 1.05, true); x.fill();
   });
-  const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }); m.color = GLASLICHT; return m;
+  const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false }); m.color = GLASLICHT; return m;
 }

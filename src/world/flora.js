@@ -7,7 +7,7 @@ import { geaest, laubplaetze, kronenlicht } from './geaest.js';
 import { Fernbaeume, aufnehmen, werkzeugWeg } from './fernbaum.js';
 import { DURCHLICHT, DECKUNG } from '../core/geteilt.js';
 import { MAT, meshShape } from './physics.js';
-import { werk, KOPF } from '../core/textur.js';
+import { werk, prog } from '../core/textur.js';
 import { bild, luft } from '../core/laden.js';
 
 // Vegetation: Bäume und Büsche mit Stamm, Ästen und Blattwerk aus vielen texturierten Blatt-/Zweigflächen (Alpha-Test),
@@ -65,10 +65,11 @@ function card(geo, P, U, W, w, len, uv, nrm, c0, c1, centered = false) {
 const mulc = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 
 // ---------------------------------------------------------------- Zweigbilder
+const LAUBBILD = prog('laub', 'uniform sampler2D uQ; uniform vec3 uMitte; layout( location = 0 ) out vec4 aus; void main() { vec4 c = texelFetch( uQ, ivec2( gl_FragCoord.xy ), 0 ); if ( c.a < 0.047 ) c = vec4( uMitte / 255.0, 0.0 ); float k = c.a + 0.0039216; aus = vec4( c.rgb * k, k ); }'), DECKBILD = prog('deckung', 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { aus = vec4( texelFetch( uQ, ivec2( gl_FragCoord.xy * 4.0 ), 0 ).a ); }');
 const DICHTER = [1, 0.85, 0.8, 0.77, 0.76, 0.75, 0.77, 0.85, 1];   // Stufe „Niedrig“ hat harte Blattkanten: Faktor auf die Deckung je verkleinerter Stufe, damit Kronen mit der Entfernung weder dichter noch lichter werden (an den vier Bildern gemessen)
 /** Bild (f Farbe mit Deckung, n Normalen; beide schon hochgeladen) verkleinern und packen: Farbe nach Deckung gewichtet, Lücken in der mittleren Farbe – so entstehen keine dunklen Säume */
 function zweigbild(f, n, mitte) {
-  const W = werk(G.renderer), t = W.male('laub', 'uniform sampler2D uQ; uniform vec3 uMitte; layout( location = 0 ) out vec4 aus; void main() { vec4 c = texelFetch( uQ, ivec2( gl_FragCoord.xy ), 0 ); if ( c.a < 0.047 ) c = vec4( uMitte / 255.0, 0.0 ); float k = c.a + 0.0039216; aus = vec4( c.rgb * k, k ); }', { uQ: f, uMitte: mitte }, f.w, f.h, { srgb: true, wickeln: false, deckung: (G.settings.quality ?? 2) >= 1 ? [1] : DICHTER });
+  const W = werk(G.renderer), t = W.male('laub', LAUBBILD, { uQ: f, uMitte: mitte }, f.w, f.h, { srgb: true, wickeln: false, deckung: (G.settings.quality ?? 2) >= 1 ? [1] : DICHTER });
   t.userData.normale = W.packe(n, { art: 'normale', aniso: 1, wickeln: false }); return t;
 }
 const hsl = (h, s, l) => `hsl(${h.toFixed(0)},${s.toFixed(0)}%,${l.toFixed(1)}%)`;
@@ -87,7 +88,7 @@ export const ladePflanzen = (arten) => Promise.all([...arten].map((a) => LAUF[a]
 async function ladeZweig(a) {
   const [n, mitte] = ZWEIGE[a], [bf, bn] = await Promise.all(['f', 'n'].map((k) => bild(`pflanzen/${n}_${k}.webp`))); if (!bf || !bn) throw new Error('Pflanzenbild fehlt: ' + n); await luft();
   const W = werk(G.renderer).auf(), f = W.bild(bf, { stufen: 1 }), q = W.bild(bn), t = TEX[a] = zweigbild(f, q, mitte), w = f.w >> 2, h = f.h >> 2, z = W.leer(w, h, 'R32F'); bf.close(); bn.close();
-  const d = W.hol(W.rechne('deckung', KOPF + 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { aus = vec4( texelFetch( uQ, ivec2( gl_FragCoord.xy * 4.0 ), 0 ).a ); }', z, { uQ: f })); W.loesche(f, q, z); W.zu();
+  const d = W.hol(W.rechne('deckung', DECKBILD, z, { uQ: f })); W.loesche(f, q, z); W.zu();
   const D = await d, o = new Uint8Array(w * h); for (let i = 0; i < o.length; i++) o[i] = D[i * 4] * 255; t.userData.deckung = { d: o, w, h };   // für die Sicht der Gegner (leafSamples)
 }
 function flechtenbild() {
@@ -303,7 +304,7 @@ function materials(kind) {
     prev(sh, r); sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU;
     sh.vertexShader = WIND_PARS + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WIND_VERT(false));
   };
-  bark.customProgramCacheKey = () => 'flora-bark' + K.surf;
+  bark.customProgramCacheKey = () => 'flora-bark';
   const leaf = new THREE.MeshStandardMaterial({ map: T, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: K.rough, metalness: 0 });
   leaf.onBeforeCompile = (sh) => {
     sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU; sh.uniforms.uFloraN = { value: T.userData.normale };

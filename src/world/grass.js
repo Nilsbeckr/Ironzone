@@ -4,7 +4,7 @@ import { G } from '../core/context.js';
 import { boden, aufStrasse } from './bodenkarte.js';
 import { DURCHLICHT, DECKUNG } from '../core/geteilt.js';
 import { Halme } from './halme.js';
-import { werk, KOPF, LINEAR } from '../core/textur.js';
+import { werk, LINEAR, prog } from '../core/textur.js';
 import { bild, luft } from '../core/laden.js';
 
 // Gras: rund um die Kamera echte Halme (halme.js), weiter weg und für besondere Pflanzen (Rispen, Kräuter, Farn, Blüten)
@@ -19,12 +19,13 @@ const fadeU = { value: 70 }, windU = { value: new THREE.Vector2(0.5, 0.3) };
 
 /** Pflanzenbilder, acht Felder nebeneinander: 0–2 feines Gras, 3 hohe Halme mit Rispen, 4 trockene Halme, 5 Kräuter, 6 Farn, 7 lichtes Gras mit kleinen Blüten.
  *  Hell gezeichnet – der Farbton kommt je Büschel aus dem Boden darunter. Verkleinerte Stufen behalten ihre Deckung. */
+const WIESE = prog('wiese', 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { vec4 c = texelFetch( uQ, ivec2( gl_FragCoord.xy ), 0 ); c = c.a < 0.0392 ? vec4( 0.4627, 0.4863, 0.3294, 0.0 ) : vec4( c.rgb, min( 1.0, c.a * 1.5 ) ); float k = c.a + 0.0039216; aus = vec4( c.rgb * k, k ); }'), WIESENTON = prog('wiesenton', LINEAR + 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { int s = textureSize( uQ, 0 ).y, f = int( gl_FragCoord.x ); vec4 a = vec4( 0.0 ); for ( int j = 1; j < s; j += 4 ) for ( int i = 1; i < s; i += 4 ) { vec4 c = texelFetch( uQ, ivec2( f * s + i, j ), 0 ); if ( c.a * 1.5 > 0.39 ) a += vec4( linear( c.rgb ), 1.0 ); } aus = a / max( a.a, 1.0 ); }');
 let TEX = null, LAUF = null; const MITTEL = [], FELDER = 8;   // MITTEL: mittlere Farbe je Feld (linear), die Farbe eines Büschels wird darauf bezogen
 /** Bild (in Blender aus echten Halmen gerechnet, tools/blender/pflanzen.py) laden und aufbereiten; auf Stufe „Niedrig“ wächst kein Gras */
 export const ladeGras = () => LAUF || (G.settings.quality < 1 ? null : (LAUF = bild('pflanzen/wiese_f.webp', { kippen: false }).then(async (b) => {
   if (!b) throw new Error('Pflanzenbild fehlt: wiese'); await luft(); const W = werk(G.renderer).auf(), q = W.bild(b, { stufen: 1 }), z = W.leer(FELDER, 1, 'RGBA32F'); b.close();
-  TEX = W.male('wiese', 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { vec4 c = texelFetch( uQ, ivec2( gl_FragCoord.xy ), 0 ); c = c.a < 0.0392 ? vec4( 0.4627, 0.4863, 0.3294, 0.0 ) : vec4( c.rgb, min( 1.0, c.a * 1.5 ) ); float k = c.a + 0.0039216; aus = vec4( c.rgb * k, k ); }', { uQ: q }, q.w, q.h, { srgb: true, deckung: [1], wickeln: false });
-  const m = W.hol(W.rechne('wiesenton', KOPF + LINEAR + 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { int s = textureSize( uQ, 0 ).y, f = int( gl_FragCoord.x ); vec4 a = vec4( 0.0 ); for ( int j = 1; j < s; j += 4 ) for ( int i = 1; i < s; i += 4 ) { vec4 c = texelFetch( uQ, ivec2( f * s + i, j ), 0 ); if ( c.a * 1.5 > 0.39 ) a += vec4( linear( c.rgb ), 1.0 ); } aus = a / max( a.a, 1.0 ); }', z, { uQ: q }));
+  TEX = W.male('wiese', WIESE, { uQ: q }, q.w, q.h, { srgb: true, deckung: [1], wickeln: false });
+  const m = W.hol(W.rechne('wiesenton', WIESENTON, z, { uQ: q }));
   W.loesche(q, z); W.zu(); const M = await m; for (let f = 0; f < FELDER; f++) MITTEL[f] = [M[f * 4], M[f * 4 + 1], M[f * 4 + 2]];
 })));
 

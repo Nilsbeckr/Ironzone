@@ -31,7 +31,7 @@ import { HUD } from './ui/hud.js';
 import { MAPS } from './world/maps/index.js';
 import { iconFor } from './ui/icons.js';
 import { Showcase } from './ui/showcase.js';
-import { Bild, QUALITY_NAMES, vorab } from './core/bild.js';
+import { Bild, QUALITY_NAMES, gerechnet, uebersetzt, vorab } from './core/bild.js';
 import { Schatten } from './core/schatten.js';
 import { Indirekt } from './core/indirekt.js';
 import { Dunst } from './core/dunst.js';
@@ -90,8 +90,9 @@ G.slowK = 1;
 const kMax = () => Math.max(1, Math.min(1.4, devicePixelRatio / (DPR_CAP[G.settings.quality] ?? 1.5)));
 const dyn = G.dyn = { k: Math.max(0.8, Math.min(kMax(), +G.settings.dynK || 1)),   // gespeicherter Wert nie unter 0,8: ein einmal gedrosselter Lauf (Hintergrund, Stromsparen) soll nicht dauerhaft unscharf machen
   t: [], sum: 0, cool: 0, calm: 0, block: 0, from: 0, fails: 0, tries: 0, ups: 0, stuck: false };   // automatische Auflösung (siehe dynRes)
+let winzig = false;   // beim Vorwärmen: Bild von wenigen Punkten (einzeln)
 function resize() {
-  const ipr = Math.min(devicePixelRatio, DPR_CAP[G.settings.quality] ?? 1.5) * G.settings.rscale * (G.settings.dynres !== false ? dyn.k : 1), out = G.settings.quality > 0 ? Math.min(devicePixelRatio, 2) : ipr;
+  const ipr = Math.min(devicePixelRatio, DPR_CAP[G.settings.quality] ?? 1.5) * G.settings.rscale * (G.settings.dynres !== false ? dyn.k : 1), out = winzig ? 0.1 : G.settings.quality > 0 ? Math.min(devicePixelRatio, 2) : ipr;
   post.ipr = Math.min(ipr, out); renderer.setPixelRatio(out);
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -337,7 +338,7 @@ async function startMatch(test = false, mis = null) {
   await schritt('Letzte Vorbereitungen…', 0.9);
   G.running = true; G.paused = true;
   if (map.innen && G.lichtBacken !== true) raumSpiegel(renderer, G.scene, atmo, map.innen.auge);
-  try { prewarm(); } catch (e) { console.warn('Vorwärmen der Shader fehlgeschlagen', e); }
+  try { await prewarm(); } catch (e) { console.warn('Vorwärmen der Shader fehlgeschlagen', e); }
   performance.mark('iz:vorwaermen');
   eile(false); G.laedt = false; clock.getDelta();
   $('loading').classList.add('hidden');
@@ -503,9 +504,26 @@ function separate() {
   }
 }
 
+/** Beim ersten Zeichnen baut der Treiber aus jedem Shader das fertige Programm für die Grafikkarte, eins nach dem anderen (M3: je rund 60 ms, beim allerersten Start zusammen einige Sekunden).
+ *  Deshalb kommt jeder Stoff einmal einzeln ins Bild, in kleinen Gruppen mit Pausen: Der Fortschritt bleibt sichtbar, und im Spiel stockt nichts, wenn etwas zum ersten Mal zu sehen ist. */
+async function einzeln(melde) {
+  const alle = [], L = new Map(), an = (o) => { while (o && o.visible) o = o.parent; return !o; };
+  for (const sc of [G.scene, G.player.vmScene]) if (sc) sc.traverse((o) => {
+    if (!o.material || !o.geometry) return; alle.push([o, o.layers.mask]); if (o.userData.nurTreffer || o.count === 0) return;
+    const M = [].concat(o.material), k = M.map((m) => m.id).join() + (o.isSkinnedMesh ? 's' : o.isBatchedMesh ? 'b' : o.isInstancedMesh ? 'i' : '') + !!o.instanceColor, da = L.get(k); if (!da || (!da.an && an(o))) L.set(k, { o, an: an(o), p: renderer.properties.get(M[0]).currentProgram?.id ?? 0 }); });
+  const R = [...L.values()].sort((a, b) => a.p - b.p); for (const [o] of alle) o.layers.mask = 0; winzig = true; resize();   // sehr kleines Bild: Es zählt nur, dass gezeichnet wird
+  for (let i = 0, n = 0; i < R.length || !n;) {
+    const teil = R.slice(i, i + n), zurueck = []; for (const { o } of teil) { o.layers.mask = 1; zurueck.push([o, o.frustumCulled]); o.frustumCulled = false; for (let q = o; q; q = q.parent) if (!q.visible) { q.visible = true; zurueck.push([q]); } }
+    const t0 = performance.now(); render(0.016); await gerechnet(renderer); const ms = performance.now() - t0; (window.__einzeln = window.__einzeln || []).push([Math.round(ms), teil.length]);
+    for (const [o, f] of zurueck) if (f === undefined) o.visible = false; else { o.frustumCulled = f; o.layers.mask = 0; }
+    i += n; n = !n ? 4 : ms < 70 ? n * 2 : ms > 250 ? Math.max(1, n >> 1) : n; melde(Math.min(1, i / R.length));
+  }
+  for (const [o, m] of alle) o.layers.mask = m; winzig = false; resize();
+}
+
 /** Alles, was erst im Gefecht auftaucht (Blut, Wunden, Ragdoll, Explosion, Detailstufen), einmal hinter dem Ladebildschirm zeichnen.
  *  Sonst übersetzt die Grafikkarte die Shader beim ersten Treffer – das Bild steht dann über eine halbe Sekunde. */
-function prewarm() {
+async function prewarm() {
   gitterBauen();   // Oberflächen für Einschusslöcher und Blut (halt.js)
   const fl0 = new Set(G.effects.brand.flamme.list), gf0 = new Set(G.gas.fl);   // brannte schon vorher (Lagerfeuer)
   const E = G.effects, B = E.gore, V3 = THREE.Vector3, pos0 = camera.position.clone(), q0 = camera.quaternion.clone(), s = G.soldiers.find((x) => x !== G.player.s) || G.player.s;
@@ -521,7 +539,9 @@ function prewarm() {
   const vmc = G.player.vmScene ? Object.keys(CAL).map((am, i) => { const m = caseMesh(am); m.position.set(-0.1 + i * 0.03, 0, -0.5); G.player.vmScene.add(m); return m; }) : [];   // Hülsen der Ego-Ansicht (eigene Shader ohne Instanzen)
   E.update(0.016); r.sync(); r.body.update(0.016); s.root.updateMatrixWorld(true);
   vorab(renderer, G.scene, camera, !post.an); if (G.player.vmScene) vorab(renderer, G.player.vmScene, G.player.vmCam, !post.an);
-  const f = G.frame; G.frame = 0; render(0.016); for (const l of [1, 2, 0]) { r.bb.setLod(l); s.lodM && setLod([...s.lodM, ...r.lodM], l); if (s.bb) s.bb.setLod(l); render(0.016); }
+  await uebersetzt(renderer, (k) => { $('load-k').style.transform = `scaleX(${0.9 + 0.1 * k})`; });   // beim ersten Start übersetzt der Treiber einige Sekunden; gezeichnet wird erst danach, sonst stünde die Seite still
+  performance.mark('iz:uebersetzt');
+  const f = G.frame; G.frame = 0; await einzeln((k) => { $('load-k').style.transform = `scaleX(${0.9 + 0.1 * k})`; }); performance.mark('iz:einzeln'); render(0.016); for (const l of [1, 2, 0]) { r.bb.setLod(l); s.lodM && setLod([...s.lodM, ...r.lodM], l); if (s.bb) s.bb.setLod(l); render(0.016); }
   if (s.bb) { s.wounds.binden(); render(0.016); s.wounds.clear(); }   // Stoffe verwundeter Figuren ebenfalls vorwärmen
   G.frame = f;
   for (const m of vmc) m.removeFromParent();

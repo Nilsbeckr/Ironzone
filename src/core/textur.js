@@ -59,17 +59,24 @@ void main() { vec4 c = texelFetch( uQ, ivec2( gl_FragCoord.xy ), uStufe ); if ( 
 export const LINEAR = 'vec3 linear( vec3 c ) { return mix( c / 12.92, pow( ( c + 0.055 ) / 1.055, vec3( 2.4 ) ), step( vec3( 0.04045 ), c ) ); }\n';
 const PACK = { farbe: BC7, normale: BC5, zahl: BC4 }, EINS = new Array(14).fill(1);
 
+const VORRAT = new Map();
+/** Programm der Werkstatt anmelden (beim Import eines Moduls): Sobald die Werkstatt öffnet, übersetzt der Treiber alle zugleich und nebenher – beim ersten Gebrauch wartet dann niemand. Gibt den vollständigen Quelltext für rechne() und male() zurück */
+export const prog = (name, frag) => { const q = KOPF + frag; if (VORRAT.has(name)) console.warn('Texturwerk: Name doppelt', name); VORRAT.set(name, q); return q; };
 let WERK = null;
-/** die eine Werkstatt des Spiels (ihre Programme bleiben erhalten); bereite(…) stößt das Übersetzen der Packprogramme schon an */
+/** die eine Werkstatt des Spiels (ihre Programme bleiben erhalten); bereite() stößt das Übersetzen aller angemeldeten Programme an */
 export const werk = (renderer) => WERK || (WERK = new Texturwerk(renderer).bereite());
 
+// Höhe aus Steigungen: Vorgabe aus der gröberen Stufe, dann Ausgleichsschritte
+const HSTART = prog('hstart', `uniform highp sampler2D uA; uniform float uDa; layout( location = 0 ) out vec4 aus; float g( ivec2 p, int m ) { return texelFetch( uA, ivec2( ( p.x + m ) % m, ( p.y + m ) % m ), 0 ).r; } void main() { if ( uDa < 0.5 ) { aus = vec4( 0.0 ); return; } int m = textureSize( uA, 0 ).x; vec2 q = gl_FragCoord.xy * 0.5 - 0.5; ivec2 b = ivec2( floor( q ) ); vec2 f = q - floor( q ); aus = vec4( mix( mix( g( b, m ), g( b + ivec2( 1, 0 ), m ), f.x ), mix( g( b + ivec2( 0, 1 ), m ), g( b + 1, m ), f.x ), f.y ) ); }`);
+const HSCHRITT = prog('hschritt', `uniform highp sampler2D uH; uniform sampler2D uS; uniform int uStufe; uniform float uF; layout( location = 0 ) out vec4 aus; void main() { ivec2 p = ivec2( gl_FragCoord.xy ); int m = textureSize( uH, 0 ).x - 1; ivec2 r = ivec2( ( p.x + 1 ) & m, p.y ), l = ivec2( ( p.x + m ) & m, p.y ), o = ivec2( p.x, ( p.y + 1 ) & m ), u = ivec2( p.x, ( p.y + m ) & m );
+        float d = 0.5 * uF * ( texelFetch( uS, r, uStufe ).x - texelFetch( uS, l, uStufe ).x + texelFetch( uS, o, uStufe ).y - texelFetch( uS, u, uStufe ).y ); aus = vec4( ( texelFetch( uH, r, 0 ).r + texelFetch( uH, l, 0 ).r + texelFetch( uH, o, 0 ).r + texelFetch( uH, u, 0 ).r - d ) * 0.25 ); }`);
 export class Texturwerk {
   constructor(renderer) {
     const gl = this.gl = renderer.getContext(); this.r = renderer; this.P = {}; this.V = {}; gl.getExtension('EXT_color_buffer_float'); gl.getExtension('OES_texture_float_linear');
     this.bc7 = gl.getExtension('EXT_texture_compression_bptc'); this.bc5 = gl.getExtension('EXT_texture_compression_rgtc'); this.packt = !!(this.bc7 && this.bc5); this.aniso = gl.getExtension('EXT_texture_filter_anisotropic'); this.anisoMax = this.aniso ? gl.getParameter(this.aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 1;
     this.fb = gl.createFramebuffer(); this.vao = gl.createVertexArray(); this.lager = new Map(); this.offen = 0;
   }
-  bereite() { if (this.packt) for (const k in PACK) this.uebersetze('pack ' + k, PACK[k]); return this; }
+  bereite() { if (this.packt) for (const k in PACK) this.uebersetze('pack ' + k, PACK[k]); for (const [n, q] of VORRAT) this.uebersetze(n, q); this.gl.flush(); return this; }
   /** Beginn und Ende der Arbeit am Zeichenzustand von three.js vorbei (dürfen geschachtelt sein) */
   auf() { if (this.offen++) return this; const gl = this.gl; gl.bindVertexArray(this.vao); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.STENCIL_TEST); gl.colorMask(true, true, true, true); gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb); return this; }
   zu() { if (--this.offen) return; clearTimeout(this.uhr); this.uhr = setTimeout(() => this.leeren(), 1500); const gl = this.gl; gl.bindVertexArray(null); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.bindFramebuffer(gl.FRAMEBUFFER, null); this.r.resetState(); this.r.setRenderTarget(this.r.getRenderTarget()); }
@@ -115,9 +122,8 @@ export class Texturwerk {
   hoehe(steig) {
     const W = steig.w, n = Math.log2(W); let a = null;
     for (let l = n - 2; l >= 0; l--) { const s = W >> l, z = [this.leer(s, s, 'R32F'), this.leer(s, s, 'R32F')]; let i = 0;
-      this.rechne('hstart', KOPF + `uniform highp sampler2D uA; uniform float uDa; layout( location = 0 ) out vec4 aus; float g( ivec2 p, int m ) { return texelFetch( uA, ivec2( ( p.x + m ) % m, ( p.y + m ) % m ), 0 ).r; } void main() { if ( uDa < 0.5 ) { aus = vec4( 0.0 ); return; } int m = textureSize( uA, 0 ).x; vec2 q = gl_FragCoord.xy * 0.5 - 0.5; ivec2 b = ivec2( floor( q ) ); vec2 f = q - floor( q ); aus = vec4( mix( mix( g( b, m ), g( b + ivec2( 1, 0 ), m ), f.x ), mix( g( b + ivec2( 0, 1 ), m ), g( b + 1, m ), f.x ), f.y ) ); }`, z[0], { uA: a || z[1], uDa: a ? 1 : 0 });
-      const runden = l === n - 2 ? 24 : l > 2 ? 14 : 8; for (let k = 0; k < runden; k++) { this.rechne('hschritt', KOPF + `uniform highp sampler2D uH; uniform sampler2D uS; uniform int uStufe; uniform float uF; layout( location = 0 ) out vec4 aus; void main() { ivec2 p = ivec2( gl_FragCoord.xy ); int m = textureSize( uH, 0 ).x - 1; ivec2 r = ivec2( ( p.x + 1 ) & m, p.y ), l = ivec2( ( p.x + m ) & m, p.y ), o = ivec2( p.x, ( p.y + 1 ) & m ), u = ivec2( p.x, ( p.y + m ) & m );
-        float d = 0.5 * uF * ( texelFetch( uS, r, uStufe ).x - texelFetch( uS, l, uStufe ).x + texelFetch( uS, o, uStufe ).y - texelFetch( uS, u, uStufe ).y ); aus = vec4( ( texelFetch( uH, r, 0 ).r + texelFetch( uH, l, 0 ).r + texelFetch( uH, o, 0 ).r + texelFetch( uH, u, 0 ).r - d ) * 0.25 ); }`, z[1 - i], { uH: z[i], uS: steig, uStufe: l, uF: 2 ** l }); i = 1 - i; }
+      this.rechne('hstart', HSTART, z[0], { uA: a || z[1], uDa: a ? 1 : 0 });
+      const runden = l === n - 2 ? 24 : l > 2 ? 14 : 8; for (let k = 0; k < runden; k++) { this.rechne('hschritt', HSCHRITT, z[1 - i], { uH: z[i], uS: steig, uStufe: l, uF: 2 ** l }); i = 1 - i; }
       if (a) this.loesche(a); a = z[i]; this.loesche(z[1 - i]); }
     return a;
   }
@@ -147,9 +153,9 @@ export class Texturwerk {
   packe(im, { art = 'farbe', srgb = false, stufen = 0, gewicht, aniso = 4, wickeln = true, ziel } = {}) {
     this.auf(); const q = im.t ? im : this.bild(im, { srgb: srgb && stufen !== 1, stufen }), S = this.stapel(art, q.w, q.h, 0, { stufen: q.n, gewicht, srgb }); this.fuelle(S, q, 0, { linear: /SRGB/.test(q.k) }); const t = this.fertig(S, { aniso, wickeln, ziel }); if (q !== im) this.loesche(q); if (S.B) this.loesche(S.B); this.zu(); return t;
   }
-  /** Kurzform: Textur aus anderen berechnen (frag schreibt „aus“; bei srgb lineare Farben), verkleinern, packen */
+  /** Kurzform: Textur aus anderen berechnen (frag: siehe prog(), schreibt „aus“; bei srgb lineare Farben), verkleinern, packen */
   male(name, frag, werte, w, h, { art = 'farbe', srgb = false, stufen = 0, gewicht, aniso = 4, wickeln = true, deckung = null, ziel } = {}) {
-    this.auf(); const z = this.leer(w, h, srgb || deckung ? 'RGBA16F' : 'RGBA8', stufen); this.rechne(name, KOPF + frag, z, werte); if (z.n > 1) this.mips(z); const S = this.stapel(art, w, h, 0, { stufen: z.n, gewicht, srgb }); this.fuelle(S, z, 0, { linear: srgb && !deckung, deckung }); const t = this.fertig(S, { aniso, wickeln, ziel }); this.loesche(z); if (S.B) this.loesche(S.B); this.zu(); return t;
+    this.auf(); const z = this.leer(w, h, srgb || deckung ? 'RGBA16F' : 'RGBA8', stufen); this.rechne(name, frag, z, werte); if (z.n > 1) this.mips(z); const S = this.stapel(art, w, h, 0, { stufen: z.n, gewicht, srgb }); this.fuelle(S, z, 0, { linear: srgb && !deckung, deckung }); const t = this.fertig(S, { aniso, wickeln, ziel }); this.loesche(z); if (S.B) this.loesche(S.B); this.zu(); return t;
   }
 }
 /** Textur, deren Inhalt erst später kommt: Materialien dürfen sie schon benutzen */

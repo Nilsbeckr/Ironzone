@@ -3,7 +3,7 @@ import { MAT } from './physics.js';
 import { G } from '../core/context.js';
 import { baueBodenkarte, bodenTex, strassenTex } from './bodenkarte.js';
 import { spiegelnd } from '../core/spiegel.js';
-import { werk, KOPF } from '../core/textur.js';
+import { werk, prog } from '../core/textur.js';
 import { bild, luft } from '../core/laden.js';
 import { ausgleich, DEPTH, LAYERS, RAUSCH, ROUGH, SIZE, SURF } from './kacheln.js';
 import { DRUCK, DRUCK_GLSL, druckbild } from './druck.js';
@@ -25,24 +25,24 @@ const MEAN = Array.from({ length: LAYERS }, () => [1, 1, 1]);
 const METAL = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.9, 0.05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /** Tabellen je Lage für den Shader: stA Mittelfarbe + ihr Anteil, stB 1/Kachelmaß, Maske im vierten Kanal (0/1), Metall, Relieftiefe in m, stR Rauheit = x + y·Helligkeit + z·Höhe + w·Farbstich */
 const ST = { a: MEAN.map((_, i) => new THREE.Vector4(1, 1, 1, ABS[i])), b: SIZE.map((g, i) => new THREE.Vector4(1 / g, 0, METAL[i], DEPTH[i])), r: ROUGH.map((g) => new THREE.Vector4(g, 0, 0, 0)) };
-const G_FARBE = KOPF + `uniform sampler2D uD, uM; uniform float uSatt; layout( location = 0 ) out vec4 aus;
-void main() { vec3 c = textureLod( uD, gl_FragCoord.xy / 1024.0, 0.0 ).rgb; if ( uSatt < 0.999 ) { vec3 q = pow( max( c, vec3( 0.0 ) ), vec3( 1.0 / 2.2 ) ); q = mix( vec3( dot( q, vec3( 0.3, 0.59, 0.11 ) ) ), q, uSatt ); c = pow( max( q, vec3( 0.0 ) ), vec3( 2.2 ) ); } aus = vec4( c, textureLod( uM, gl_FragCoord.xy / 1024.0, 0.0 ).r ); }`;
-const G_NORMAL = KOPF + `uniform sampler2D uN; uniform float uK; layout( location = 0 ) out vec4 aus; void main() { vec3 n = textureLod( uN, gl_FragCoord.xy / 1024.0, 0.0 ).xyz * 2.0 - 1.0; n.xy *= uK; aus = vec4( clamp( n.xy, -1.0, 1.0 ) * 0.5 + 0.5, 0.0, 1.0 ); }`;
-const G_STEIG = KOPF + `uniform sampler2D uN; layout( location = 0 ) out vec4 aus; void main() { vec2 n = texelFetch( uN, ivec2( gl_FragCoord.xy ), 0 ).xy * 2.0 - 1.0; aus = vec4( - n / max( 0.25, sqrt( max( 0.0, 1.0 - dot( n, n ) ) ) ), 0.0, 1.0 ); }`;
+const G_FARBE = prog('farbe', `uniform sampler2D uD, uM; uniform float uSatt; layout( location = 0 ) out vec4 aus;
+void main() { vec3 c = textureLod( uD, gl_FragCoord.xy / 1024.0, 0.0 ).rgb; if ( uSatt < 0.999 ) { vec3 q = pow( max( c, vec3( 0.0 ) ), vec3( 1.0 / 2.2 ) ); q = mix( vec3( dot( q, vec3( 0.3, 0.59, 0.11 ) ) ), q, uSatt ); c = pow( max( q, vec3( 0.0 ) ), vec3( 2.2 ) ); } aus = vec4( c, textureLod( uM, gl_FragCoord.xy / 1024.0, 0.0 ).r ); }`);
+const G_NORMAL = prog('normal', `uniform sampler2D uN; uniform float uK; layout( location = 0 ) out vec4 aus; void main() { vec3 n = textureLod( uN, gl_FragCoord.xy / 1024.0, 0.0 ).xyz * 2.0 - 1.0; n.xy *= uK; aus = vec4( clamp( n.xy, -1.0, 1.0 ) * 0.5 + 0.5, 0.0, 1.0 ); }`);
+const G_STEIG = prog('steig', `uniform sampler2D uN; layout( location = 0 ) out vec4 aus; void main() { vec2 n = texelFetch( uN, ivec2( gl_FragCoord.xy ), 0 ).xy * 2.0 - 1.0; aus = vec4( - n / max( 0.25, sqrt( max( 0.0, 1.0 - dot( n, n ) ) ) ), 0.0, 1.0 ); }`);
 /* berechnete Lagen: Höhe in m -> Normale; vergrößert von 512 auf 1024 */
-const G_RELIEF = KOPF + `uniform sampler2D uH; uniform float uK; layout( location = 0 ) out vec4 aus; float h( vec2 p ) { return textureLod( uH, p / 1024.0, 0.0 ).r; } void main() { vec2 p = gl_FragCoord.xy; aus = vec4( clamp( vec2( h( p - vec2( 2.0, 0.0 ) ) - h( p + vec2( 2.0, 0.0 ) ), h( p - vec2( 0.0, 2.0 ) ) - h( p + vec2( 0.0, 2.0 ) ) ) * uK, -1.0, 1.0 ) * 0.5 + 0.5, 0.0, 1.0 ); }`;
+const G_RELIEF = prog('relief', `uniform sampler2D uH; uniform float uK; layout( location = 0 ) out vec4 aus; float h( vec2 p ) { return textureLod( uH, p / 1024.0, 0.0 ).r; } void main() { vec2 p = gl_FragCoord.xy; aus = vec4( clamp( vec2( h( p - vec2( 2.0, 0.0 ) ) - h( p + vec2( 2.0, 0.0 ) ), h( p - vec2( 0.0, 2.0 ) ) - h( p + vec2( 0.0, 2.0 ) ) ) * uK, -1.0, 1.0 ) * 0.5 + 0.5, 0.0, 1.0 ); }`);
 /* Höhe: sehr breite Wellen heraus (sie verschöben sonst ganze Flächen), Quadrat für die Streuung */
-const G_HOEHE = KOPF + `uniform highp sampler2D uH; uniform float uWeg; layout( location = 0 ) out vec4 aus; void main() { float h = texelFetch( uH, ivec2( gl_FragCoord.xy ), 0 ).r; aus = vec4( h, h * h, 0.0, 1.0 ); }`;
-const G_FLACH = KOPF + `uniform sampler2D uH; layout( location = 0 ) out vec4 aus; void main() { vec2 p = gl_FragCoord.xy / 1024.0, e = vec2( 1.0 / 32.0, 0.0 ); float b = 0.0; for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) b += textureLod( uH, p + vec2( i, j ) * e.x, 5.0 ).r / 9.0; float h = textureLod( uH, p, 0.0 ).r - 0.8 * b; aus = vec4( h, h * h, 0.0, 1.0 ); }`;
-const G_LAGE = KOPF + `uniform sampler2D uD, uH; uniform int uStufe; uniform float uArt, uEcht; layout( location = 0 ) out vec4 aus;
+const G_HOEHE = prog('hoehe', `uniform highp sampler2D uH; uniform float uWeg; layout( location = 0 ) out vec4 aus; void main() { float h = texelFetch( uH, ivec2( gl_FragCoord.xy ), 0 ).r; aus = vec4( h, h * h, 0.0, 1.0 ); }`);
+const G_FLACH = prog('flach', `uniform sampler2D uH; layout( location = 0 ) out vec4 aus; void main() { vec2 p = gl_FragCoord.xy / 1024.0, e = vec2( 1.0 / 32.0, 0.0 ); float b = 0.0; for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) b += textureLod( uH, p + vec2( i, j ) * e.x, 5.0 ).r / 9.0; float h = textureLod( uH, p, 0.0 ).r - 0.8 * b; aus = vec4( h, h * h, 0.0, 1.0 ); }`);
+const G_LAGE = prog('lage', `uniform sampler2D uD, uH; uniform int uStufe; uniform float uArt, uEcht; layout( location = 0 ) out vec4 aus;
 void main() {   // uArt 0: Höhe, 1: Maske, 2: reines Rauschen; uEcht: Farbe auf den Mittelwert des Fotos beziehen (kleinste Stufe)
   ivec2 p = ivec2( gl_FragCoord.xy ); float h = texelFetch( uH, p, uStufe ).r; if ( uArt > 1.5 ) { aus = vec4( h ); return; }
   vec2 e = textureLod( uH, vec2( 0.5 ), 20.0 ).rg; vec4 f = texelFetch( uD, p, uStufe ); vec3 c = uEcht > 0.5 ? f.rgb / textureLod( uD, vec2( 0.5 ), 20.0 ).rgb : f.rgb;
-  aus = vec4( sqrt( clamp( c * 0.25, 0.0, 1.0 ) ), uArt > 0.5 ? f.a : clamp( 0.5 + ( h - e.x ) / ( 6.0 * sqrt( max( 1e-10, e.y - e.x * e.x ) ) ), 0.0, 1.0 ) ); }`;
-const G_MITTE = KOPF + 'uniform sampler2D uD, uH; layout( location = 0 ) out vec4 aus; void main() { aus = gl_FragCoord.x < 1.0 ? textureLod( uD, vec2( 0.5 ), 20.0 ) : textureLod( uH, vec2( 0.5 ), 20.0 ); }';
-const G_KLEIN = KOPF + 'uniform sampler2D uL, uR; layout( location = 0 ) out vec4 aus; void main() { vec4 l = textureLod( uL, gl_FragCoord.xy / 128.0, 3.0 ); aus = vec4( l.r, l.g, l.b, textureLod( uR, gl_FragCoord.xy / 128.0, 3.0 ).r ); }';
-const G_HOCH = KOPF + 'uniform sampler2D uL; layout( location = 0 ) out vec4 aus; void main() { aus = vec4( textureLod( uL, gl_FragCoord.xy / 128.0, 3.0 ).a ); }';
-const G_GROSS = KOPF + `uniform sampler2D uD; layout( location = 0 ) out vec4 aus; void main() { aus = textureLod( uD, gl_FragCoord.xy / 1024.0, 0.0 ); }`;
+  aus = vec4( sqrt( clamp( c * 0.25, 0.0, 1.0 ) ), uArt > 0.5 ? f.a : clamp( 0.5 + ( h - e.x ) / ( 6.0 * sqrt( max( 1e-10, e.y - e.x * e.x ) ) ), 0.0, 1.0 ) ); }`);
+const G_MITTE = prog('mitte', 'uniform sampler2D uD, uH; layout( location = 0 ) out vec4 aus; void main() { aus = gl_FragCoord.x < 1.0 ? textureLod( uD, vec2( 0.5 ), 20.0 ) : textureLod( uH, vec2( 0.5 ), 20.0 ); }');
+const G_KLEIN = prog('klein', 'uniform sampler2D uL, uR; layout( location = 0 ) out vec4 aus; void main() { vec4 l = textureLod( uL, gl_FragCoord.xy / 128.0, 3.0 ); aus = vec4( l.r, l.g, l.b, textureLod( uR, gl_FragCoord.xy / 128.0, 3.0 ).r ); }');
+const G_HOCH = prog('hoch', 'uniform sampler2D uL; layout( location = 0 ) out vec4 aus; void main() { aus = vec4( textureLod( uL, gl_FragCoord.xy / 128.0, 3.0 ).a ); }');
+const G_GROSS = prog('gross', `uniform sampler2D uD; layout( location = 0 ) out vec4 aus; void main() { aus = textureLod( uD, gl_FragCoord.xy / 1024.0, 0.0 ); }`);
 
 let FADEN = null, nr = 0; const FRAGE = new Map();
 /** berechnete Kachel aus dem Hintergrundfaden holen (geht der nicht, rechnet der Hauptfaden) */
@@ -166,14 +166,15 @@ void surfTri(float t, vec3 w, vec3 n, vec3 blick, vec3 sonne, float nah, vec2 ve
  *  'prop' = Oberfläche und Färbbarkeit je Eckpunkt (surf, tint), Drehung und Farbe je Stück (BatchedMesh, world/requisiten.js),
  *  'const<n>' = feste Oberfläche n (z. B. Baumrinde), 'terrain' = aus Vertexfarbe und Hangneigung abgeleitet (Gras, Erde, Sand, Fels) */
 export function applySurface(material, mode = 'attr') {
+  const feste = mode.startsWith('const') ? { value: +mode.slice(5) } : null; if (feste) mode = 'const';   // die Nummer ist nur ein Wert: alle festen Oberflächen teilen sich ein Shaderprogramm
   ladeFlaechen(G.settings.quality >= 2); const Q = G.settings.quality ?? 2, tiefe = Q >= 2 && mode !== 'liegend';   // Relief mit echter Tiefe ab Stufe 2
   if (tiefe) material.defines = { ...(material.defines || {}), MIKRO: 1 };
   const platten = mode === 'prop' || mode === 'attr'; if (platten) material.defines = { ...(material.defines || {}), DURCHSCHEIN: 1 };   // kann Lichtplatten enthalten (SURF.licht)
   material.onBeforeCompile = (sh) => {
-    sh.uniforms.uWetter = WETTER; sh.uniforms.bodenTex = bodenTex; sh.uniforms.strTex = strassenTex; sh.uniforms.uMoos = MOOS; sh.uniforms.gndTex = GROUND.tex; sh.uniforms.gndHalf = GROUND.half; sh.uniforms.surfA = texA; sh.uniforms.surfB = texB; sh.uniforms.stA = { value: ST.a }; sh.uniforms.stB = { value: ST.b }; sh.uniforms.stR = { value: ST.r }; if (platten) { druckbild([2, 4, 8, 8][Q] ?? 8); sh.uniforms.druckTex = DRUCK; }
+    sh.uniforms.uWetter = WETTER; sh.uniforms.bodenTex = bodenTex; sh.uniforms.strTex = strassenTex; sh.uniforms.uMoos = MOOS; sh.uniforms.gndTex = GROUND.tex; sh.uniforms.gndHalf = GROUND.half; sh.uniforms.surfA = texA; sh.uniforms.surfB = texB; sh.uniforms.stA = { value: ST.a }; sh.uniforms.stB = { value: ST.b }; sh.uniforms.stR = { value: ST.r }; if (feste) sh.uniforms.uFlaeche = feste; if (platten) { druckbild([2, 4, 8, 8][Q] ?? 8); sh.uniforms.druckTex = DRUCK; }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-${mode === 'attr' ? 'attribute float surf; attribute float surfYaw;' : mode === 'liegend' ? 'attribute float surf;' : mode === 'prop' ? 'attribute float surf; attribute float tint;' : mode === 'inst' ? 'attribute float isurf;' : mode === 'terrain' ? 'attribute vec2 relief;' : ''}
+${mode === 'attr' ? 'attribute float surf; attribute float surfYaw;' : mode === 'liegend' ? 'attribute float surf;' : mode === 'prop' ? 'attribute float surf; attribute float tint;' : mode === 'inst' ? 'attribute float isurf;' : mode === 'terrain' ? 'attribute vec2 relief;' : feste ? 'uniform float uFlaeche;' : ''}
 varying float vSurf; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vSurfRot;${mode === 'prop' ? ' varying vec3 vStueck;' : ''}`)
       .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
 { vec4 wp = vec4(transformed, 1.0); mat3 nm = mat3(modelMatrix); vSurfRot = vec2(1.0, 0.0);
@@ -186,7 +187,7 @@ varying float vSurf; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vSurfR
   vSurfRot = normalize(vec2(batchingMatrix[0].x, -batchingMatrix[0].z) + vec2(1e-6, 0.0));
 #endif
   wp = modelMatrix * wp; vWPos = wp.xyz; vWNrm = normalize(nm * objectNormal);
-  ${mode === 'attr' ? 'vSurf = surf; vSurfRot = vec2(cos(surfYaw), sin(surfYaw));' : mode === 'prop' ? 'vSurf = surf;' : mode === 'liegend' ? 'vSurf = surf; vWPos = transformed; vWNrm = objectNormal;' : mode === 'inst' ? 'vSurf = isurf;' : mode === 'terrain' ? 'vSurf = relief.x; vSurfRot = vec2(relief.y, 0.0);' : mode.startsWith('const') ? `vSurf = ${(+mode.slice(5)).toFixed(1)};` : 'vSurf = 0.0;'} }`);
+  ${mode === 'attr' ? 'vSurf = surf; vSurfRot = vec2(cos(surfYaw), sin(surfYaw));' : mode === 'prop' ? 'vSurf = surf;' : mode === 'liegend' ? 'vSurf = surf; vWPos = transformed; vWNrm = objectNormal;' : mode === 'inst' ? 'vSurf = isurf;' : mode === 'terrain' ? 'vSurf = relief.x; vSurfRot = vec2(relief.y, 0.0);' : 'vSurf = uFlaeche;'} }`);
     if (mode === 'prop') sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', `vColor = color;
 #ifdef USE_BATCHING_COLOR
   vStueck = getBatchingColor(stueckNr()); if (surf < 33.5) vColor *= mix(vec3(1.0), vStueck, clamp(tint, 0.0, 1.0));   // Farbe des Stücks nur auf färbbaren Teilen

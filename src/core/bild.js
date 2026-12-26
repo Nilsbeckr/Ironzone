@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TEIL, zeig, leere, RAUSCH_GLSL, LINSE_GLSL } from './geteilt.js';
+import { gezeichnet, luft } from './laden.js';
 
 // Vom gerechneten Bild zum fertigen Foto. Ablauf je Bild:
 //   Szene (leicht verwackelt, HDR, mit Tiefe) + Ego-Waffe im selben Durchgang
@@ -31,7 +32,17 @@ export class Schritt {
 }
 let VORAB = null;
 /** Shader schon anstoßen, bevor sie gebraucht werden: Der Treiber übersetzt sie nebenher und mehrere gleichzeitig, während der Prozessor weiterbaut. leinwand: wird direkt auf den Bildschirm gezeichnet (andere Farbraum-Fassung) */
-export function vorab(r, ding, cam, leinwand = false) { const alt = r.getRenderTarget(); r.setRenderTarget(leinwand ? null : VORAB || (VORAB = ziel(1, 1))); r.compile(ding, cam); r.setRenderTarget(alt); r.getContext().flush(); }
+export function vorab(r, ding, cam, leinwand = false) {
+  const alt = r.getRenderTarget(); r.setRenderTarget(leinwand ? null : VORAB || (VORAB = ziel(1, 1))); ding.traverse = (f) => alles.call(ding, (o) => { if (!o.userData.nurTreffer) f(o); });   // Einzelteile der Körper werden nie gezeichnet, nur getroffen (batchbody.js)
+  r.compile(ding, cam); delete ding.traverse; r.setRenderTarget(alt); r.getContext().flush();
+}
+const alles = THREE.Object3D.prototype.traverse;
+/** warten, bis der Treiber mit dem Übersetzen fertig ist; der Browser bleibt dabei bedienbar. melde(Anteil 0…1); nach ms Millisekunden geht es auch so weiter */
+export async function uebersetzt(r, melde = null, ms = 25000) {
+  for (const t0 = performance.now(); performance.now() - t0 < ms;) { const P = r.info.programs; let offen = 0; for (const p of P) if (!p.isReady()) offen++; if (!offen) { for (const p of P) { p.getUniforms(); p.getAttributes(); } return; } if (melde) melde(1 - offen / P.length); await gezeichnet(); }
+}
+/** warten, bis die Grafikkarte alles bisher Aufgetragene gerechnet hat, ohne den Browser anzuhalten */
+export async function gerechnet(r, ms = 10000) { const gl = r.getContext(), s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), t0 = performance.now(); gl.flush(); do await luft(); while (gl.getSyncParameter(s, gl.SYNC_STATUS) !== gl.SIGNALED && performance.now() - t0 < ms && !gl.isContextLost()); gl.deleteSync(s); }
 const ziel = (w, h, o = {}) => new THREE.WebGLRenderTarget(Math.max(1, w | 0), Math.max(1, h | 0), { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false, ...o });
 
 // Entfernung in m. Hinter der Ego-Waffe steht mit Minuszeichen, wie weit die verdeckte Fläche dort vermutlich weg ist (nächster freier Nachbar):

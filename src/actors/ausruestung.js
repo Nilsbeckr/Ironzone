@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
-import { werk } from '../core/textur.js';
+import { werk, prog } from '../core/textur.js';
 import { bild } from '../core/laden.js';
 import { cordura } from '../core/camo.js';
 import { woundify, PLUS } from './wounds.js';
@@ -12,11 +12,14 @@ import { woundify, PLUS } from './wounds.js';
 export const AUSRFARBE = [0x474a3b, 0x6a5a43, 0x43462f, 0x78674e, 0x46484a, 0x5b5640, 0x26282a, 0x474b34];
 
 let KARTEN = null, LAUF = null;
+const AUSRBILD = Object.fromEntries(Object.entries({ f: ['uF, uM', 'uF', 'aus = vec4( texelFetch( uF, p, 0 ).rgb, step( 0.5, texelFetch( uM, q, 0 ).r ) );'], n: ['uN', 'uN', 'aus = vec4( texelFetch( uN, p, 0 ).r, texelFetch( uN, q, 0 ).r, 0.0, 1.0 );'],
+  r: ['uM', 'uM', 'float c = texelFetch( uM, q, 0 ).r; aus = vec4( texelFetch( uM, p, 0 ).r, c > 0.5 ? clamp( ( c - 0.58 ) / 0.42, 0.0, 1.0 ) : clamp( c / 0.42, 0.0, 1.0 ), 0.0, 1.0 );'] })
+  .map(([n, [bilder, breite, frag]]) => [n, prog('ausr' + n, `uniform sampler2D ${bilder}; layout( location = 0 ) out vec4 aus; void main() { ivec2 p = ivec2( gl_FragCoord.xy ), q = p + ivec2( textureSize( ${breite}, 0 ).${breite === 'uF' ? 'x' : 'x / 2'}, 0 ); ${frag} }`)]));
 const GEWEBE_JE_KARTE = 60;   // so oft passt eine Kachel Cordura (40 mm) in die Breite der Karte (2,4 m)
 /** Karten auf der Grafikkarte zusammensetzen und packen: Farbe + Kennung, Normalen, Verdeckung + Rauheit (die Quellbilder haben je zwei Hälften nebeneinander) */
 export const ladeAusruestung = () => LAUF || (LAUF = Promise.all(['ausr_f', 'ausr_n', 'ausr_m'].map((n) => bild(`figur/${n}.webp`))).then((B) => {
-  if (!B.every(Boolean)) return; const W = werk(G.renderer).auf(), [uF, uN, uM] = B.map((b) => W.bild(b, { stufen: 1 })), N = uF.w, mal = (name, art, frag, werte) => W.male('ausr' + name, `uniform sampler2D uF, uN, uM; layout( location = 0 ) out vec4 aus; void main() { ivec2 p = ivec2( gl_FragCoord.xy ), q = p + ivec2( ${N}, 0 ); ${frag} }`, werte, N, N, { art, aniso: 8, wickeln: false });
-  KARTEN = [mal('f', 'farbe', 'aus = vec4( texelFetch( uF, p, 0 ).rgb, step( 0.5, texelFetch( uM, q, 0 ).r ) );', { uF, uM }), mal('n', 'normale', 'aus = vec4( texelFetch( uN, p, 0 ).r, texelFetch( uN, q, 0 ).r, 0.0, 1.0 );', { uN }), mal('r', 'normale', 'float c = texelFetch( uM, q, 0 ).r; aus = vec4( texelFetch( uM, p, 0 ).r, c > 0.5 ? clamp( ( c - 0.58 ) / 0.42, 0.0, 1.0 ) : clamp( c / 0.42, 0.0, 1.0 ), 0.0, 1.0 );', { uM })];
+  if (!B.every(Boolean)) return; const W = werk(G.renderer).auf(), [uF, uN, uM] = B.map((b) => W.bild(b, { stufen: 1 })), N = uF.w, mal = (name, art, werte) => W.male('ausr' + name, AUSRBILD[name], werte, N, N, { art, aniso: 8, wickeln: false });
+  KARTEN = [mal('f', 'farbe', { uF, uM }), mal('n', 'normale', { uN }), mal('r', 'normale', { uM })];
   W.loesche(uF, uN, uM); for (const b of B) b.close(); W.zu(); W.leeren();
 }));
 
