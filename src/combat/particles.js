@@ -118,7 +118,7 @@ void main() {
       vec3 feuer = mix(vec3(0.75, 0.10, 0.012), mix(vec3(1.0, 0.34, 0.06), vec3(1.0, 0.72, 0.36), smoothstep(0.5, 1.0, h)), smoothstep(0.1, 0.55, h)) * (0.35 + 2.1 * h * h);
       col = mix(col, feuer, m); a = mix(a, min(1.0, a * 1.5), m); }
   }
-  float fk = fogNear * vDepth; float f = 1.0 - exp(-fk * fk);   // fogNear = Dunstdichte (siehe world/sky.js)
+  float fk = abs(fogNear) * vDepth; float f = 1.0 - exp(fogNear > 0.0 ? -fk * fk : -fk);   // fogNear = Dunstdichte (siehe world/sky.js)
   col = mix(col, fogCol * (1.0 - uAdd), f);
   a *= 1.0 - f * uAdd;
   gl_FragColor = vec4(col, a);

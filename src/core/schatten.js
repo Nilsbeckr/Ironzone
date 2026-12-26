@@ -61,12 +61,21 @@ tausch('lights_fragment_begin', 'getDirectionalLightInfo( directionalLight, dire
 tausch('lights_fragment_begin', '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )', `#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
 	float sonnenAnteil = 1.0;
 	if ( uSchZ.x > 0.5 && receiveShadow ) {
-		vec3 flaeche = normalize( cross( dFdx( geometryPosition ), dFdy( geometryPosition ) ) ) * blickZuWelt; float zufall = ign( gl_FragCoord.xy, uBild.y );
-		#ifndef DOUBLE_SIDED
-		if ( dot( geometryNormal, directionalLights[ 0 ].direction ) > 0.0 )   // abgewandte Flächen bekommen ohnehin keine Sonne
+		vec3 fn = normalize( cross( dFdx( geometryPosition ), dFdy( geometryPosition ) ) ), flaeche = fn * blickZuWelt; float zufall = ign( gl_FragCoord.xy, uBild.y ), zuSonne = 1.0;
+		#ifndef LAUB
+		zuSonne = smoothstep( -0.10, 0.02, dot( fn, directionalLights[ 0 ].direction ) ); sonnenAnteil = zuSonne;   // Liegt die Fläche selbst im Schatten, hilft auch ein Relief nicht, das sich zur Sonne neigt (Wellblech von unten)
 		#endif
-		{
-			sonnenAnteil = min( sonnenSchatten( weltOrt, flaeche, zufall ), vorVerd.y );
+		#ifdef DURCHSCHEIN
+		bool durch = sDurch.g > 0.0; if ( durch ) zuSonne = 1.0;   // Lichtplatten: Die Sonne kann auch von hinten kommen
+		#else
+		const bool durch = false;
+		#endif
+		if ( zuSonne > 0.0
+		#ifndef DOUBLE_SIDED
+		&& ( durch || dot( geometryNormal, directionalLights[ 0 ].direction ) > 0.0 )   // abgewandte Flächen bekommen ohnehin keine Sonne
+		#endif
+		) {
+			sonnenAnteil = min( sonnenSchatten( weltOrt, flaeche, zufall ), vorVerd.y ) * zuSonne;
 			if ( uSchZ.w > 0.5 ) { vec3 el = uSchER * ( cameraPosition + geometryPosition * mat3( viewMatrix ) ); sonnenAnteil = min( sonnenAnteil, schattenLage( el, uSchER * ( normalize( cross( dFdx( geometryPosition ), dFdy( geometryPosition ) ) ) * mat3( viewMatrix ) ), uSchE, ${EGO.toFixed(1)}, zufall, 0.006 ) ); }
 			#ifdef MIKRO
 			sonnenAnteil *= sMikro;   // feines Relief der Oberfläche (world/surface.js)

@@ -16,7 +16,7 @@ vec3 atmoHaze(vec3 base, vec3 dir, vec3 sun) {
 }`;
 
 // Nebel-Bausteine von three.js ersetzen. Lineare THREE.Fog-Objekte werden als Atmosphäre gedeutet:
-//   fog.near = Dichte k (Nebelanteil = 1 - exp(-(k*d)^2 * Höhenfaktor)),  fog.far = Sonnenrichtung (Azimut*4096 + Elevation)
+//   fog.near = Dichte k. Negativ: klare Luft am Tag, Dunstanteil = 1 - exp(-|k|*d * Höhenfaktor) wie in der Natur. Positiv: Nebel und Nacht, 1 - exp(-(k*d)^2 * Höhenfaktor), hüllt ab einer Entfernung alles ein;  fog.far = Sonnenrichtung (Azimut*4096 + Elevation)
 // THREE.FogExp2 verhält sich unverändert (Waffenschau im Menü).
 THREE.ShaderChunk.fog_pars_vertex = `#ifdef USE_FOG
   varying float vFogDepth;
@@ -51,8 +51,8 @@ THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
     float fAz = floor(fogFar / 4096.0), fEl = fogFar - fAz * 4096.0;
     fAz *= 6.2831853 / 4096.0; fEl *= 1.5707963 / 4095.0;
     vec3 fSun = vec3(cos(fEl) * cos(fAz), sin(fEl), cos(fEl) * sin(fAz));
-    float fK = fogNear * fDist;
-    float fogFactor = 1.0 - exp(-fK * fK * exp(-max(cameraPosition.y + vFogVec.y * 0.5, 0.0) * 0.011));
+    float fK = abs(fogNear) * fDist; if (fogNear > 0.0) fK *= fK;
+    float fogFactor = 1.0 - exp(-fK * exp(-max(cameraPosition.y + vFogVec.y * 0.5, 0.0) * (fogNear > 0.0 ? 0.011 : 0.004)));
     gl_FragColor.rgb = mix(gl_FragColor.rgb, atmoHaze(fogColor, fDir, fSun), fogFactor);
   #endif
 #endif`;
@@ -81,7 +81,7 @@ function skyTexture(name) {
 const SKY_FRAG = `
 uniform vec3 uSun, uSunCol, uFog, uZenith, uGround; uniform float uTime, uDisc, uCover, uCirrus; uniform vec2 uWind;
 #ifdef PHOTO
-uniform sampler2D uPhoto; uniform float uRot, uGain, uSpread;
+uniform sampler2D uPhoto; uniform float uRot, uGain, uSpread, uHub;
 #endif
 varying vec3 vDir;
 ${ATMO_GLSL}
@@ -98,7 +98,7 @@ void main(){
   vec3 col;
 #ifdef PHOTO
   if (h >= 0.0) {
-    float el = asin(clamp(h, 0.0, 1.0)) / 1.5707963;
+    float el = asin(clamp(h, 0.0, 1.0)) / 1.5707963; el *= (1.0 + uHub) / (1.0 + uHub * el);   // steht die Sonne tiefer als auf dem Foto, wird das Bild weich nach unten gezogen
     vec3 ph = texture2D(uPhoto, vec2(atan(d.z, d.x) / 6.2831853 + uRot, clamp(el, 0.002, 0.998))).rgb;
     float pl = dot(ph, vec3(0.3, 0.59, 0.11)); ph = mix(vec3(pl), ph, 0.80) * (1.0 + uSpread * pl * pl * pl) * uGain;   // Lichter des Fotos wieder aufspreizen
     col = mix(hz, ph, smoothstep(0.0, 0.14, h));
@@ -175,7 +175,7 @@ void main(){
 }`;
 
 // Ferne Berge: Rundbild eines abgetragenen Gebirges mit Wald (tools/blender/berge.py). Farbe und Licht liegen getrennt vor, damit Tageszeit, Dunst und Mond der Karte darauf wirken.
-const BERG_VERT = `varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; }`;
+const BERG_VERT = `varying vec2 vUv; varying vec3 vW; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz - cameraPosition; gl_Position = projectionMatrix * viewMatrix * w; gl_Position.z = gl_Position.w * 0.999995; }`;   // immer ganz hinten: davor liegt das Umland
 const BERG_FRAG = `uniform sampler2D uFarbe, uLicht; uniform vec3 uSun, uSunCol, uFog, uZenith; uniform float uDreh, uWeit, uSchnee; varying vec2 vUv; varying vec3 vW;
 ${ATMO_GLSL}
 void main(){
@@ -206,6 +206,8 @@ export class Atmosphere {
   constructor(scene, renderer, env, opts = {}) {
     this.scene = scene; this.env = env;
     const sunDir = this.sunDir = new THREE.Vector3(...env.sunDir).normalize();
+    // env.sonne: gewünschte Sonnenhöhe in Grad. Tiefer als auf dem Himmelsfoto: lange Schatten, warmes Streiflicht
+    let hub = 0; if (!env.night && env.sonne) { const a = Math.atan2(sunDir.z, sunDir.x), e0 = Math.asin(sunDir.y) / (Math.PI / 2), e1 = env.sonne / 90, c = Math.cos(e1 * Math.PI / 2); hub = (e0 - e1) / (e1 * (1 - e0)); sunDir.set(c * Math.cos(a), Math.sin(e1 * Math.PI / 2), c * Math.sin(a)); }
     const el = sunDir.y;
     // Sonnenfarbe nach Sonnenstand (tief = wärmer), Stärke: Verhältnis Sonne zu Himmel wie an einem klaren Tag
     const sunCol = this.sunCol = env.night ? new THREE.Color(env.moonCol ?? 0x9db4ff).multiplyScalar(env.sunI2 ?? 0.5)   // Nacht: kühles, schwaches Mondlicht
@@ -217,8 +219,8 @@ export class Atmosphere {
     const zen = this.zenith = env.night ? new THREE.Color(env.zenith ?? 0x03060d) : new THREE.Color().setRGB(0.06, 0.21, 0.66).multiplyScalar(env.zenithI ?? 1.25);
     // Boden im Umgebungslicht: von Sonne und Himmel beschienene Erde wirft Licht zurück (hellt Schattenseiten und Unterseiten auf)
     const ground = new THREE.Color(env.hemiGround).multiplyScalar(1.15); { const l = ground.r * 0.3 + ground.g * 0.59 + ground.b * 0.11; ground.lerp(new THREE.Color(l, l, l), 0.62); }   // Rücklicht ist blasser als der Boden selbst (sonst werden Zimmerdecken grün oder orange)
-    // Nebel: linear gemeinte Sichtweite -> Dichte (95 % bei fogFar)
-    this.k = (env.night ? 1.5 : 1.0) / env.fogFar;   // am Tag klarere Luft: Bäume am Rand sind nie heller als die Berge dahinter
+    // Dunst: am Tag nach der Sichtweite der Karte (env.sicht: Weg in m, nach dem knapp zwei Drittel des Bildes Luftlicht sind), nachts eine Wand aus Dunkelheit bei fogFar
+    this.k = env.night ? 1.5 / env.fogFar : -1 / (env.sicht ?? 4200);
     scene.fog = new THREE.Fog(0x000000, this.k, packSun(sunDir));
     scene.fog.color.copy(fogCol);
     scene.background = null;
@@ -227,7 +229,7 @@ export class Atmosphere {
       uTime: { value: 0 }, uDisc: { value: 1 }, uCover: { value: 0.70 - (env.clouds ?? 0.4) * 0.34 }, uCirrus: { value: env.cirrus ?? 0.7 },
       uWind: { value: new THREE.Vector2(0.004, 0.0025) },
     };
-    if (photo) Object.assign(U, { uPhoto: { value: photo }, uGain: { value: gain * 1.3 }, uSpread: { value: (env.skySpread ?? 1.6) * 2.4 }, uRot: { value: env.skyU - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) } });
+    if (photo) Object.assign(U, { uPhoto: { value: photo }, uGain: { value: gain * 1.3 }, uSpread: { value: (env.skySpread ?? 1.6) * 2.4 }, uRot: { value: env.skyU - Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) }, uHub: { value: hub } });
     this.skyMat = new THREE.ShaderMaterial({
       uniforms: U, defines: photo ? { PHOTO: 1 } : env.night ? { NIGHT: 1 } : {}, vertexShader: 'varying vec3 vDir; void main(){ vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }',
       fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, fog: false,
@@ -261,7 +263,7 @@ export class Atmosphere {
     for (let i = 0; i <= SEG; i++) for (const e of grad) { const a = i / SEG * Math.PI * 2; pos.push(Math.cos(a) * R, y0 + Math.tan(e * Math.PI / 180) * R * (e > 0 ? H : 1), Math.sin(a) * R); uv.push(i / SEG, (e + 1.5) / 20); }
     for (let i = 0; i < SEG; i++) for (let j = 0; j < n - 1; j++) { const a = i * n + j, b = a + n; idx.push(a, a + 1, b, b, a + 1, b + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { uSun: U.uSun, uSunCol: U.uSunCol, uFog: U.uFog, uZenith: U.uZenith, uFarbe: { value: farbe }, uLicht: { value: licht }, uDreh: { value: Math.atan2(this.sunDir.z, this.sunDir.x) / (Math.PI * 2) }, uWeit: { value: env.bergSicht ?? 7500 }, uSchnee: { value: env.snow ?? 1 } },
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { uSun: U.uSun, uSunCol: U.uSunCol, uFog: U.uFog, uZenith: U.uZenith, uFarbe: { value: farbe }, uLicht: { value: licht }, uDreh: { value: Math.atan2(this.sunDir.z, this.sunDir.x) / (Math.PI * 2) }, uWeit: { value: env.bergSicht ?? (env.sicht ?? 4200) * 1.5 }, uSchnee: { value: env.snow ?? 1 } },
       vertexShader: BERG_VERT, fragmentShader: BERG_FRAG, side: THREE.DoubleSide, fog: false, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
     m.renderOrder = -5; m.frustumCulled = false; m.userData.noAO = true; m.name = 'berge';   // vor allen anderen durchscheinenden Dingen, aber nach dem Himmel
     this.mountains = m; this.scene.add(m);

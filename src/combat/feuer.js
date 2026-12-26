@@ -40,7 +40,7 @@ void main() {
   // Glut: dunkelrot über orange nach gelbweiß, wie ein glühender Körper
   float h = t.b * t.b * vBild.y * mix(1.0, 0.30 + 0.95 * t.r, 1.0 - uLauf) * (1.0 - 0.22 * smoothstep(0.55, 1.0, t.g)), q = clamp(h, 0.0, 1.0); vec3 feuer = mix(vec3(0.85, 0.10, 0.012), mix(vec3(1.0, 0.24, 0.018), vec3(1.0, 0.50, 0.10), smoothstep(0.35, 1.0, q)), smoothstep(0.02, 0.36, q)) * (0.20 * smoothstep(0.004, 0.10, h) + 0.42 * smoothstep(0.08, 0.5, h) + 0.75 * h * h) * uGlut * fuss * smoothstep(0.0, 0.25, A);
   if (uLauf < 0.5 && vBild.y > 0.01) A *= mix(smoothstep(0.02, 0.30, h), 1.0, smoothstep(uRuss, uRuss * 2.25, f));
-  float a = A * vBild.z * smoothstep(0.25, 1.6, vTiefe), fk = fogNear * vTiefe, n = 1.0 - exp(-fk * fk);
+  float a = A * vBild.z * smoothstep(0.25, 1.6, vTiefe), fk = abs(fogNear) * vTiefe, n = 1.0 - exp(fogNear > 0.0 ? -fk * fk : -fk);
   gl_FragColor = vec4(mix(c, fogCol, n) * a + feuer * vBild.z * (1.0 - n * 0.7) * smoothstep(0.25, 1.6, vTiefe), a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

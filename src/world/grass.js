@@ -2,7 +2,7 @@ import { wasserHoehe } from './wasser.js';
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { boden, aufStrasse } from './bodenkarte.js';
-import { DURCHLICHT } from '../core/geteilt.js';
+import { DURCHLICHT, DECKUNG } from '../core/geteilt.js';
 import { Halme } from './halme.js';
 
 // Gras: rund um die Kamera echte Halme (halme.js), weiter weg und für besondere Pflanzen (Rispen, Kräuter, Farn, Blüten)
@@ -30,7 +30,7 @@ function grassTexture() {
   // Mipmaps selbst: Deckung je Stufe erhalten (sonst wird die Wiese in der Ferne licht)
   const deck = (a, k) => { let n = 0; for (let i = 3; i < a.length; i += 4) if (a[i] * k > 97) n++; return n / (a.length / 4); }, ziel = deck(A, 1), M = [{ data: A, width: W, height: H }];
   for (let w = W, h = H, a = A; w > 1 || h > 1;) { const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1), o = new Uint8Array(nw * nh * 4), dx = w > 1 ? 4 : 0, dy = h > 1 ? w * 4 : 0; for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) { const p = (j * (h > 1 ? 2 : 1) * w + i * (w > 1 ? 2 : 1)) * 4, t = (j * nw + i) * 4; let r0 = 0, g0 = 0, b0 = 0, s0 = 0, e = 0; for (const u of [p, p + dx, p + dy, p + dx + dy]) { const k = a[u + 3] + 1; r0 += a[u] * k; g0 += a[u + 1] * k; b0 += a[u + 2] * k; s0 += k; e += a[u + 3]; } o[t] = r0 / s0; o[t + 1] = g0 / s0; o[t + 2] = b0 / s0; o[t + 3] = e / 4; } M.push({ data: o, width: nw, height: nh }); a = o; w = nw; h = nh; }
-  for (const m of M.slice(1)) { if (m.width * m.height < 64) continue; let lo = 0.6, hi = 3.5; for (let k = 0; k < 8; k++) { const f = (lo + hi) / 2; if (deck(m.data, f) < ziel) lo = f; else hi = f; } m.k = (lo + hi) / 2; } for (const m of M) if (m.k) for (let i = 3; i < m.data.length; i += 4) m.data[i] = Math.min(255, m.data[i] * m.k);
+  if (G.settings.quality < 1) for (const m of M.slice(1)) { if (m.width * m.height < 64) continue; let lo = 0.6, hi = 3.5; for (let k = 0; k < 8; k++) { const f = (lo + hi) / 2; if (deck(m.data, f) < ziel) lo = f; else hi = f; } m.k = (lo + hi) / 2; } for (const m of M) if (m.k) for (let i = 3; i < m.data.length; i += 4) m.data[i] = Math.min(255, m.data[i] * m.k);
   TEX = new THREE.DataTexture(A, W, H, THREE.RGBAFormat); TEX.mipmaps = M.map(({ data, width, height }) => ({ data, width, height })); TEX.generateMipmaps = false;
   TEX.colorSpace = THREE.SRGBColorSpace; TEX.minFilter = THREE.LinearMipmapLinearFilter; TEX.magFilter = THREE.LinearFilter; TEX.anisotropy = 4; TEX.needsUpdate = true;
   return TEX;
@@ -77,7 +77,7 @@ export class Grass {
     this.density = density * (wueste ? 0.12 * 0.5 : 1); const oase = (cx, cz) => [[0, 0], [-0.3, -0.3], [0.3, -0.3], [0.3, 0.3], [-0.3, 0.3]].some(([u, v]) => { const x = cx + u * CHUNK, z = cz + v * CHUNK; cG.set(terrain.colorFn(x, z, terrain.heightAt(x, z), 0)); return cG.g > cG.r * 1.08 && cG.g > cG.b * 1.2; });
     const geo = tuftGeometry();
     const mat = new THREE.MeshStandardMaterial({ map: grassTexture(), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.78, metalness: 0 });
-    mat.defines = { ...mat.defines, LAUB: 1 };
+    mat.defines = { ...mat.defines, LAUB: 1 }; if (G.settings.quality >= 1) mat.defines.WEICHE_DECKUNG = 1;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = grassTime; sh.uniforms.uFade = fadeU; sh.uniforms.uWind = windU; sh.uniforms.uNah = nahU;
       sh.vertexShader = 'uniform float uTime; uniform float uFade; uniform vec2 uWind, uNah; attribute vec4 aFeld;\n' + sh.vertexShader
@@ -101,11 +101,12 @@ export class Grass {
         // Wurzeln unregelmäßig: keine gerade Kante, wo die Fläche im Boden steckt; unten im Bewuchs ist es dunkel
         float hk = 1.0 - vMapUv.y; if (hk < 0.05 + 0.17 * fract(sin(floor(vMapUv.x * 224.0) * 12.9898) * 43758.5453)) discard;
         diffuseColor.a *= gc.a; bluete = smoothstep(0.48, 0.60, max(gc.r, gc.b)) * step(7.0 / 8.0, vMapUv.x); diffuseColor.rgb = gc.rgb * mix(0.20, 0.86, smoothstep(0.02, 0.70, hk)); }`)
-        .replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vColor, vec3(0.62), bluete);').replace('void main() {', 'float bluete = 0.0;\nvoid main() {').replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
+        .replace('#include <alphatest_fragment>', DECKUNG).replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(vColor, vec3(0.62), bluete);').replace('void main() {', 'float bluete = 0.0;\nvoid main() {').replace('#include <normal_fragment_begin>', 'vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;')
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.4; material.specularF90 = 0.08;')
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 ${DURCHLICHT('vec3(1.2, 1.15, 0.45)', '0.5', '0.6', '0.5')}   // Gegenlicht scheint durch die Halme`);
     };
-    mat.customProgramCacheKey = () => 'grass7';
+    mat.customProgramCacheKey = () => 'grass9';
     this.scene = scene; this.geo = geo; this.mat = mat;
     const T = terrain, rand = T.aussen && T.size <= 300 ? CHUNK : 0, half = T.size / 2 + rand, n = Math.ceil(half * 2 / CHUNK);   // rand: eine Kachelreihe Gras auch im Umland
     this.lazy = T.size > 300;   // große Karten: nur Kacheln in Kameranähe halten

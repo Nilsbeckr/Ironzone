@@ -45,11 +45,11 @@ export class HUD {
     ctx.putImageData(img, 0, 0);
     const s = N / size;
     for (const cl of W.colliders) {
-      if (!cl.solid || cl.maxY - cl.minY < 0.6) continue;
+      if (!cl.solid || (cl.di ? !cl.umriss : cl.maxY - cl.minY < 0.6)) continue;
       ctx.fillStyle = cl.mat.sound === 'soft' ? 'rgba(150,152,148,.35)' : 'rgba(196,200,198,.62)';
       if (cl.type === 1) { if (cl.r > 0.5) { ctx.beginPath(); ctx.arc((cl.x + half) * s, (cl.z + half) * s, cl.r * s, 0, 7); ctx.fill(); } continue; }
       ctx.beginPath();
-      for (let k = 0; k < cl.n; k++) { const px = (cl.poly[k * 2] + half) * s, pz = (cl.poly[k * 2 + 1] + half) * s; k ? ctx.lineTo(px, pz) : ctx.moveTo(px, pz); }
+      const U = cl.umriss, m = U ? U.length : cl.n; for (let k = 0; k < m; k++) { const px = ((U ? U[k][0] : cl.poly[k * 2]) + half) * s, pz = ((U ? U[k][1] : cl.poly[k * 2 + 1]) + half) * s; k ? ctx.lineTo(px, pz) : ctx.moveTo(px, pz); }
       ctx.closePath(); ctx.fill();
     }
     this.mapImg = c; this.mapScale = s; this.mapHalf = half;

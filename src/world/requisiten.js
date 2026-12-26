@@ -29,7 +29,7 @@ export class Requisiten {
     this.arten = arten; for (const r of this.liste) { r.A = arten.get(r.art); r.id = b.addInstance(r.A.id[1]); r.rad = r.A.r * r.gr; b.setMatrixAt(r.id, r.m); b.setColorAt(r.id, r.farbe); if (r.aus) { r.da = false; b.setVisibleAt(r.id, false); } r.weit = Math.max(70, r.rad * 330); r.dNah = (r.M.nah ?? Math.min(26, 6 + r.rad * 5)); }
     b.castShadow = b.receiveShadow = true; b.matrixAutoUpdate = false; scene.add(b);
     const grob = [], von = []; for (const A of arten.values()) grob[A.id[0]] = grob[A.id[1]] = A.id[1]; for (const r of this.liste) von[r.id] = r;
-    schnell(b, { fern: (g) => grob[g], boden: (x, z) => (G.terrain ? G.terrain.heightAt(x, z) : 0), klein: (i) => { const r = von[i]; return G.map?.innen && r.y > 2.2 ? 0 : r.innen ? 16 + r.rad * 10 : r.rad < 0.3 ? 34 : Infinity; } });
+    schnell(b, { fern: (g) => grob[g], boden: (x, z) => (G.terrain ? G.terrain.heightAt(x, z) : 0), klein: (i) => { const r = von[i]; return r.M.schattenlos ? 0 : G.map?.innen && r.y > 2.2 ? 0 : r.innen ? 16 + r.rad * 10 : r.rad < 0.3 ? 34 : Infinity; } });
   }
   /** Kleinkram in Häusern merken (Grundrisse aus den Deckungsdaten): von draußen und von weitem sieht man ihn nicht, also früher weglassen */
   innen(cover) {

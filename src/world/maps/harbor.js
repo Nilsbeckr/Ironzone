@@ -94,7 +94,7 @@ export function buildHarbor(seed = 33) {
   return {
     id: 'harbor', name: 'Hafen', umland: { arten: ['oak', 'oak', 'pine'], baeume: 260, hoch: 18 }, size, points, bases, cover: b.coverSpots, builder: b, bruecken, viewDist: 170, waterLevel: 0,
     bounds: { minX: -H + 6, maxX: H - 6, minZ: -H + 6, maxZ: QUAY + 36 },
-    env: { sky: 0x86b2dc, horizon: 0xd6e2ea, fog: 0xc0cdd6, fogNear: 50, fogFar: 300, sun: 0xfff0dc, sunI: 2.5, hemiSky: 0xd3e4f5, hemiGround: 0x6a6a60, hemiI: 1.2, sunDir: [0.475, 0.634, -0.610], skyImg: 'kloofendal_38d_partly_cloudy', skyU: 0.6016 },
+    env: { sky: 0x86b2dc, sicht: 3200, sonne: 25, horizon: 0xd6e2ea, fog: 0xc0cdd6, fogNear: 50, fogFar: 300, sun: 0xfff0dc, sunI: 2.5, hemiSky: 0xd3e4f5, hemiGround: 0x6a6a60, hemiI: 1.2, sunDir: [0.475, 0.634, -0.610], skyImg: 'kloofendal_38d_partly_cloudy', skyU: 0.6016 },
     wind: { x: rng.range(-6, 6), z: rng.range(2, 6) },
   };
 }

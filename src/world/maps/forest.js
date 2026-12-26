@@ -104,7 +104,7 @@ export function buildForest(seed = 21) {
   return {
     id: 'forest', name: 'Waldfront', size, points, bases, cover: b.coverSpots, builder: b, wege: wege.map((p) => ({ p, w: 1.8 })), viewDist: 120, waterLevel: WATER,
     bounds: { minX: -H + 4, maxX: H - 4, minZ: -H + 4, maxZ: H - 4 },
-    env: { sky: 0x7fa7c9, horizon: 0xc9d6d8, fog: 0xa9b8b4, fogNear: 30, fogFar: 210, sun: 0xffe8c8, sunI: 2.1, hemiSky: 0xbcd3e6, hemiGround: 0x3d4a2a, hemiI: 1.1, sunDir: [-0.483, 0.634, 0.604], skyImg: 'kloofendal_38d_partly_cloudy', skyU: 0.6016, exposure: 0.8 },
+    env: { sky: 0x7fa7c9, sicht: 1800, sonne: 28, horizon: 0xc9d6d8, fog: 0xa9b8b4, fogNear: 30, fogFar: 210, sun: 0xffe8c8, sunI: 2.1, hemiSky: 0xbcd3e6, hemiGround: 0x3d4a2a, hemiI: 1.1, sunDir: [-0.483, 0.634, 0.604], skyImg: 'kloofendal_38d_partly_cloudy', skyU: 0.6016, exposure: 0.8 },
     wind: { x: rng.range(-3, 3), z: rng.range(-3, 3) },
   };
 }

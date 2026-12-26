@@ -17,7 +17,8 @@ function leute(L) {
   (L || []).forEach(([x, z, yaw, st = 'stand'], i) => { const s = frei[i]; if (!s) return; s.alive = true; s.stance = st; s.yaw = yaw; s.pitch = 0; s.ads = true; s.vel.set(0, 0, 0); s.pos.set(x, boden(x, z), z); s.root.visible = true; for (let k = 0; k < 40; k++) s.animate(1 / 60); s.updateHitboxes(); });
 }
 /** Kamera auf eine Ansicht stellen und das Bild ausrechnen (mehrere Bilder, damit Schatten, Gras und zeitliche Glättung eingeschwungen sind) */
-export async function stelle([, von, nach, fov = 66, x = {}], n = 24) {
+export async function stelle(a, n = 24) {   // a: Ansicht oder ihr Name
+  const [, von, nach, fov = 66, x = {}] = typeof a === 'string' ? ANSICHTEN[G().map.id].find((v) => v[0] === a) : a;
   still(); const g = G(), P = g.player, K = g.camera; g.paused = false; leute(x.bots);
   const p = [von[0], boden(von[0], von[1]) + von[2], von[1]], q = [nach[0], boden(nach[0], nach[1]) + nach[2], nach[1]];
   const setz = () => { K.position.set(...p); K.lookAt(...q); K.fov = fov; K.updateProjectionMatrix(); K.updateMatrixWorld(); P.vmRoot.visible = !!x.waffe; };
@@ -30,7 +31,7 @@ export async function stelle([, von, nach, fov = 66, x = {}], n = 24) {
 const leinwand = () => G().renderer.domElement;
 /** Bild einer Ansicht abliefern; B = Breite (Standard: volle Ausgabe) */
 export async function bild(name, a, { B = 0, aus = null, q = 0.92 } = {}) {
-  await stelle(typeof a === 'string' ? ANSICHTEN[G().map.id].find((v) => v[0] === a) : a); G().debugStep(1, 1 / 240); const s = leinwand(), [ax, ay, aw, ah] = aus || [0, 0, 1, 1], w = B || Math.round(s.width * aw), h = Math.round(w * (s.height * ah) / (s.width * aw)), c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(s, ax * s.width, ay * s.height, aw * s.width, ah * s.height, 0, 0, w, h);
+  await stelle(a); G().debugStep(1, 1 / 240); const s = leinwand(), [ax, ay, aw, ah] = aus || [0, 0, 1, 1], w = B || Math.round(s.width * aw), h = Math.round(w * (s.height * ah) / (s.width * aw)), c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(s, ax * s.width, ay * s.height, aw * s.width, ah * s.height, 0, 0, w, h);
   const d = c.getContext('2d').getImageData(0, 0, w, h).data; let m = 0, v = 0, k = 0; const rgb = [0, 0, 0]; for (let i = 0; i < d.length; i += 4 * 97) { for (let e = 0; e < 3; e++) rgb[e] += d[i + e]; const l = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; m += l; v += l * l; k++; } m /= k; v = Math.sqrt(Math.max(0, v / k - m * m));
   await schick(name + '.jpg', await new Promise((r) => c.toBlob(r, 'image/jpeg', q))); return { name, licht: G().post.messwert ? +G().post.messwert().toFixed(2) : undefined, hell: +m.toFixed(1), streuung: +v.toFixed(1), rgb: rgb.map((e) => Math.round(e / k)), w, h };
 }

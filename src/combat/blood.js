@@ -68,7 +68,7 @@ void main() {
   float dick = t.x, oben = t.y * 2.0 - 1.0, hinten = max(0.0, -uSonneV.z);
   vec3 blut = mix(vec3(0.17, 0.012, 0.008), vec3(0.045, 0.0022, 0.0018), smoothstep(0.03, 0.55, dick));   // dünn durchscheinend rot, dick dunkel
   vec3 c = blut * (uHimmel * (0.75 + 0.5 * oben) + uSonne * (0.35 + 0.65 * clamp(0.5 + oben, 0.0, 1.0)) * (0.55 + 0.45 * abs(uSonneV.y))) + blut * uSonne * hinten * (1.0 - dick) * 0.9;
-  float a = A * vBild.y * smoothstep(0.12, 0.6, vTiefe), fk = fogNear * vTiefe, n = 1.0 - exp(-fk * fk); gl_FragColor = vec4(mix(c, fogCol, n) * a, a);
+  float a = A * vBild.y * smoothstep(0.12, 0.6, vTiefe), fk = abs(fogNear) * vTiefe, n = 1.0 - exp(fogNear > 0.0 ? -fk * fk : -fk); gl_FragColor = vec4(mix(c, fogCol, n) * a, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }` });

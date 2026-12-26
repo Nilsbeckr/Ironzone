@@ -5,6 +5,7 @@ import { Terrain } from '../terrain.js';
 import { Builder } from '../builder.js';
 import { makeRng, makeNoise, clamp } from '../../core/utils.js';
 import { spiegelnd } from '../../core/spiegel.js';
+import { DURCHLICHT } from '../../core/geteilt.js';
 
 /** Erzeugt Terrain + Physikwelt + Builder für eine Karte */
 export function createWorld({ size, res, height, color, flats = [], groundMat = MAT.ground, seed = 1, natur = null }) {
@@ -77,15 +78,33 @@ export function addBase(b, x, z, yaw, team) {
   b.sandbags(...f.p(-4, -7), 4, yaw, 1); b.sandbags(...f.p(4, -7), 4, yaw, 1);
 }
 
-const FAHNE = { value: 0 };
-/** Fahnenstoff: weht im Vertex-Shader (am Mast fest, zum Ende hin stärker) */
-function fahnentuch() {
-  const m = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, side: THREE.DoubleSide, roughness: 0.88 });
-  m.onBeforeCompile = (sh) => { sh.uniforms.uFahne = FAHNE; sh.vertexShader = 'uniform float uFahne;\n' + sh.vertexShader.replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-    float fu = position.x / 1.7 + 0.5, fp = position.x * 4.4 - uFahne * 7.0 + position.y * 1.3, fd = (0.13 * cos(fp) * 4.4 + 0.05 * cos(fp * 2.3 + 1.0) * 10.0) * fu; objectNormal = normalize(vec3(-fd, 0.0, 1.0));`)
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed.z += (0.13 * sin(fp) + 0.05 * sin(fp * 2.3 + 1.0)) * fu; transformed.y -= fu * fu * 0.13; transformed.x -= fu * 0.05;'); };
-  m.customProgramCacheKey = () => 'fahne'; return m;
+const FAHNE = { value: new THREE.Vector2() };   // Zeit, Windstärke 0…1
+/** Fahnentuch: grobes Gewebe, doppelt genähter Saum, Hohlsaum am Mast, breiter Streifen mit Ring, Flecken und Knicke. Grau gezeichnet, die Farbe gibt das Team */
+let TUCH = null;
+function tuchbild() {
+  if (TUCH) return TUCH; const W = 512, H = 320, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), g = (v) => `rgb(${v},${v},${v})`;
+  x.fillStyle = g(208); x.fillRect(0, 0, W, H); x.fillStyle = g(74); x.fillRect(0, H * 0.36, W, H * 0.28); x.fillStyle = g(208); x.beginPath(); x.arc(W * 0.4, H / 2, H * 0.25, 0, 7); x.fill(); x.lineWidth = H * 0.05; x.strokeStyle = g(74); x.beginPath(); x.arc(W * 0.4, H / 2, H * 0.185, 0, 7); x.stroke();
+  x.fillStyle = g(74); for (let k = 0; k < 3; k++) { x.beginPath(); const y = H * (0.44 + k * 0.055), m = W * 0.4, b = H * 0.085, s = H * 0.036; x.moveTo(m - b, y + s); x.lineTo(m, y - s * 0.4); x.lineTo(m + b, y + s); x.lineTo(m + b, y + s * 2); x.lineTo(m, y + s * 0.6); x.lineTo(m - b, y + s * 2); x.fill(); }   // drei Winkel im Ring
+  const R = makeRng(77); for (let i = 0; i < 26; i++) { const r = 20 + R() * 90, a = R() * W, b = R() * H, q = x.createRadialGradient(a, b, 0, a, b, r), v = R() < 0.6 ? '70,58,40' : '255,250,240'; q.addColorStop(0, `rgba(${v},${0.05 + R() * 0.09})`); q.addColorStop(1, `rgba(${v},0)`); x.fillStyle = q; x.fillRect(0, 0, W, H); }
+  x.fillStyle = 'rgba(0,0,0,0.16)'; for (const [a, b, w, h] of [[0, 0, W, 9], [0, H - 9, W, 9], [W - 11, 0, 11, H]]) x.fillRect(a, b, w, h); x.fillStyle = g(196); x.fillRect(0, 0, 22, H); x.strokeStyle = 'rgba(20,18,14,0.5)'; x.setLineDash([5, 3]); x.lineWidth = 1.4; for (const [a, b, u, v] of [[22, 9.5, W - 12, 9.5], [22, H - 9.5, W - 12, H - 9.5], [W - 12, 9, W - 12, H - 9], [22, 0, 22, H], [18, 0, 18, H]]) { x.beginPath(); x.moveTo(a, b); x.lineTo(u, v); x.stroke(); }
+  const d = x.getImageData(0, 0, W, H), p = d.data; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = (j * W + i) * 4, f = 0.95 + 0.05 * ((i ^ j) & 1) + (R() - 0.5) * 0.05; p[k] *= f; p[k + 1] *= f * 0.99; p[k + 2] *= f * 0.955; } x.putImageData(d, 0, 0);
+  TUCH = new THREE.CanvasTexture(c); TUCH.colorSpace = THREE.SRGBColorSpace; TUCH.anisotropy = 8; return TUCH;
 }
+/** Fahnenstoff im Wind: Wellen laufen vom Mast zum freien Ende und werden dabei größer, bei wenig Wind hängt das Tuch durch; dünner Stoff lässt Gegenlicht durch */
+const TUCH_VERT = `#include <common>
+uniform vec2 uFahne;
+vec3 tuch( vec2 p ) { float u = p.x / 1.7 + 0.5, v = 0.5 - p.y / 1.05, w = uFahne.y, t = uFahne.x * ( 3.2 + 4.0 * w ), a = p.x * 4.1 + v * 1.5 - t, b = p.x * 8.7 - v * 2.6 - t * 1.63, k = sqrt( max( u, 0.0 ) );
+  float haengt = ( 1.0 - w ) * ( 1.0 - w ), z = k * ( ( 0.05 + 0.13 * w ) * sin( a ) + ( 0.02 + 0.035 * w ) * sin( b + 0.8 * sin( a * 0.5 ) ) ) + 0.05 * u * sin( v * 5.0 + t * 0.4 );
+  return vec3( -0.85 + 1.7 * u * ( 0.97 - 0.42 * haengt ) , p.y - u * u * ( 0.10 + 0.95 * haengt ) - 0.03 * u * sin( a * 0.7 ), z * ( 1.0 + 0.6 * haengt ) ); }`;
+function fahnentuch() {
+  const m = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, map: tuchbild(), side: THREE.DoubleSide, roughness: 0.92 }); m.defines = { ...m.defines, LAUB: 1 };
+  m.onBeforeCompile = (sh) => { sh.uniforms.uFahne = FAHNE;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', TUCH_VERT)
+      .replace('#include <beginnormal_vertex>', 'vec3 tuP = tuch( position.xy ), objectNormal = normalize( cross( tuch( position.xy + vec2( 0.02, 0.0 ) ) - tuP, tuch( position.xy + vec2( 0.0, 0.02 ) ) - tuP ) );').replace('#include <begin_vertex>', 'vec3 transformed = tuP;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${DURCHLICHT('vec3( 1.0, 0.96, 0.88 )', '0.42', '0.05', '0.35')}`); };
+  m.customProgramCacheKey = () => 'fahne2'; return m;
+}
+function tuchschatten() { const m = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }); m.onBeforeCompile = (sh) => { sh.uniforms.uFahne = FAHNE; sh.vertexShader = sh.vertexShader.replace('#include <common>', TUCH_VERT).replace('#include <begin_vertex>', 'vec3 transformed = tuch( position.xy );'); }; m.customProgramCacheKey = () => 'fahne2t'; return m; }
 
 /** Flagge/Markierung eines Eroberungspunkts (dynamisch eingefärbt) */
 export function makePointFlag(p) {
@@ -101,10 +120,10 @@ export function makePointFlag(p) {
   const y = G.world.groundHeight(fx, fz, T.heightAt(fx, fz) + 1.0);
   const grp = new THREE.Group();
   const pole = new THREE.Mesh(new THREE.LatheGeometry([[0.075, 0], [0.07, 1], [0.035, 8], [0.06, 8.04], [0.07, 8.1], [0.04, 8.16], [0, 8.17]].map(([r, h]) => new THREE.Vector2(r, h)), 12), new THREE.MeshStandardMaterial({ color: 0xc4c6c4, metalness: 0.6, roughness: 0.42 }));
-  pole.castShadow = true; grp.add(pole);
-  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.05, 22, 8), fahnentuch());
-  cloth.position.set(0.9, 7.4, 0); cloth.castShadow = true; cloth.onBeforeRender = () => { FAHNE.value = G.time; }; grp.add(cloth);
-  if (G.map?.innen) grp.scale.setScalar(0.34);   // Zimmerfahne
+  pole.castShadow = pole.receiveShadow = true; grp.add(pole);
+  const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.05, 40, 16), fahnentuch());
+  cloth.position.set(0.9, 7.4, 0); cloth.castShadow = cloth.receiveShadow = true; cloth.customDepthMaterial = tuchschatten(); cloth.visible = false; cloth.onBeforeRender = () => { const w = G.wind || { x: 0, z: 0 }; FAHNE.value.set(G.time, G.map?.innen ? 0.15 : Math.min(1, 0.35 + Math.hypot(w.x, w.z) * 0.16)); }; grp.add(cloth);
+  const decke = G.world.ceilingAt(fx, fz, y + 1); if (G.map?.innen) grp.scale.setScalar(0.34); else if (decke < y + 9) grp.scale.setScalar(Math.max(0.34, (decke - y - 0.9) / 8.2));   // Zimmerfahne; in Hallen passt der Mast unter das Dach
   grp.position.set(fx, y, fz);
   G.scene.add(grp);
   p.flag = { grp, cloth, y: G.world.groundHeight(p.x, p.z, T.heightAt(p.x, p.z) + 1.0) };
@@ -151,7 +170,7 @@ export function addWater(level, size, color = 0x3a7fa8, { gischt = 1, kreis = nu
   const T = G.terrain, n = T.res + 1, dep = new Uint8Array(n * n);
   for (let i = 0; i < n * n; i++) dep[i] = Math.max(0, Math.min(255, (level - T.h[i]) / 6 * 255));
   const depTex = new THREE.DataTexture(dep, n, n, THREE.RedFormat); depTex.magFilter = depTex.minFilter = THREE.LinearFilter; depTex.needsUpdate = true;
-  const g = form ? new THREE.ShapeGeometry(new THREE.Shape(form.map(([x, z]) => new THREE.Vector2(x, -z)))) : kreis ? new THREE.CircleGeometry(kreis[2], 40) : new THREE.PlaneGeometry(size * 3.4, size * 3.4, 1, 1); g.rotateX(-Math.PI / 2); if (kreis) g.translate(kreis[0], 0, kreis[1]);
+  const g = form ? new THREE.ShapeGeometry(new THREE.Shape(form.map(([x, z]) => new THREE.Vector2(x, -z)))) : kreis ? new THREE.CircleGeometry(kreis[2], 40) : new THREE.PlaneGeometry(Math.max(size * 3.4, 2900), Math.max(size * 3.4, 2900), 1, 1); g.rotateX(-Math.PI / 2); if (kreis) g.translate(kreis[0], 0, kreis[1]);
   const deep = new THREE.Color(color).multiplyScalar(0.16).lerp(new THREE.Color(0x02161f), 0.5), shallow = new THREE.Color(gischt ? 0x3f8f86 : 0x5c6c52).multiplyScalar(gischt ? 0.55 : 0.42); if (!gischt) deep.lerp(new THREE.Color(0x0b120c), 0.6);   // Bach und Teich: moorig statt türkis
   const U = { uTime: { value: 0 }, uDep: { value: depTex }, uWN: { value: waterNormals() }, uSizeI: { value: 1 / T.size }, uDeep: { value: deep }, uShallow: { value: shallow }, uGischt: { value: gischt }, uSp: { value: null }, uSpS: { value: 0 }, uSpL: { value: new THREE.Color(0, 0, 0) }, uPegel: { value: level } };
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.07, metalness: 0.0, transparent: true });

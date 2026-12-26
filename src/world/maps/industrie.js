@@ -159,7 +159,7 @@ export function buildIndustrie(seed = 23) {
   return {
     id: 'industrie', name: 'Industriepark', size, points, bases, cover: b.coverSpots, builder: b, wege: roads.map((p) => ({ p, w: 4, art: 'asphalt' })), viewDist: 170,
     bounds: { minX: -H + 4, maxX: H - 4, minZ: -H + 4, maxZ: H - 4 },
-    env: { sky: 0x8aa6c0, horizon: 0xd2d8dc, fog: 0xbcc4c8, fogNear: 50, fogFar: 300, sun: 0xffeed8, sunI: 2.2, hemiSky: 0xc8d6e4, hemiGround: 0x5e5a4e, hemiI: 1.15, sunDir: [-0.52, 0.66, -0.54], skyImg: 'kloofendal_38d_partly_cloudy', skyU: 0.6016 },
+    env: { sky: 0x8aa6c0, sicht: 2400, sonne: 25, horizon: 0xd2d8dc, fog: 0xbcc4c8, fogNear: 50, fogFar: 300, sun: 0xffeed8, sunI: 2.2, hemiSky: 0xc8d6e4, hemiGround: 0x5e5a4e, hemiI: 1.15, sunDir: [-0.52, 0.66, -0.54], skyImg: 'kloofendal_38d_partly_cloudy', skyU: 0.6016 },
     wind: { x: rng.range(-4, 4), z: rng.range(-4, 4) },
   };
 }

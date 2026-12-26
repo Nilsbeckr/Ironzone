@@ -77,8 +77,9 @@ export const LEBEN = {
     for (let i = 0; i < Math.floor(w / 6); i++) for (const z of [-d / 4, d / 4]) { const [x, zz] = f.p(-w / 2 + (i + 0.5) * w / Math.floor(w / 6), z); this.moebel('haengelampe', x, zz, yaw, 0xffffff, { y: y0 + H, frei: 1, stoff: null, fest: false }); }
   },
   /** Fahrbahnmarkierung: Linie der Breite b, folgt dem Gelände; strich = [Länge, Lücke] */
-  markierung(x0, z0, x1, z1, b = 0.12, farbe = 0xd8d4c4, strich = null) {
-    const L = Math.hypot(x1 - x0, z1 - z0), ux = (x1 - x0) / L, uz = (z1 - z0) / L, P = []; const pk = (t, s) => { const x = x0 + ux * t - uz * s, z = z0 + uz * t + ux * s; return [x, this.ground(x, z) + 0.014, z]; };
+  ring(x, z, r, b = 0.3, farbe = 0xd8d4c4, hoch) { const n = Math.max(12, Math.round(r * 6.28 / 0.5)); for (let i = 0; i < n; i++) { const a = i / n * 2 * PI, c = (i + 1.02) / n * 2 * PI; this.markierung(x + Math.cos(a) * r, z + Math.sin(a) * r, x + Math.cos(c) * r, z + Math.sin(c) * r, b, farbe, null, hoch); } },
+  markierung(x0, z0, x1, z1, b = 0.12, farbe = 0xd8d4c4, strich = null, hoch = 0.014) {
+    const L = Math.hypot(x1 - x0, z1 - z0), ux = (x1 - x0) / L, uz = (z1 - z0) / L, P = []; const pk = (t, s) => { const x = x0 + ux * t - uz * s, z = z0 + uz * t + ux * s; return [x, this.ground(x, z) + hoch, z]; };
     for (let t = 0; t < L; t += 0.5) { if (strich && t % (strich[0] + strich[1]) > strich[0] - 0.01) continue; if (Math.abs(Math.sin(t * 12.7 + x0) * 43.7) % 1 < 0.06) continue; const e = Math.min(L, t + 0.5), a = pk(t, -b / 2), c = pk(e, -b / 2), q = pk(e, b / 2), r = pk(t, b / 2); P.push(...a, ...r, ...q, ...a, ...q, ...c); }
     if (!P.length) return; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); if (g.attributes.normal.getY(0) < 0) { for (let i = 0; i < P.length; i += 9) for (let k = 0; k < 3; k++) [P[i + 3 + k], P[i + 6 + k]] = [P[i + 6 + k], P[i + 3 + k]]; g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.computeVertexNormals(); } g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(P.length / 3 * 2), 2)); this.add(g, farbe, 0.08, false, SURF.asphalt);
   },

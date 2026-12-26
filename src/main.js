@@ -78,7 +78,7 @@ $('app').prepend(renderer.domElement);
 const post = G.post = new Bild(renderer), schatten = G.schatten = post.schatten = new Schatten(renderer), indirekt = G.indirekt = post.indirekt = new Indirekt(renderer, schatten), dunst = G.dunst = post.dunst = new Dunst(renderer, schatten, indirekt);
 dunst.lampe = () => { const F = G.flashlight, L = F && F.light; return L ? { k: L.intensity, cos: Math.cos(L.angle), pos: F.pos, dir: F.dir, farbe: L.color } : null; };
 G.renderer = renderer;
-const camera = G.camera = new THREE.PerspectiveCamera(G.settings.fov, innerWidth / innerHeight, 0.05, 1500);
+const camera = G.camera = new THREE.PerspectiveCamera(G.settings.fov, innerWidth / innerHeight, 0.05, 3000);
 // Interne Auflösung je Qualitätsstufe. Ausgegeben wird immer in voller Bildschirmauflösung: die zeitliche Hochskalierung (bild.js) sammelt die fehlenden Punkte über mehrere Bilder ein
 const DPR_CAP = [1, 1, 1.25, 1.5];
 G.slowK = 1;
@@ -279,7 +279,7 @@ function startMatch(test = false, mis = null) {
     setupEnv(G.night ? nightEnv(map.env, map) : map.env, map);
     G.flashlight = G.night ? new Flashlight(G.scene, G.settings.quality) : null; G.horde = null;
     lichtAn(G.scene, map, lichtraum); G.audio.setEnvironment(map.id);
-    if (!map.innen) umland(G.scene, G.terrain, map, map.builder.flora, [0.5, 0.75, 1, 1][G.settings.quality] ?? 1);
+    if (!map.innen) umland(G.scene, G.terrain, map, map.builder.flora, [0.5, 0.75, 1, 1.15][G.settings.quality] ?? 1, G.night);
     const chunks = map.builder.finish(G.scene, map.env.fogFar * 1.3);
     // große Karten: weit entfernte Kacheln (im Nebel) gar nicht erst zeichnen; Kleinkram ohne Schatten früher ausblenden
     G.worldChunks = map.big ? chunks.map((m) => { m.geometry.computeBoundingSphere(); const bs = m.geometry.boundingSphere; return { m, c: bs.center, r: bs.radius, far: m.castShadow ? map.env.fogFar * 1.3 : 240 }; }) : null;

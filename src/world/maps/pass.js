@@ -1,5 +1,6 @@
 import { createWorld, scatter, sandbagFort, addBase, nearRoad, makeRng, makeNoise, MAT } from './common.js';
 import { smoothstep } from '../../core/utils.js';
+import { turmdach, schallfenster } from './gross.js';
 
 /** Gebirgspass: Talstraße über einen Sattel zwischen steilen Bergflanken – Almhütten, Kapelle am Hang, Grenzposten auf der Passhöhe,
  *  Bunker in der Gegenflanke, Burgruine am Talausgang. Die Berge trennen die Täler: Gefechte über kurze und mittlere Distanz. */
@@ -59,7 +60,7 @@ export function buildPass(seed = 41) {
   b.house(chapel.x, chapel.z, chapel.w, chapel.d, chapel.yaw, { color: 0xe4ddcc, roof: 0x5a4a42, mat: MAT.stone, h: 3.6, leer: true, doors: ['front'], ridge: 3.2, base: 0x9d998f });
   { const f = b.frame(chapel.x, chapel.z, chapel.yaw, 0), [tx, tz] = f.p(0, -chapel.d / 2 - 1.5), y = b.ground(tx, tz) - 0.3;
     b.box(tx, y, tz, 2.8, 10.5, 2.8, chapel.yaw, 0xd8d0be, MAT.stone);
-    b.cyl(tx, y + 10.5, tz, 2.05, 3.4, 0x5a4a42, 4, MAT.stone, { rTop: 0.04, yaw: chapel.yaw + Math.PI / 4, collide: false });
+    turmdach(b, tx, y + 10.5, tz, chapel.yaw, 3.3, 3.6, 0x5a4a42); schallfenster(b, tx, y + 8.3, tz, chapel.yaw, 1.4, 0.8, 1.5);
     for (let i = 0; i < 9; i++) { const [cx, cz] = f.p(rng.range(-5, 5) + (i % 3) * 0.2, chapel.d / 2 + 3 + Math.floor(i / 3) * 1.8), gy = b.ground(cx, cz) - 0.15;
       void gy; b.grabmal(cx, cz, chapel.yaw + Math.PI + (rng() - 0.5) * 0.1, [0, 2, 1, 0, 4, 2, 0, 1, 2][i], (rng() - 0.5) * 0.08); b.grab(cx + Math.sin(chapel.yaw) * 1.4, cz + Math.cos(chapel.yaw) * 1.4, chapel.yaw); }
     b.wall(...f.p(-7, chapel.d / 2 + 8.5), ...f.p(7, chapel.d / 2 + 8.5), b.ground(...f.p(0, chapel.d / 2 + 8.5)) - 0.2, 1.0, 0.45, 0x9d998f, MAT.stone, [{ at: 7, w: 1.6, y0: 0, y1: 1.0 }]);
@@ -118,7 +119,7 @@ export function buildPass(seed = 41) {
   return {
     id: 'pass', name: 'Gebirgspass', size, points, bases, cover: b.coverSpots, builder: b, wege: roads.map((p) => ({ p, w: 3.2 })), viewDist: 180,
     bounds: { minX: -H + 4, maxX: H - 4, minZ: -H + 4, maxZ: H - 4 },
-    env: { sky: 0x86b4e2, horizon: 0xdce8f2, fog: 0xc6d4de, fogNear: 70, fogFar: 360, sun: 0xfff4e4, sunI: 2.6, hemiSky: 0xd2e4f6, hemiGround: 0x605e4a, hemiI: 1.15, sunDir: [0.42, 0.78, 0.46], skyImg: 'kloofendal_48d_partly_cloudy', skyU: 0.5938 },
+    env: { sky: 0x86b4e2, sicht: 6500, sonne: 34, horizon: 0xdce8f2, fog: 0xc6d4de, fogNear: 70, fogFar: 360, sun: 0xfff4e4, sunI: 2.6, hemiSky: 0xd2e4f6, hemiGround: 0x605e4a, hemiI: 1.15, sunDir: [0.42, 0.78, 0.46], skyImg: 'kloofendal_48d_partly_cloudy', skyU: 0.5938 },
     wind: { x: rng.range(-6, 6), z: rng.range(-4, 4) },
   };
 }

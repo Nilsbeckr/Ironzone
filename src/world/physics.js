@@ -75,7 +75,8 @@ export class PhysicsWorld {
     return c;
   }
 
-  /** Konvexes Prisma. pts: [[x,z],...] beliebige Umlaufrichtung. top: Zahl (flach) oder {a,b,c} mit y=a*x+b*z+c */
+  /** Konvexes Prisma. pts: [[x,z],...] beliebige Umlaufrichtung. top: Zahl (flach) oder {a,b,c} mit y=a*x+b*z+c.
+   *  opts.licht: lässt Licht durch (Lichtplatten im Hallendach); opts.dicke: nur eine Platte dieser Stärke (senkrecht gemessen) unter der Oberseite, darunter ist frei – für Dächer, in deren Dachraum man hineinsieht */
   addPrism(pts, ymin, top, mat = MAT.concrete, opts = {}) {
     // Umlaufrichtung auf CCW (in x/z, y-up gesehen) normieren
     let area = 0;
@@ -99,12 +100,12 @@ export class PhysicsWorld {
       en[i * 3] = nx; en[i * 3 + 1] = nz; en[i * 3 + 2] = nx * ax + nz * az;
     }
     const t = typeof top === 'number' ? { a: 0, b: 0, c: top } : top;
-    let ymax = -Infinity;
-    for (let i = 0; i < n; i++) ymax = Math.max(ymax, t.a * poly[i * 2] + t.b * poly[i * 2 + 1] + t.c);
+    let ymax = -Infinity, tief = Infinity; const di = opts.dicke || 0;
+    for (let i = 0; i < n; i++) { const y = t.a * poly[i * 2] + t.b * poly[i * 2 + 1] + t.c; ymax = Math.max(ymax, y); tief = Math.min(tief, y); }
     const tl = Math.hypot(t.a, 1, t.b);
     return this._insert({
-      type: 0, n, poly, en, ymin, ta: t.a, tb: t.b, tc: t.c, tl, flat: t.a === 0 && t.b === 0,
-      minX, maxX, minZ, maxZ, minY: ymin, maxY: ymax, mat,
+      type: 0, n, poly, en, ymin, di, ta: t.a, tb: t.b, tc: t.c, tl, flat: t.a === 0 && t.b === 0,
+      minX, maxX, minZ, maxZ, minY: di ? Math.max(ymin, tief - di) : ymin, maxY: ymax, mat, licht: !!opts.licht,
       solid: opts.solid !== false, sight: opts.sight !== false, bullet: opts.bullet !== false, tag: opts.tag || null, leaf: !!opts.leaf,
     });
   }
@@ -164,6 +165,8 @@ export class PhysicsWorld {
 
   // ---------------------------------------------------------------- Abfragen
   topAt(c, x, z) { return c.type === 1 ? c.ymax : c.ta * x + c.tb * z + c.tc; }
+  /** Unterseite: bei Platten (dicke) folgt sie der Oberseite */
+  untenAt(c, x, z) { return c.di ? Math.max(c.ymin, c.ta * x + c.tb * z + c.tc - c.di) : c.minY; }
 
   _cellsAABB(x0, z0, x1, z1, fn) {
     const i0 = Math.max(0, Math.floor((x0 - this.minX) / this.cs)), i1 = Math.min(this.nx - 1, Math.floor((x1 - this.minX) / this.cs));
@@ -206,8 +209,8 @@ export class PhysicsWorld {
     let ceil = Infinity;
     this.stamp++;
     this._cellsAABB(x - r, z - r, x + r, z + r, (c) => {
-      if (!c.solid || c.minY <= y) return;
-      if (this.insideFoot(c, x, z, r * 0.5) && c.minY < ceil) ceil = c.minY;
+      if (!c.solid) return; const u = this.untenAt(c, x, z); if (u <= y) return;
+      if (u < ceil && this.insideFoot(c, x, z, r * 0.5)) ceil = u;
     });
     return ceil;
   }
@@ -220,7 +223,7 @@ export class PhysicsWorld {
       this.stamp++;
       this._cellsAABB(pos.x - r, pos.z - r, pos.x + r, pos.z + r, (c) => {
         if (!c.solid) return;
-        if (c.minY >= pos.y + height - 0.05) return;
+        if (this.untenAt(c, pos.x, pos.z) >= pos.y + height - 0.05) return;
         if (this.topAt(c, pos.x, pos.z) <= pos.y + stepH && c.flat) return;
         if (c.type === 1) {
           if (c.ymax <= pos.y + stepH) return;
@@ -292,6 +295,8 @@ export class PhysicsWorld {
       // Boden: -y <= -ymin
       { const num = -c.ymin + oy, den = -dy;
         if (den === 0) { if (num < 0) return false; } else { const t = num / den; if (den < 0) { if (t > tE) { tE = t; nx = 0; ny = -1; nz = 0; } } else if (t < tX) tX = t; } }
+      if (c.di) { const num = c.di - c.tc + oy - c.ta * ox - c.tb * oz, den = c.ta * dx - dy + c.tb * dz;   // Unterseite der Platte: y >= a x + b z + c - dicke
+        if (den === 0) { if (num < 0) return false; } else { const t = num / den; if (den < 0) { if (t > tE) { tE = t; nx = c.ta / c.tl; ny = -1 / c.tl; nz = c.tb / c.tl; } } else if (t < tX) tX = t; } }
       // Dach: y - a x - b z <= c
       { const Nx = -c.ta, Nz = -c.tb, num = c.tc - (Nx * ox + oy + Nz * oz), den = Nx * dx + dy + Nz * dz;
         if (den === 0) { if (num < 0) return false; } else { const t = num / den; if (den < 0) { if (t > tE) { tE = t; nx = Nx / c.tl; ny = 1 / c.tl; nz = Nz / c.tl; } } else if (t < tX) tX = t; } }

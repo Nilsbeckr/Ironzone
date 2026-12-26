@@ -228,7 +228,7 @@ function prisma(c, f) {
     const x = X0 + (i + 0.5) * s, z = Z0 + (k + 0.5) * s; let cu, cv;
     if (Q) { const dx = x - Q[0], dz = z - Q[1], du = abs(dx * Q[2] + dz * Q[3]), dv = abs(dz * Q[2] - dx * Q[3]); if (du > tu || dv > tv) continue; cu = max(0, min(vu, (Q[4] + hs - du) / s)); cv = max(0, min(vv, (Q[5] + hs - dv) / s)); }
     else { let d = -1e9; const e = c.en; for (let q = 0; q < c.n; q++) { const v = e[q * 3] * x + e[q * 3 + 1] * z - e[q * 3 + 2]; if (v > d) d = v; } cu = cv = max(0, min(1, 0.5 - d / s)); if (cu <= 0) continue; }
-    const yt = c.flat ? c.tc : c.ta * x + c.tb * z + c.tc, hy = (yt - c.ymin) / 2; if (hy <= 0) continue; const yc = c.ymin + hy, ty = max(hy + 0.15 * s, hs), vy = min(1, 2 * hy / s), j0 = max(0, ceil((yc - ty - Y0) / s - 0.5)), j1 = min(NY - 1, floor((yc + ty - Y0) / s - 0.5)); if (j1 < j0) continue; if (j0 < jLo) jLo = j0; if (j1 > jHi) jHi = j1;
+    const yt = c.flat ? c.tc : c.ta * x + c.tb * z + c.tc, yu = c.di ? max(c.ymin, yt - c.di) : c.ymin, hy = (yt - yu) / 2; if (hy <= 0) continue; const yc = yu + hy, ty = max(hy + 0.15 * s, hs), vy = min(1, 2 * hy / s), j0 = max(0, ceil((yc - ty - Y0) / s - 0.5)), j1 = min(NY - 1, floor((yc + ty - Y0) / s - 0.5)); if (j1 < j0) continue; if (j0 < jLo) jLo = j0; if (j1 > jHi) jHi = j1;
     const flach = cu * cv, breit = max(cu, cv); let o = (k * NY + j0) * B + i;
     for (let j = j0; j <= j1; j++, o += B) { const cy = max(0, min(vy, (hy + hs - abs(Y0 + (j + 0.5) * s - yc)) / s)), d = max(breit * cy, flach); if (d > 0.004) setz(o, ceil(d * 255), f); }
   }
@@ -319,7 +319,7 @@ export class Indirekt {
     }
     // Bauten, Felsen, Fahrzeuge, Baumkronen
     this.welt.query(X0, Z0, X0 + B * s, Z0 + B * s, LISTE); const yo = Y0 + NY * s;
-    for (const c of LISTE) { if (c.removed || c.mat === MAT.glass || c.mat === MAT.water || !(c.leaf || c.bullet) || c.maxX < X0 || c.minX > X0 + B * s || c.maxZ < Z0 || c.minZ > Z0 + B * s || c.minY > yo || c.maxY < Y0) continue; const fa = this._farbe(c); if (c.type === 0) prisma(c, fa); else if (c.type === 2) netz(c, fa); else if (fa !== 1) zylinder(c, fa, 1); else if (gr) zylinder(c, 1, 0.42); }
+    for (const c of LISTE) { if (c.removed || c.licht || c.mat === MAT.glass || c.mat === MAT.water || !(c.leaf || c.bullet) || c.maxX < X0 || c.minX > X0 + B * s || c.maxZ < Z0 || c.minZ > Z0 + B * s || c.minY > yo || c.maxY < Y0) continue; const fa = this._farbe(c); if (c.type === 0) prisma(c, fa); else if (c.type === 2) netz(c, fa); else if (fa !== 1) zylinder(c, fa, 1); else if (gr) zylinder(c, 1, 0.42); }
     jLo = max(0, jLo - 3); jHi = min(NY - 1, jHi + 3);
     // Würfel hochladen (in der Höhe umlaufend)
     const M = gr ? 3 : 2; { const E = LEER[0]; let top = 0; for (let k = 0, e = 0; k < 16; k++) for (let j = 0; j < ny; j++) { let o = ((k + RAND) * NY + j + RAND) * B + RAND; for (let i = 0; i < 16; i++, o++, e++) if (DI[o]) { E[e] = 0; if (j >= top) top = j + 1; } else E[e] = 1; } sp.oben = y0 + top * s; }

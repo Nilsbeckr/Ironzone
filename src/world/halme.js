@@ -105,11 +105,12 @@ export class Halme {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec4 vHalm;\n' + KOPF).replace('#include <beginnormal_vertex>', 'halm(); vHalm = hF; vec3 objectNormal = hN;').replace('#include <begin_vertex>', 'vec3 transformed = hP;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vHalm;').replace('#include <color_fragment>', 'diffuseColor.rgb = vHalm.rgb;')
         .replace('#include <normal_fragment_begin>', 'vec3 normal = normalize( vNormal ); if ( dot( normal, vViewPosition ) < 0.0 ) normal = - normal; vec3 nonPerturbedNormal = normal;')
+        .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.7; material.specularF90 = 0.3;')   // viele Halme zusammen glänzen im Streiflicht weniger als eine glatte Fläche
         .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 ${DURCHLICHT('vec3( 1.25, 1.2, 0.42 )', '0.55', '0.7', '0.45')}
 	reflectedLight.indirectDiffuse *= vHalm.a; reflectedLight.indirectSpecular *= vHalm.a * vHalm.a;`);
     };
-    mat.customProgramCacheKey = () => 'halm1';
+    mat.customProgramCacheKey = () => 'halm2';
     const tief = this.tief = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide, depthPacking: THREE.BasicDepthPacking }); tief.defines = { ...tief.defines, HALM_SCHATTEN: 1 };
     tief.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, HALM); sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + KOPF).replace('#include <begin_vertex>', 'halm(); vec3 transformed = hP;'); }; tief.customProgramCacheKey = () => 'halm1t';
     // je Stufe ein Netz: weiter weg weniger Halme mit weniger Gliedern

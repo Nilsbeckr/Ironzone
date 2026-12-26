@@ -42,6 +42,16 @@ tausch('normal_fragment_maps', 'texture2D( normalMap, vNormalMapUv ).xyz * 2.0 -
 tausch('roughnessmap_fragment', 'texture2D( roughnessMap, vRoughnessMapUv )', 'texture2D( roughnessMap, vRoughnessMapUv, uMip.x )');
 tausch('metalnessmap_fragment', 'texture2D( metalnessMap, vMetalnessMapUv )', 'texture2D( metalnessMap, vMetalnessMapUv, uMip.x )');
 
+/** Schattenaufnahme: nur teilweise gedeckte Punkte (Nadeln, Blattränder) werfen anteilig Schatten – je Punkt gewürfelt, der weiche Schattenrand mittelt es */
+{ const L = THREE.ShaderLib.depth; L.fragmentShader = L.fragmentShader.replace('#include <alphatest_fragment>', '#ifdef USE_ALPHATEST\nif ( diffuseColor.a < 0.08 + 0.84 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + gl_FragCoord.z * 913.0 ) ) discard;\n#endif'); }
+/** Weiche Deckung für Laub, Nadeln und Gräser: Statt bei einer festen Schwelle hart auszustanzen, entscheidet je Bild ein Wurf; über einige Bilder gemittelt (bild.js)
+ *  bleibt jede Nadel fein und halb gedeckte Punkte halb durchsichtig. Ohne zeitliche Glättung (niedrigste Stufe) bleibt es bei der festen Schwelle */
+export const DECKUNG = `#ifdef WEICHE_DECKUNG
+if ( diffuseColor.a < 0.06 + 0.88 * fract( ign( gl_FragCoord.xy, uBild.y ) + vViewPosition.z * 3.7 ) ) discard;
+#else
+#include <alphatest_fragment>
+#endif`;
+
 /** Rauschen je Bildpunkt, das von Bild zu Bild wandert: die zeitliche Glättung (bild.js) mittelt es weg */
 export const RAUSCH_GLSL = 'float ign( vec2 p, float n ) { return fract( 52.9829189 * fract( dot( p + 5.588238 * n, vec2( 0.06711056, 0.00583715 ) ) ) ); }';
 
