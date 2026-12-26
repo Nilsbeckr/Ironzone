@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { makeRng } from '../core/utils.js';
-import { applySurface, SURF } from './surface.js';
+import { applySurface, SURF, surfaceTint } from './surface.js';
 import { schnell } from './sicht.js';
+import { Fernbaeume, aufnehmen, werkzeugWeg } from './fernbaum.js';
 import { DURCHLICHT } from '../core/geteilt.js';
 import { MAT, meshShape } from './physics.js';
 
 // Vegetation: Bäume und Büsche mit Stamm, Ästen und Blattwerk aus vielen texturierten Blatt-/Zweigflächen (Alpha-Test),
 // als Instanzen je Kartenbereich gezeichnet, mit zwei Detailstufen und Windbewegung im Vertex-Shader.
 
-const CHUNK = 40, HI_DIST = [0, 24, 38, 70];   // Kachelgröße; Abstand, bis zu dem die volle Detailstufe gezeichnet wird (je Qualitätsstufe)
+const HI_DIST = [0, 24, 38, 60], BILD_AB = [26, 40, 52, 68], SCHATTEN_BIS = 400;   // je Qualitätsstufe: Abstand, bis zu dem die volle Detailstufe gezeichnet wird; Abstand, ab dem ein Bild des Baums genügt (fernbaum.js). Schatten werfen auch die Bäume dahinter noch
 export const floraTime = { value: 0 };
 const windU = { value: new THREE.Vector2(0.6, 0.3) };
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -320,11 +321,14 @@ ${DURCHLICHT('vec3(1.25, 1.2, 0.42)', '0.8', '0.55', '0.8')}`);
 }
 
 export class Flora {
-  constructor() { this.items = []; this.chunks = []; this.fall = null; }
+  constructor() { this.items = []; this.weit = []; this.fall = null; }
   /** Explosion am Stamm: Bäume im Umkreis R (m) brechen und stürzen um (world/baumfall.js) */
   druck(x, y, z, R, owner) { if (this.fall) this.fall.druck(x, y, z, R, owner); }
   /** Pflanze vormerken: kind = pine | oak | palm | bush; tint = Farbstich des Laubs (THREE.Color oder null) */
   add(kind, x, y, z, s, rot, tint) { this.items.push({ kind, x, y, z, s, rot, tint, v: this.items.length }); }
+
+  /** Baum weit hinter dem Kartenrand: gibt es nur als Bild */
+  fern(kind, x, y, z, s, rot, tint) { this.weit.push({ kind, x, y, z, s, rot, tint }); }
 
   /** Performance: je Pflanzenart ein BatchedMesh für Rinde und je eines für nahes/fernes Laub – alle Varianten und Detailstufen
    *  in einem Zeichenaufruf (Multi-Draw), Sichtprüfung je Pflanze. Vorher: eine Instanzgruppe je Kachel, Art und Variante (Hunderte Aufrufe). */
@@ -336,6 +340,7 @@ export class Flora {
       if (!byKind.has(it.kind)) byKind.set(it.kind, []);
       byKind.get(it.kind).push(it);
     }
+    for (const it of this.weit) if (!byKind.has(it.kind)) byKind.set(it.kind, []);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V(), s = V(), c = new THREE.Color(), R = makeRng(4242);
     const count = (gs, k) => gs.reduce((a, g) => [a[0] + g[k].attributes.position.count, a[1] + g[k].index.count], [0, 0]);
     for (const [kind, list] of byKind) {
@@ -358,9 +363,13 @@ export class Flora {
       const bo = (x, z) => (G.terrain ? G.terrain.heightAt(x, z) : 0), nv = K.variants;   // Schatten: ab 9 m Abstand reicht die mittlere, ab da nie die feinste Form
       schnell(bark, { boden: bo, fern: (g) => { const k = idB.indexOf(g); return k < nv ? idB[k + nv] : g; } }); schnell(leafHi, { boden: bo }); schnell(leafLo, { boden: bo });
       leafHi.userData.noAO = leafLo.userData.noAO = true;
-      this.batches.push({ kind, list, bark, leafHi, leafLo, idB, idL, nv: K.variants });
+      const weit = this.weit.filter((w) => w.kind === kind), rt = surfaceTint(K.surf), rindenton = [...rt.mean, rt.abs], bild = new Fernbaeume(kind, n + weit.length, aufnehmen(kind, hiG, textures()[K.tex], rindenton), floraTime, windU, K.rough);
+      list.forEach((it, i) => { it.ibild = i; it.alsBild = false; bild.setze(i, it.x, it.y, it.z, it.s, it.sy, it.rot, it.variant, it.laubfarbe, false); });
+      weit.forEach((it, i) => { const v = 0.86 + R() * 0.26, hue = R(); c.setRGB(v * (0.92 + hue * 0.2), v, v * (0.82 + (1 - hue) * 0.2)); if (it.tint) c.multiply(it.tint); bild.setze(n + i, it.x, it.y, it.z, it.s, it.s * (0.88 + R() * 0.26), it.rot, Math.floor(R() * K.variants), c, true); });
+      bild.fertig(); scene.add(bild.netz);
+      this.batches.push({ kind, list, bark, leafHi, leafLo, idB, idL, nv: K.variants, bild });
     }
-    this.items = [];
+    this.items = []; this.weit = []; werkzeugWeg();
     return this;
   }
 
@@ -369,12 +378,13 @@ export class Flora {
     const w = G.wind || { x: 0, z: 0 }; windU.value.set(w.x * 0.35 + 0.3, w.z * 0.35 + 0.15);
     windL.value.copy(windU.value).multiplyScalar(0.2); if (this.fall) { const dt = Math.max(0, Math.min(0.05, time - (this.t0 ?? time))); this.t0 = time; if (dt > 0) this.fall.update(dt, cam); }
     if ((this.lodN++ % 6) !== 0) return;   // Detailstufen nur alle sechs Bilder prüfen
-    const hiD = HI_DIST[G.settings.quality] || 0, far = this.far;
+    const Q = G.settings.quality, K = G.camera, zoom = K && G.settings.fov ? Math.min(7, Math.max(1, Math.tan(G.settings.fov * 0.00872665) / Math.tan(K.fov * 0.00872665))) : 1, hiD = (HI_DIST[Q] || 0) * zoom, biD = this.bildAb ?? (BILD_AB[Q] || 50) * zoom;   // durchs Zielfernrohr zählt die scheinbare Entfernung
     for (const b of this.batches) for (const it of b.list) {
       if (it.weg) continue;
-      const d = Math.hypot(it.x - cam.x, it.z - cam.z) - 4 * it.s, vis = d < far, hi = vis && d < hiD, fern = !hi && d > hiD + (it.fern ? 30 : 36);
-      if (hi === it.hi && vis === it.vis && fern === it.fern) continue;   // nur Änderungen schreiben (jede Änderung erzwingt neues Sortieren)
-      if (hi !== it.hi || fern !== it.fern) { b.bark.setGeometryIdAt(it.ib, b.idB[(hi ? 0 : fern ? 2 * b.nv : b.nv) + it.variant]); if (!hi) b.leafLo.setGeometryIdAt(it.il, b.idL[(fern ? b.nv : 0) + it.variant]); it.fern = fern; }
+      const d = Math.hypot(it.x - cam.x, it.z - cam.z) - 4 * it.s, bild = d > biD - (it.alsBild ? 3 : 0), hi = !bild && d < hiD, vis = !bild || d < SCHATTEN_BIS;
+      if (hi === it.hi && vis === it.vis && bild === it.alsBild) continue;   // nur Änderungen schreiben
+      if (hi !== it.hi || bild !== it.alsBild) { b.bark.setGeometryIdAt(it.ib, b.idB[(hi ? 0 : bild ? 2 * b.nv : b.nv) + it.variant]); if (!hi) b.leafLo.setGeometryIdAt(it.il, b.idL[(bild ? b.nv : 0) + it.variant]); }
+      if (bild !== it.alsBild) { it.alsBild = bild; b.bild.sichtbar(it.ibild, bild); b.bark.nurSchatten[it.ib] = b.leafLo.nurSchatten[it.il] = bild ? 1 : 0; }
       if (vis !== it.vis) b.bark.setVisibleAt(it.ib, vis);
       it.hi = hi; it.vis = vis; b.leafHi.setVisibleAt(it.ih, hi); b.leafLo.setVisibleAt(it.il, vis && !hi);
     }

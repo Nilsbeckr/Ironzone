@@ -31,8 +31,8 @@ const leinwand = () => G().renderer.domElement;
 /** Bild einer Ansicht abliefern; B = Breite (Standard: volle Ausgabe) */
 export async function bild(name, a, { B = 0, aus = null, q = 0.92 } = {}) {
   await stelle(typeof a === 'string' ? ANSICHTEN[G().map.id].find((v) => v[0] === a) : a); G().debugStep(1, 1 / 240); const s = leinwand(), [ax, ay, aw, ah] = aus || [0, 0, 1, 1], w = B || Math.round(s.width * aw), h = Math.round(w * (s.height * ah) / (s.width * aw)), c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(s, ax * s.width, ay * s.height, aw * s.width, ah * s.height, 0, 0, w, h);
-  const d = c.getContext('2d').getImageData(0, 0, w, h).data; let m = 0, v = 0, k = 0; for (let i = 0; i < d.length; i += 4 * 97) { const l = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; m += l; v += l * l; k++; } m /= k; v = Math.sqrt(Math.max(0, v / k - m * m));
-  await schick(name + '.jpg', await new Promise((r) => c.toBlob(r, 'image/jpeg', q))); return { name, licht: G().post.messwert ? +G().post.messwert().toFixed(2) : undefined, hell: +m.toFixed(1), streuung: +v.toFixed(1), w, h };
+  const d = c.getContext('2d').getImageData(0, 0, w, h).data; let m = 0, v = 0, k = 0; const rgb = [0, 0, 0]; for (let i = 0; i < d.length; i += 4 * 97) { for (let e = 0; e < 3; e++) rgb[e] += d[i + e]; const l = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; m += l; v += l * l; k++; } m /= k; v = Math.sqrt(Math.max(0, v / k - m * m));
+  await schick(name + '.jpg', await new Promise((r) => c.toBlob(r, 'image/jpeg', q))); return { name, licht: G().post.messwert ? +G().post.messwert().toFixed(2) : undefined, hell: +m.toFixed(1), streuung: +v.toFixed(1), rgb: rgb.map((e) => Math.round(e / k)), w, h };
 }
 /** laufendes Spiel fotografieren, so wie es gerade aussieht. vor(i) wird vor jedem der n Schritte gerufen (Tasten, Maus); hud: Anzeigen sind im Foto nicht dabei, sie liegen als HTML darüber */
 export async function jetzt(name, { B = 1400, n = 1, dt = 1 / 60, vor = null, q = 0.92, aus = [0, 0, 1, 1] } = {}) {

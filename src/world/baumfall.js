@@ -91,7 +91,7 @@ export class Baumfall {
 
   brich({ it, b, x, y, z, owner, k }) {
     const F = this.flora, W = G.world, A = ART[b.kind], s = it.s, sy = it.sy ?? s, E = G.effects;
-    b.bark.setVisibleAt(it.ib, false); b.leafHi.setVisibleAt(it.ih, false); b.leafLo.setVisibleAt(it.il, false);
+    b.bark.setVisibleAt(it.ib, false); b.leafHi.setVisibleAt(it.ih, false); b.leafLo.setVisibleAt(it.il, false); b.bild.sichtbar(it.ibild, false);
     if (it.col) W.removeCollider(it.col); const alt = []; W.stamp++; W._cellsAABB(it.x, it.z, it.x, it.z, (c) => { if (c.type === 1 && Math.abs(c.x - it.x) < 0.02 && Math.abs(c.z - it.z) < 0.02 && (c.tag === 'tree' || c.leaf)) alt.push(c); }); for (const c of alt) W.removeCollider(c);
     sichtFaellen(it);
     const hb = Math.max(0.32, Math.min(A.hoch * s, y - it.y + rand(-0.05, 0.15))), T = teile(b.kind, it.variant, s, sy, hb, it.farbe || new THREE.Color(1, 1, 1)), qR = new THREE.Quaternion().setFromAxisAngle(UP, it.rot), g = new THREE.Group();

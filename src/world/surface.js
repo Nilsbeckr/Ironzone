@@ -3,27 +3,29 @@ import { MAT } from './physics.js';
 import { G } from '../core/context.js';
 import { baueBodenkarte, bodenTex, strassenTex } from './bodenkarte.js';
 import { spiegelnd } from '../core/spiegel.js';
+import { Texturwerk, KOPF } from '../core/textur.js';
 
-// Prozedurale PBR-Oberflächen: je Oberfläche eine kachelbare 512er-Textur mit
-//   A: Farbton (Multiplikator auf die Grundfarbe, oder – über die Maske im Alphakanal – eine feste Farbe, z. B. Mörtel, Rost, Moos)
-//   B: Normale (xy, aus dem Höhenrelief), Rauheit, Höhe
-// Beide liegen als Textur-Stapel (sampler2DArray) vor, werden in Weltkoordinaten triplanar projiziert (gedrehte Gebäude: im
-// Gebäude-Koordinatensystem) und in das Standardmaterial von three.js eingebaut (Albedo, Normale, Rauheit, Metall).
-export const SURF = { plaster: 0, brick: 1, planks: 2, adobe: 3, concrete: 4, roof: 5, corrugated: 6, rock: 7, grass: 8, dirt: 9, sand: 10, bark: 11, leaves: 12, cloth: 13, gravel: 14, paving: 15, paint: 16, asphalt: 17, forest: 18, steel: 19, rust: 20, plastic: 21, carpet: 22, ceiling: 23, laminate: 24, clay: 25, mauer: 26, stroh: 27, anstrich: 28 };
-const LAYERS = 29;
+// PBR-Oberflächen aus Fotos oder berechnet, je Oberfläche eine Lage in zwei gepackten Textur-Stapeln (core/textur.js):
+//   surfA (BC7): Farbe als Abweichung vom Mittelwert (Wurzel aus einem Viertel, 0,5 = Mittel) und im vierten Kanal die Höhe des Reliefs –
+//                oder, bei berechneten Oberflächen mit festen Farben (Mörtel, Rost, Moos), der Anteil dieser festen Farbe
+//   surfB (BC5): Normale (xy)
+// Mittelwert, Kachelmaß, Metall, Relieftiefe und die Rauheit (aus Helligkeit, Höhe und Farbstich geschätzt) stehen je Lage in kleinen Tabellen.
+// Projiziert wird in Weltkoordinaten (gedrehte Gebäude: im Gebäude-Koordinatensystem), eingebaut in das Standardmaterial von three.js.
+export const SURF = { plaster: 0, brick: 1, planks: 2, adobe: 3, concrete: 4, roof: 5, corrugated: 6, rock: 7, grass: 8, dirt: 9, sand: 10, bark: 11, leaves: 12, cloth: 13, gravel: 14, paving: 15, paint: 16, asphalt: 17, forest: 18, steel: 19, rust: 20, plastic: 21, carpet: 22, ceiling: 23, laminate: 24, clay: 25, mauer: 26, stroh: 27, anstrich: 28, fels: 30, schutt: 31 };
+const LAYERS = 32, RAUSCH = 29;   // Lage 29: reines Rauschen, Quelle aller Unregelmäßigkeiten im Shader
 // Weltmaß einer Kachel in Metern, Relieftiefe in Metern, Grundrauheit, Metallanteil
-const SIZE = [1.7, 1.2, 1.8, 2.0, 2.7, 2.5, 2.7, 3.0, 2.0, 3.0, 1.5, 1.4, 1.5, 0.9, 2.0, 2.0, 2.5, 3.0, 3.15, 1.5, 1.3, 0.5, 1.0, 1.25, 1.6, 0.9, 2.2, 0.8, 0.7];
+const SIZE = [1.7, 1.2, 1.8, 2.0, 2.7, 2.5, 2.7, 3.0, 2.0, 2.4, 1.5, 1.4, 1.5, 0.9, 2.0, 2.0, 2.5, 3.0, 2.2, 1.5, 1.3, 0.5, 1.0, 1.25, 1.6, 0.9, 2.2, 0.8, 0.7, 1.0, 6.0, 2.4];
 // Foto-Texturen (Poly Haven, CC0 – siehe assets/textures/QUELLEN.md): Farbe, Normale, Rauheit je Oberfläche. Fehlt eine Datei, wird die
 // Oberfläche wie bisher berechnet. ABS = wie stark die echte Farbe des Fotos die gemalte Grundfarbe der Karte ersetzt (0 = nur Struktur).
-const PHOTO = { 0: 'plaster', 1: 'brick', 2: 'planks', 3: 'adobe', 4: 'concrete', 5: 'roof', 6: 'corrugated', 7: 'rock', 8: 'grass', 9: 'dirt', 10: 'sand', 11: 'bark', 14: 'gravel', 15: 'paving', 17: 'asphalt', 18: 'forest' };
-const ABS = [0.12, 0.6, 0.5, 0.3, 0.5, 0.78, 0.0, 0.6, 0.20, 0.62, 0.35, 0.85, 0, 0, 0.6, 0.7, 0, 0.7, 0.7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const PHOTO = { 0: 'plaster', 1: 'brick', 2: 'planks', 3: 'adobe', 4: 'concrete', 5: 'roof', 6: 'corrugated', 7: 'rock', 8: 'wiese', 9: 'erde', 10: 'sand', 11: 'bark', 14: 'kies', 15: 'paving', 17: 'asphalt', 18: 'wald', 30: 'fels', 31: 'schutt' };
+const ABS = [0.12, 0.6, 0.5, 0.3, 0.5, 0.78, 0.0, 0.6, 0.55, 0.62, 0.35, 0.85, 0, 0, 0.68, 0.7, 0, 0.7, 0.85, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.7, 0.8];
 /** Farbsättigung einzelner Fotos zurücknehmen (die Bretter und die Rinde sind sonst zu rot) */
 const SATT = { 2: 0.62, 5: 0.85, 11: 0.45 };
-const NORM_K = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 1.0, 1.2, 1, 1, 1.0, 1.0, 1, 1.0, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+const NORM_K = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 1.0, 1.2, 1, 1, 1.0, 1.0, 1, 1.0, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 const MEAN = Array.from({ length: LAYERS }, () => [1, 1, 1]);
-const DEPTH = [0.004, 0.011, 0.007, 0.012, 0.0035, 0.035, 0.035, 0.07, 0.03, 0.035, 0.012, 0.022, 0.02, 0.004, 0.022, 0.022, 0.0009, 0.005, 0.025, 0.0006, 0.0022, 0.0004, 0.0035, 0.003, 0.0003, 0.003, 0.022, 0.014, 0.0011];
-const ROUGH = [0.93, 0.88, 0.8, 0.96, 0.9, 0.8, 0.5, 0.9, 0.96, 0.97, 0.9, 0.95, 0.85, 0.98, 0.9, 0.85, 0.42, 0.9, 1.0, 0.36, 0.9, 0.5, 1.0, 0.96, 0.4, 0.9, 0.93, 0.82, 0.9];
-const METAL = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.9, 0.05, 0, 0, 0, 0, 0, 0, 0, 0];
+const DEPTH = [0.004, 0.011, 0.007, 0.012, 0.0035, 0.035, 0.035, 0.07, 0.03, 0.035, 0.012, 0.022, 0.02, 0.004, 0.022, 0.022, 0.0009, 0.005, 0.025, 0.0006, 0.0022, 0.0004, 0.0035, 0.003, 0.0003, 0.003, 0.022, 0.014, 0.0011, 0.01, 0.1, 0.02];
+const ROUGH = [0.93, 0.88, 0.8, 0.96, 0.9, 0.8, 0.5, 0.9, 0.96, 0.97, 0.9, 0.95, 0.85, 0.98, 0.9, 0.85, 0.42, 0.9, 1.0, 0.36, 0.9, 0.5, 1.0, 0.96, 0.4, 0.9, 0.93, 0.82, 0.9, 1, 0.9, 0.9];
+const METAL = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.9, 0.05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const N = 512, M = N - 1;
 
 function rnd(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
@@ -198,7 +200,7 @@ function tile(id) {
         tint(i, 1, 1 - (a - 0.5) * 0.08, 1 - (a - 0.5) * 0.2);
         const moss = sst(0.66, 0.78, a) * 0.5; if (moss > 0.01) fix(i, 0.12, 0.16, 0.05, moss);
         break; }
-      case SURF.leaves: { H[i] = a * 0.62 + b * 0.38; break; }   // reine Rauschschicht: Quelle der großräumigen Variation im Shader
+      case SURF.leaves: case RAUSCH: { H[i] = a * 0.62 + b * 0.38; break; }
       case SURF.cloth: {
         const k = 84, zu = u + Math.sin(v * Math.PI * 6) * 0.0016, zv = v + Math.sin(u * Math.PI * 8) * 0.0016, wx = Math.sin(zu * Math.PI * 2 * k), wy = Math.sin(zv * Math.PI * 2 * k), over = (Math.floor(zu * k * 2 + 4) + Math.floor(zv * k * 2 + 4)) % 2;
         H[i] = 0.5 + (over ? wx : wy) * 0.035 + (a - 0.5) * 0.6 + (w - 0.5) * 0.1;
@@ -298,57 +300,52 @@ export function preloadSurfaceImages(base = 'assets/textures/') {
 }
 
 let TEX = null;
+/** Tabellen je Lage für den Shader: stA Mittelfarbe + ihr Anteil, stB 1/Kachelmaß, Maske im vierten Kanal (0/1), Metall, Relieftiefe in m, stR Rauheit = x + y·Helligkeit + z·Höhe + w·Farbstich */
+const ST = { a: MEAN.map((_, i) => new THREE.Vector4(1, 1, 1, ABS[i])), b: SIZE.map((g, i) => new THREE.Vector4(1 / g, 0, METAL[i], DEPTH[i])), r: ROUGH.map((g) => new THREE.Vector4(g, 0, 0, 0)) };
+/** kleinste Quadrate: y ≈ k0 + k1·a + k2·b + k3·c */
+function ausgleich(n, zeile) {
+  const M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]); for (let i = 0; i < n; i++) { const [a, b, c, y] = zeile(i), v = [1, a, b, c]; for (let p = 0; p < 4; p++) { for (let q = 0; q < 4; q++) M[p][q] += v[p] * v[q]; M[p][4] += v[p] * y; } }
+  for (let p = 0; p < 4; p++) M[p][p] += n * (p ? 3e-4 : 1e-9); for (let p = 0; p < 4; p++) { const d = M[p][p] || 1; for (let q = p; q < 5; q++) M[p][q] /= d; for (let e = 0; e < 4; e++) if (e !== p) { const f = M[e][p]; for (let q = p; q < 5; q++) M[e][q] -= f * M[p][q]; } } return M.map((z) => z[4]);
+}
+const G_FARBE = KOPF + `uniform sampler2D uD; uniform float uSatt; layout( location = 0 ) out vec4 aus;
+void main() { vec3 c = textureLod( uD, gl_FragCoord.xy / 1024.0, 0.0 ).rgb; if ( uSatt < 0.999 ) { vec3 q = pow( max( c, vec3( 0.0 ) ), vec3( 1.0 / 2.2 ) ); q = mix( vec3( dot( q, vec3( 0.3, 0.59, 0.11 ) ) ), q, uSatt ); c = pow( max( q, vec3( 0.0 ) ), vec3( 2.2 ) ); } aus = vec4( c, 1.0 ); }`;
+const G_NORMAL = KOPF + `uniform sampler2D uN; uniform float uK; layout( location = 0 ) out vec4 aus; void main() { vec3 n = textureLod( uN, gl_FragCoord.xy / 1024.0, 0.0 ).xyz * 2.0 - 1.0; n.xy *= uK; aus = vec4( clamp( n.xy, -1.0, 1.0 ) * 0.5 + 0.5, 0.0, 1.0 ); }`;
+const G_STEIG = KOPF + `uniform sampler2D uN; layout( location = 0 ) out vec4 aus; void main() { vec2 n = texelFetch( uN, ivec2( gl_FragCoord.xy ), 0 ).xy * 2.0 - 1.0; aus = vec4( - n / max( 0.25, sqrt( max( 0.0, 1.0 - dot( n, n ) ) ) ), 0.0, 1.0 ); }`;
+/* berechnete Lagen: Höhe in m -> Normale; vergrößert von 512 auf 1024 */
+const G_RELIEF = KOPF + `uniform sampler2D uH; uniform float uK; layout( location = 0 ) out vec4 aus; float h( vec2 p ) { return textureLod( uH, p / 1024.0, 0.0 ).r; } void main() { vec2 p = gl_FragCoord.xy; aus = vec4( clamp( vec2( h( p - vec2( 2.0, 0.0 ) ) - h( p + vec2( 2.0, 0.0 ) ), h( p - vec2( 0.0, 2.0 ) ) - h( p + vec2( 0.0, 2.0 ) ) ) * uK, -1.0, 1.0 ) * 0.5 + 0.5, 0.0, 1.0 ); }`;
+/* Höhe: sehr breite Wellen heraus (sie verschöben sonst ganze Flächen), Quadrat für die Streuung */
+const G_HOEHE = KOPF + `uniform highp sampler2D uH; uniform float uWeg; layout( location = 0 ) out vec4 aus; void main() { float h = texelFetch( uH, ivec2( gl_FragCoord.xy ), 0 ).r; aus = vec4( h, h * h, 0.0, 1.0 ); }`;
+const G_FLACH = KOPF + `uniform sampler2D uH; layout( location = 0 ) out vec4 aus; void main() { vec2 p = gl_FragCoord.xy / 1024.0, e = vec2( 1.0 / 32.0, 0.0 ); float b = 0.0; for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) b += textureLod( uH, p + vec2( i, j ) * e.x, 5.0 ).r / 9.0; float h = textureLod( uH, p, 0.0 ).r - 0.8 * b; aus = vec4( h, h * h, 0.0, 1.0 ); }`;
+const G_LAGE = KOPF + `uniform sampler2D uD, uH, uM; uniform int uStufe; uniform vec3 uMittel; uniform vec2 uHm; uniform float uArt; layout( location = 0 ) out vec4 aus;
+void main() { ivec2 p = ivec2( gl_FragCoord.xy ); vec3 c = texelFetch( uD, p, uStufe ).rgb / uMittel; float h = clamp( 0.5 + ( texelFetch( uH, p, uStufe ).r - uHm.x ) * uHm.y, 0.0, 1.0 ); if ( uArt > 1.5 ) { aus = vec4( texelFetch( uH, p, uStufe ).r ); return; } aus = vec4( sqrt( clamp( c * 0.25, 0.0, 1.0 ) ), uArt > 0.5 ? texelFetch( uD, p, uStufe ).a : h ); }`;
+const G_GROSS = KOPF + `uniform sampler2D uD; layout( location = 0 ) out vec4 aus; void main() { aus = textureLod( uD, gl_FragCoord.xy / 1024.0, 0.0 ); }`;
+
 /** Textur-Stapel erzeugen (einmalig). hi = 1024er-Auflösung (sonst 512) */
 export function surfaceTextures(hi = true) {
   if (TEX) return TEX;
-  const imgs = IMGS ? IMGS.imgs : {}, photo = (id) => imgs[id] && imgs[id].diff && imgs[id].nor && imgs[id].rough;
-  const NA = hi && Object.keys(PHOTO).some((id) => photo(id)) ? 1024 : N, up = NA / N;
-  const A = new Uint8Array(NA * NA * 4 * LAYERS), Bt = new Uint8Array(NA * NA * 4 * LAYERS);
-  const cl = (v) => (v < 0 ? 0 : v > 255 ? 255 : v);
-  const cv = document.createElement('canvas'); cv.width = cv.height = NA; const cx = cv.getContext('2d', { willReadFrequently: true });
-  const pixels = (im) => { cx.drawImage(im, 0, 0, NA, NA); return cx.getImageData(0, 0, NA, NA).data; };
-  const lin = new Float32Array(256); for (let i = 0; i < 256; i++) { const c = i / 255; lin[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  const imgs = IMGS ? IMGS.imgs : {}, foto = (id) => imgs[id] && imgs[id].diff && imgs[id].nor && imgs[id].rough, NA = hi ? 1024 : 512, ab = hi ? 0 : 1, W = new Texturwerk(G.renderer).auf(), B = 1024;
+  const SA = W.stapel('farbe', NA, NA, LAYERS, { gewicht: [1, 1, 1, 0.8] }), SB = W.stapel('normale', NA, NA, LAYERS);
   for (let id = 0; id < LAYERS; id++) {
-    const o = id * NA * NA * 4;
-    if (photo(id)) {
-      // Farbe: als Abweichung vom Mittelwert speichern (der Mittelwert selbst geht als Tabelle in den Shader)
-      let d = pixels(imgs[id].diff); if (SATT[id]) for (let i = 0; i < d.length; i += 4) { const l = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11, k = SATT[id]; d[i] = l + (d[i] - l) * k; d[i + 1] = l + (d[i + 1] - l) * k; d[i + 2] = l + (d[i + 2] - l) * k; }
-      let mr = 0, mg = 0, mb = 0;
-      for (let i = 0; i < d.length; i += 4) { mr += lin[d[i]]; mg += lin[d[i + 1]]; mb += lin[d[i + 2]]; }
-      const n = NA * NA; mr /= n; mg /= n; mb /= n; MEAN[id] = [mr, mg, mb];
-      // (Bildzeile 0 ist oben; im Stapel liegt v = 0 unten -> Zeilen spiegeln, dann stimmt auch die Normal-Map im OpenGL-Format)
-      for (let y = 0; y < NA; y++) for (let x = 0; x < NA; x++) { const i = ((NA - 1 - y) * NA + x) * 4, j = o + (y * NA + x) * 4; A[j] = cl(lin[d[i]] / mr * 127.5); A[j + 1] = cl(lin[d[i + 1]] / mg * 127.5); A[j + 2] = cl(lin[d[i + 2]] / mb * 127.5); A[j + 3] = 0; }
-      d = pixels(imgs[id].nor); const k = NORM_K[id] * SIZE[id] / SIZE[id];
-      for (let y = 0; y < NA; y++) for (let x = 0; x < NA; x++) { const i = ((NA - 1 - y) * NA + x) * 4, j = o + (y * NA + x) * 4; Bt[j] = cl(127.5 + (d[i] - 127.5) * k); Bt[j + 1] = cl(127.5 + (d[i + 1] - 127.5) * k); Bt[j + 3] = 128; }
-      d = pixels(imgs[id].rough);
-      for (let y = 0; y < NA; y++) for (let x = 0; x < NA; x++) { const i = ((NA - 1 - y) * NA + x) * 4, j = o + (y * NA + x) * 4; Bt[j + 2] = d[i]; }
-      continue;
+    const farbe = W.leer(B, B, 'RGBA16F', 0), nor = W.leer(B, B, 'RGBA16F', 0), roh = W.leer(B, B, 'RGBA16F', 0), lage = W.leer(B, B, 'RGBA16F', 0), alt = [farbe, nor, roh, lage]; let maske = 0, tief = DEPTH[id], rau = null, m = [1, 1, 1];
+    if (foto(id)) {
+      const d = W.bild(imgs[id].diff, { srgb: true }), n = W.bild(imgs[id].nor), g = W.bild(imgs[id].rough), steig = W.leer(B, B, 'RGBA16F', 0), eins = W.leer(1, 1, 'RGBA32F'); alt.push(d, n, g, steig, eins);
+      W.mips(W.rechne('farbe', G_FARBE, farbe, { uD: d, uSatt: SATT[id] ?? 1 })); W.mips(W.rechne('normal', G_NORMAL, nor, { uN: n, uK: NORM_K[id] })); W.mips(W.rechne('steig', G_STEIG, steig, { uN: nor }));
+      m = [...W.lies(W.rechne('mitte', KOPF + 'uniform sampler2D uD; layout( location = 0 ) out vec4 aus; void main() { aus = textureLod( uD, vec2( 0.5 ), 20.0 ); }', eins, { uD: farbe })).slice(0, 3)]; MEAN[id] = m;
+      const h = W.hoehe(steig), hh = W.leer(B, B, 'RGBA16F', 0); alt.push(h, hh); W.mips(W.rechne('hoehe', G_HOEHE, hh, { uH: h })); W.mips(W.rechne('flach', G_FLACH, roh, { uH: hh })); tief = SIZE[id] / B; rau = g;
+    } else {
+      const t = tile(id), n = N * N, a = new Float32Array(n * 4), b = new Float32Array(n * 4); let k = 0; for (let i = 0; i < n; i++) { a[i * 4] = t.C[0][i]; a[i * 4 + 1] = t.C[1][i]; a[i * 4 + 2] = t.C[2][i]; a[i * 4 + 3] = t.K[i]; b[i * 4] = t.H[i]; b[i * 4 + 1] = t.H[i] ** 2; b[i * 4 + 2] = t.R[i]; if (t.K[i] > k) k = t.K[i]; } maske = id === RAUSCH ? 2 : k > 0.02 ? 1 : 0;
+      const ta = W.zahlen(a, N, N), tb = W.zahlen(b, N, N); alt.push(ta, tb); W.mips(W.rechne('gross', G_GROSS, farbe, { uD: ta })); W.mips(W.rechne('gross', G_GROSS, roh, { uD: tb })); W.mips(W.rechne('relief', G_RELIEF, nor, { uH: tb, uK: DEPTH[id] / (SIZE[id] / N) * 0.5 }));
+      if (id !== RAUSCH) { const l = (i) => (t.C[0][i] + t.C[1][i] + t.C[2][i]) / 3; const hm = mittel(t.H), hs = streu(t.H, hm); const q = ausgleich(n >> 2, (j) => { const i = j * 4 + (j & 3); return [l(i), maske ? t.K[i] : Math.min(1, Math.max(0, 0.5 + (t.H[i] - hm) / (6 * hs))), t.C[0][i] - t.C[2][i], t.R[i]]; }); ST.r[id].set(...q); }
     }
-    // berechnete Oberfläche (512), bei Bedarf auf die Stapelgröße vergrößert
-    const t = tile(id), k = DEPTH[id] / (SIZE[id] / N) * 0.5;
-    const nx = new Float32Array(N * N), ny = new Float32Array(N * N);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { nx[y * N + x] = t.H[y * N + ((x + 1) & M)] - t.H[y * N + ((x - 1) & M)]; ny[y * N + x] = t.H[((y + 1) & M) * N + x] - t.H[((y - 1) & M) * N + x]; }
-    for (let y = 0; y < NA; y++) for (let x = 0; x < NA; x++) {
-      const fx = x / up, fy = y / up, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
-      const i00 = (y0 & M) * N + (x0 & M), i10 = (y0 & M) * N + ((x0 + 1) & M), i01 = ((y0 + 1) & M) * N + (x0 & M), i11 = ((y0 + 1) & M) * N + ((x0 + 1) & M);
-      const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
-      const S = (arr) => arr[i00] * w00 + arr[i10] * w10 + arr[i01] * w01 + arr[i11] * w11;
-      const j = o + (y * NA + x) * 4;
-      A[j] = cl(S(t.C[0]) * 127.5); A[j + 1] = cl(S(t.C[1]) * 127.5); A[j + 2] = cl(S(t.C[2]) * 127.5); A[j + 3] = cl(S(t.K) * 255);
-      Bt[j] = cl(127.5 - S(nx) * k * 127.5 + Math.random() - 0.5); Bt[j + 1] = cl(127.5 - S(ny) * k * 127.5 + Math.random() - 0.5);   // Zufall gegen Stufen (sonst Höhenlinien wie Holzmaserung in Spiegelungen auf Lack)
-      Bt[j + 2] = cl(S(t.R) * 255); Bt[j + 3] = cl(S(t.H) * 255);
-    }
+    const e = W.lies(roh, 10), hs = Math.sqrt(Math.max(1e-10, e[1] - e[0] * e[0])); ST.b[id].set(1 / SIZE[id], maske === 1 ? 1 : 0, METAL[id], maske ? 0 : tief * 6 * hs); ST.a[id].set(...m, ABS[id]);
+    for (let l = 0; l < 11; l++) W.rechne('lage', G_LAGE, lage, { uD: farbe, uH: roh, uStufe: l, uMittel: m, uHm: [e[0], 1 / (6 * hs)], uArt: maske }, l);
+    if (rau) { const a = W.lies(lage, 3), z = W.leer(128, 128, 'RGBA16F'), g = W.lies(W.rechne('klein', KOPF + 'uniform sampler2D uD; layout( location = 0 ) out vec4 aus; void main() { aus = textureLod( uD, gl_FragCoord.xy / 128.0, 3.0 ); }', z, { uD: rau })); alt.push(z); const q = (v) => 4 * v * v; ST.r[id].set(...ausgleich(128 * 128, (i) => { const r = q(a[i * 4]), gr = q(a[i * 4 + 1]), b = q(a[i * 4 + 2]); return [(r + gr + b) / 3, a[i * 4 + 3], r - b, g[i * 4]]; })); }
+    W.fuelle(SA, id, lage, ab); W.fuelle(SB, id, nor, ab); W.loesche(...alt);
   }
-  const mk = (data) => {
-    const tx = new THREE.DataArrayTexture(data, NA, NA, LAYERS);
-    tx.format = THREE.RGBAFormat; tx.type = THREE.UnsignedByteType; tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
-    tx.minFilter = THREE.LinearMipmapLinearFilter; tx.magFilter = THREE.LinearFilter; tx.generateMipmaps = true; tx.anisotropy = G.settings.quality >= 3 ? 8 : 4;
-    tx.colorSpace = THREE.NoColorSpace; tx.needsUpdate = true;
-    return tx;
-  };
-  TEX = { a: mk(A), b: mk(Bt) };
+  const an = [2, 4, 8, 8][G.settings.quality] ?? 8; TEX = { a: W.fertig(SA, { aniso: an }), b: W.fertig(SB, { aniso: an }) }; W.zu(); W.ende(); BANK = null;
   return TEX;
 }
+const mittel = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s / a.length; }, streu = (a, m) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - m) ** 2; return Math.sqrt(Math.max(1e-10, s / a.length)); };
 
 /** Geländehöhe als Textur: Wände, Kisten und Mauern wissen damit, wie hoch sie über dem Boden sind (Schmutz am Sockel) */
 const GROUND = { tex: { value: null }, half: { value: 100 } };
@@ -384,43 +381,44 @@ export function surfFor(mat, color) {
   return SURF.paint;
 }
 
-const lut = (name, arr, f = (v) => v) => `float ${name}(float t){ ${arr.map((s, i) => `if (t < ${i}.5) return ${f(s).toFixed(4)};`).join(' ')} return ${f(arr[0]).toFixed(4)}; }`;
-const surfGLSL = () => `
-uniform sampler2DArray surfA; uniform sampler2DArray surfB; uniform sampler2D gndTex; uniform sampler2D bodenTex; uniform sampler2D strTex; uniform float gndHalf; uniform float uWetter; uniform float uMoos;
+const surfGLSL = (tiefe) => `
+uniform highp sampler2DArray surfA, surfB; uniform vec4 stA[ ${LAYERS} ], stB[ ${LAYERS} ], stR[ ${LAYERS} ]; uniform sampler2D gndTex, bodenTex, strTex; uniform float gndHalf, uWetter, uMoos;
 varying float vSurf; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vSurfRot;
-${lut('surfScale', SIZE, (s) => 1 / s)}
-${lut('surfMetal', METAL)}
-${lut('surfAbs', ABS)}
-vec3 surfMean(float t){ ${MEAN.map((c, i) => `if (t < ${i}.5) return vec3(${c.map((v) => v.toFixed(4)).join(', ')});`).join(' ')} return vec3(1.0); }
-/** triplanare Abtastung einer Oberfläche: Farbe (rgb, Maske), Weltnormale, Rauheit */
-void surfTri(float t, vec3 w, vec3 n, out vec4 A, out vec3 nrm, out float rough) {
-  vec3 b = pow(abs(n), vec3(6.0)); b /= (b.x + b.y + b.z + 1e-5);
-  float s = surfScale(t), ws = 0.0;
-  vec3 dx = dFdx(w) * s * uMip.y, dy = dFdy(w) * s * uMip.y;
-  A = vec4(0.0); rough = 0.0; nrm = vec3(0.0);
-  if (b.x > 0.06) { vec3 uv = vec3(w.zy * s, t); vec4 a = textureGrad(surfA, uv, dx.zy, dy.zy), q = textureGrad(surfB, uv, dx.zy, dy.zy); vec2 tn = q.rg * 2.0 - 1.0;
-    A += a * b.x; rough += q.b * b.x; nrm += vec3(n.x, n.y + tn.y, n.z + tn.x) * b.x; ws += b.x; }
-  if (b.y > 0.06) { vec3 uv = vec3(w.xz * s, t); vec4 a = textureGrad(surfA, uv, dx.xz, dy.xz), q = textureGrad(surfB, uv, dx.xz, dy.xz); vec2 tn = q.rg * 2.0 - 1.0;
-    A += a * b.y; rough += q.b * b.y; nrm += vec3(n.x + tn.x, n.y, n.z + tn.y) * b.y; ws += b.y; }
-  if (b.z > 0.06) { vec3 uv = vec3(w.xy * s, t); vec4 a = textureGrad(surfA, uv, dx.xy, dy.xy), q = textureGrad(surfB, uv, dx.xy, dy.xy); vec2 tn = q.rg * 2.0 - 1.0;
-    A += a * b.z; rough += q.b * b.z; nrm += vec3(n.x + tn.x, n.y + tn.y, n.z) * b.z; ws += b.z; }
-  A /= ws; rough /= ws; nrm = normalize(nrm);
+float sWurf = 0.5, sMikro = 1.0;   // Zufallszahl des Bildpunkts (wechselt von Bild zu Bild, die zeitliche Glättung mittelt); Sonnenanteil nach dem feinen Relief
+float rausch(vec2 p) { return texture(surfA, vec3(p, ${RAUSCH}.0)).a; }
+float surfScale(float t) { return stB[int(t + 0.5)].x; }
+float surfMetal(float t) { return stB[int(t + 0.5)].z; }
+float surfAbs(float t) { return stA[int(t + 0.5)].w; }
+vec3 surfMean(float t) { return stA[int(t + 0.5)].rgb; }
+vec4 entpackt(vec4 a) { return vec4(4.0 * a.rgb * a.rgb, a.a); }   // rgb: Abweichung von der mittleren Farbe (1 = gleich)
+float festAnteil(float t, vec4 A) { return A.a * stB[int(t + 0.5)].y; }
+float surfRauh(float t, vec4 A) { return clamp(dot(stR[int(t + 0.5)], vec4(1.0, dot(A.rgb, vec3(0.33333)), A.a, A.r - A.b)), 0.04, 1.0); }
+${tiefe ? `/** Blick in die Tiefe: Der Sehstrahl wird durch das Relief verfolgt, uv wandert zum Treffpunkt. zug = Verschiebung (uv) über die ganze Tiefe; Rückgabe: Höhe dort (0…1).
+ *  Danach dasselbe Richtung Sonne (licht): Steinchen und Fugen werfen feine Schatten */
+void hinein(float t, inout vec2 uv, vec2 zug, vec2 licht, float lod, float staerke) {
+  const int N = 9; float dz = 0.94 / float(N), d = 0.04 + dz * sWurf, hv = 1.0, dv = 0.0, h = 0.5; uv += zug * 0.5;
+  for (int i = 0; i <= N; i++) { h = textureLod(surfA, vec3(uv - zug * d, t), lod).a; if (h >= 1.0 - d) { float a0 = max(1.0 - dv - hv, 0.0), a1 = h - 1.0 + d; d = mix(dv, d, a0 / max(a0 + a1, 1e-4)); break; } hv = h; dv = d; d = min(d + dz, 1.0); }
+  uv -= zug * d; float h0 = 1.0 - d, s = 0.0; if (licht.x > 90.0) return;
+  for (int i = 0; i < 4; i++) { float q = (float(i) + 0.35 + 0.65 * sWurf) * 0.25; q *= q * (1.0 - h0) + 0.02; s = max(s, (textureLod(surfA, vec3(uv + licht * q, t), lod).a - h0 - q) * 7.0); }
+  sMikro = 1.0 - clamp(s, 0.0, 1.0) * staerke;
 }
-/** Abtastung von oben (Gelände): nah das feine Bild mit groben Helligkeitsflecken, fern ein größerer Maßstab gegen sichtbare Wiederholung */
-void surfTop(float t, vec2 p, float far, out vec4 A, out vec2 tn, out float rough) {
-  float s = surfScale(t); vec2 dx = dFdx(p) * s * uMip.y, dy = dFdy(p) * s * uMip.y, p2 = mat2(0.94, 0.34, -0.34, 0.94) * p;
-  vec4 a2 = texture(surfA, vec3(p2 * s * 0.19 + 0.37, t), uMip.x), a = a2; vec3 q = vec3(0.5, 0.5, 0.9);
-  if (far < 0.98) { vec3 V = normalize(vWPos - cameraPosition); float nk = smoothstep(11.0, 3.0, distance(vWPos, cameraPosition)); if (nk > 0.0) { float hh = dot(textureGrad(surfA, vec3(p * s, t), dx + vec2(0.012, 0.0), dy + vec2(0.0, 0.012)).rgb, vec3(0.3333)) - 0.5; p += V.xz / max(-V.y, 0.35) * clamp(-hh, -0.3, 0.3) * 0.03 * nk; }   // ein Schritt Parallaxe nach der GEGLÄTTETEN Helligkeit (sonst zerrührt sie kleine Steine)
-    a = textureGrad(surfA, vec3(p * s, t), dx, dy); q = textureGrad(surfB, vec3(p * s, t), dx, dy).rgb; }
-  if (far > 0.25) { vec3 q2 = texture(surfB, vec3(p2 * s * 0.19 + 0.37, t), uMip.x).rgb; q = mix(q, q2, (far - 0.25) * 1.3333); }
-  A = mix(a, a2, far); A.rgb *= mix(1.0, dot(a2.rgb, vec3(0.6667)), 0.5 * (1.0 - far));
-  tn = q.rg * 2.0 - 1.0; rough = q.b;
-}
-/** eine Bodenart nach Gewicht und Bildhelligkeit (steht für die Höhe) zumischen: Steine schauen aus der Erde, statt durchsichtig zu verschwimmen */
-void bodenArt(float t, float w, float relief, vec3 grund, vec2 p, float far, inout vec4 F, inout vec3 N) {
-  vec4 A; vec2 tn; float ro; surfTop(t, p, far, A, tn, ro); float h = dot(A.rgb, vec3(0.333)) - 0.5; w *= exp2(h * 7.0 * (1.0 - 0.6 * far));
-  vec3 b = mix(grund, surfMean(t), surfAbs(t)), tc = A.rgb * 2.0; tc *= mix(1.0, clamp(0.55 + dot(tc, vec3(0.333)) * 0.5, 0.0, 1.1), 0.6);   // Vertiefungen zusätzlich abgedunkelt
-  F += vec4(mix(b * tc, tc, A.a), 1.0) * w; N += vec3(tn * relief, ro) * w;
+/** Richtung zur Sonne (Welt) */
+vec3 zurSonne() {
+#if NUM_DIR_LIGHTS > 0
+  return (vec4(directionalLights[0].direction, 0.0) * viewMatrix).xyz;
+#else
+  return vec3(0.0, 1.0, 0.0);
+#endif
+}` : ''}
+/** Oberfläche an Wänden und Gegenständen: Je Bildpunkt wird eine der drei Projektionen (von der Seite, von oben, von vorn) nach ihrem Gewicht ausgewürfelt.
+ *  A: Farbe (Abweichung vom Mittel) und Höhe bzw. Maske; blick, sonne: Richtungen im selben Koordinatensystem wie w und n; nah: 0…1, wie viel Relief */
+void surfTri(float t, vec3 w, vec3 n, vec3 blick, vec3 sonne, float nah, vec2 versatz, out vec4 A, out vec3 nrm, out float rough) {
+  vec3 b = n * n; b *= b; b *= b; b /= b.x + b.y + b.z + 1e-5; float s = surfScale(t); vec3 dxw = dFdx(w) * s * uMip.y, dyw = dFdy(w) * s * uMip.y; int k = sWurf < b.x ? 0 : sWurf < b.x + b.y ? 1 : 2;
+  vec2 uv, dx, dy, v, l; if (k == 0) { uv = w.zy; dx = dxw.zy; dy = dyw.zy; v = blick.zy; l = sonne.zy; } else if (k == 1) { uv = w.xz; dx = dxw.xz; dy = dyw.xz; v = blick.xz; l = sonne.xz; } else { uv = w.xy; dx = dxw.xy; dy = dyw.xy; v = blick.xy; l = sonne.xy; }
+  uv = uv * s + versatz;
+  ${tiefe ? `float rel = stB[int(t + 0.5)].w * nah; if (rel > 0.0015) { float vn = max(dot(blick, n), 0.22), ln = dot(sonne, n), lod = max(0.0, 10.0 + 0.5 * log2(max(dot(dx, dx), dot(dy, dy)) + 1e-12)); hinein(t, uv, v / vn * rel * s, ln > 0.02 ? l / max(ln, 0.16) * rel * s : vec2(99.0), lod, nah); }` : ''}
+  A = entpackt(textureGrad(surfA, vec3(uv, t), dx, dy)); vec2 q = textureGrad(surfB, vec3(uv, t), dx, dy).rg * 2.0 - 1.0; rough = surfRauh(t, A);
+  nrm = normalize(k == 0 ? vec3(n.x, n.y + q.y, n.z + q.x) : k == 1 ? vec3(n.x + q.x, n.y, n.z + q.y) : vec3(n.x + q.x, n.y + q.y, n.z));
 }`;
 
 /** Oberflächen in ein MeshStandardMaterial einbauen.
@@ -429,9 +427,10 @@ void bodenArt(float t, float w, float relief, vec3 grund, vec2 p, float far, ino
  *  'prop' = Oberfläche und Färbbarkeit je Eckpunkt (surf, tint), Drehung und Farbe je Stück (BatchedMesh, world/requisiten.js),
  *  'const<n>' = feste Oberfläche n (z. B. Baumrinde), 'terrain' = aus Vertexfarbe und Hangneigung abgeleitet (Gras, Erde, Sand, Fels) */
 export function applySurface(material, mode = 'attr') {
-  const tex = surfaceTextures(G.settings.quality >= 2);
+  const tex = surfaceTextures(G.settings.quality >= 2), Q = G.settings.quality ?? 2, tiefe = Q >= 2 && mode !== 'liegend';   // Relief mit echter Tiefe ab Stufe 2
+  if (tiefe) material.defines = { ...(material.defines || {}), MIKRO: 1 };
   material.onBeforeCompile = (sh) => {
-    sh.uniforms.uWetter = WETTER; sh.uniforms.bodenTex = bodenTex; sh.uniforms.strTex = strassenTex; sh.uniforms.uMoos = MOOS; sh.uniforms.gndTex = GROUND.tex; sh.uniforms.gndHalf = GROUND.half; sh.uniforms.surfA = { value: tex.a }; sh.uniforms.surfB = { value: tex.b };
+    sh.uniforms.uWetter = WETTER; sh.uniforms.bodenTex = bodenTex; sh.uniforms.strTex = strassenTex; sh.uniforms.uMoos = MOOS; sh.uniforms.gndTex = GROUND.tex; sh.uniforms.gndHalf = GROUND.half; sh.uniforms.surfA = { value: tex.a }; sh.uniforms.surfB = { value: tex.b }; sh.uniforms.stA = { value: ST.a }; sh.uniforms.stB = { value: ST.b }; sh.uniforms.stR = { value: ST.r };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 ${mode === 'attr' ? 'attribute float surf; attribute float surfYaw;' : mode === 'liegend' ? 'attribute float surf;' : mode === 'prop' ? 'attribute float surf; attribute float tint;' : mode === 'inst' ? 'attribute float isurf;' : mode === 'terrain' ? 'attribute vec2 relief;' : ''}
@@ -453,13 +452,15 @@ varying float vSurf; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vSurfR
   vColor *= mix(vec3(1.0), getBatchingColor(getIndirectIndex(gl_DrawID)), clamp(tint, 0.0, 1.0));   // Farbe des Stücks nur auf färbbaren Teilen
 #endif`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\n${mode === 'liegend' ? 'uniform mat4 modelMatrix;\n' : ''}${surfGLSL()}`)
+      .replace('#include <common>', `#include <common>\n${mode === 'liegend' ? 'uniform mat4 modelMatrix;\n' : ''}`)
+      .replace('void main() {', surfGLSL(tiefe) + '\nvoid main() {')
       .replace('#include <color_fragment>', `#include <color_fragment>
 vec3 sNw; float sRough; float sMetal = 0.0;
 { vec3 n = normalize(vWNrm);
-  // großräumige Helligkeits-/Schmutzvariation (Rauschen aus der Putz-Kachel)
+  ${Q >= 1 ? 'sWurf = ign(gl_FragCoord.xy, uBild.y);' : ''} vec3 zuK = cameraPosition - vWPos; float abst = length(zuK); vec3 blick = zuK / abst; float nah = ${tiefe ? 'smoothstep(9.0, 5.0, abst)' : '0.0'}; vec3 sonne = ${tiefe ? 'zurSonne()' : 'vec3(0.0, 1.0, 0.0)'};
+  // großräumige Helligkeits-/Schmutzvariation
   vec2 mp = vWPos.xz + vWPos.y * vec2(0.37, 0.61);
-  float macro = texture(surfB, vec3(mp * 0.019, 12.0)).a * 0.6 + texture(surfB, vec3(mp.yx * 0.083 + 0.3, 12.0)).a * 0.4;
+  float macro = rausch(mp * 0.019) * 0.6 + rausch(mp.yx * 0.083 + 0.3) * 0.4;
 ${mode === 'terrain' ? `
   // Gelände: Gras/Erde/Sand aus der Vertexfarbe, Fels an steilen Hängen
   vec3 vc = diffuseColor.rgb;
@@ -467,75 +468,86 @@ ${mode === 'terrain' ? `
   float sandy = clamp((vc.r - vc.b) * 3.0 - 0.6, 0.0, 1.0) * (1.0 - green);
   float rock = smoothstep(0.80, 0.60, n.y + (macro - 0.5) * 0.12), mulde = clamp(vSurf, 0.0, 1.0), kuppe = clamp(-vSurf, 0.0, 1.0), rinne = vSurfRot.x;
   rock *= 1.0 - smoothstep(1.9, 2.8, vc.r / max(vc.b, 1e-3)) * smoothstep(0.22, 0.15, vc.r);   // dunkelbraune Böschungen (Gräben) bleiben Erde
+  float far = smoothstep(14.0, 70.0, abst), lum = dot(vc, vec3(0.3, 0.59, 0.11)), fl = rausch(vWPos.xz * 0.21), fein = rausch(vWPos.zx * 0.93 + 0.21), w2 = fract(sWurf + 0.618), w3 = fract(sWurf + 0.236);
+  vec3 col;
+  // Wiederholungen brechen: Flächen von einigen Metern greifen an verschiedenen Stellen ins Foto, die Grenzen verlaufen sich
+  vec2 versatz; { float vz = rausch(vWPos.xz * 0.0137 + 0.61) * 14.0 + fl * 0.8, vi = floor(vz) + step(w2, smoothstep(0.3, 0.7, fract(vz))); versatz = fract(vec2(vi * 0.379, vi * 0.713)); }
+  if (rock + (fein - 0.5) * 0.5 * step(0.01, rock) * step(rock, 0.99) > 0.5) {
+    vec3 vf = mix(vec3(lum), vc, 0.62) * 0.62; bool fern = w3 < smoothstep(60.0, 220.0, abst); vec4 ra; vec3 rn; float rr; surfTri(30.0, fern ? vWPos * 0.23 + 5.3 : vWPos, n, blick, sonne, nah, versatz, ra, rn, rr);
+    if (abst < 22.0) { float k = smoothstep(22.0, 9.0, abst); vec4 fa; vec3 fn; float fr; surfTri(7.0, vWPos * 1.7, n, blick, sonne, 0.0, versatz.yx, fa, fn, fr); ra.rgb *= mix(vec3(1.0), fa.rgb, k * 0.75); rn = normalize(rn + (fn - n) * k * 0.8); }   // aus der Nähe: Korn und Flechten des Gesteins
+    vec3 rc = mix(mix(vec3(lum), vf, 0.35) * 0.9, surfMean(30.0), surfAbs(30.0)) * ra.rgb;
+    float band = rausch(vec2(vWPos.y * 0.11 + (vWPos.x * 0.14 - vWPos.z * 0.09) * 0.11, (vWPos.x + vWPos.z) * 0.006)), rf = rausch((vWPos.xz + vWPos.y * vec2(0.4, 0.7)) * 0.035);
+    rc *= (1.0 - 0.55 * mulde + 0.18 * kuppe) * (0.72 + 0.56 * smoothstep(0.35, 0.65, band)) * (0.78 + 0.44 * smoothstep(0.3, 0.7, rf)) * (1.0 - 0.25 * rinne); rc *= mix(mix(vec3(1.42, 0.92, 0.60), vec3(1.24, 1.02, 0.78), smoothstep(0.36, 0.62, band)), vec3(1.0), uMoos);   // Schichten, Klüfte, Wasserstreifen; in der Wüste roter und heller Sandstein
+    col = rc; sNw = rn; sRough = rr;
+  } else {
   // graue (ungesättigte) Flächen sind befestigt: Asphalt/Beton (Hafen, Straßen, Flugfeld)
   float vmx = max(vc.r, max(vc.g, vc.b)), vmn = min(vc.r, min(vc.g, vc.b));
   float paved = smoothstep(0.2, 0.09, (vmx - vmn) / max(vmx, 1e-3)) * (1.0 - green) * (1.0 - sandy);
-  float far = smoothstep(14.0, 70.0, length(vWPos - cameraPosition));
-  float lum = dot(vc, vec3(0.3, 0.59, 0.11));
   vc = mix(vec3(lum), vc, 0.62) * 0.62;   // gemalte Grundfarben auf natürliche Albedo bringen
-  float nahB = smoothstep(16.0, 5.0, length(vWPos - cameraPosition));
+  float nahB = smoothstep(16.0, 5.0, abst);
   // Bodenkarte: Streu unter Bäumen, abgetretene Wege, Nässe, Ecken
-  vec4 bk = texture2D(bodenTex, vWPos.xz / (2.0 * gndHalf) + 0.5) * smoothstep(gndHalf + 0.5, gndHalf - 1.5, max(abs(vWPos.x), abs(vWPos.z))); float fl = texture(surfB, vec3(vWPos.xz * 0.21, 12.0)).a;
+  vec4 bk = texture2D(bodenTex, vWPos.xz / (2.0 * gndHalf) + 0.5) * smoothstep(gndHalf + 0.5, gndHalf - 1.5, max(abs(vWPos.x), abs(vWPos.z)));
   float teer = smoothstep(0.38, 0.62, texture2D(strTex, vWPos.xz / (2.0 * gndHalf) + 0.5).r + (fl - 0.5) * 0.35); green *= 1.0 - teer; sandy *= 1.0 - teer; paved = max(paved, teer); vc = mix(vc, vec3(0.115, 0.116, 0.12), teer); vmx = mix(vmx, 0.3, teer);
   float streu = smoothstep(0.12, 0.62, bk.g + (fl - 0.5) * 0.5) * (1.0 - paved * 0.85) * (1.0 - sandy * 0.7), weg = smoothstep(0.18, 0.62, bk.b + (fl - 0.5) * 0.45) * (1.0 - paved);
   // offene Erde: an Böschungen, Kanten und in ausgewaschenen Rinnen; ausgefranst über das feine Rauschen
-  float fein = texture(surfB, vec3(vWPos.zx * 0.93 + 0.21, 12.0)).a, blank = smoothstep(0.42, 0.66, smoothstep(0.945, 0.80, n.y) * 0.8 + kuppe * 0.42 + rinne * 0.75 + (fl - 0.5) * 0.7 + (fein - 0.5) * 0.35) * (1.0 - paved) * (1.0 - sandy);
+  float blank = smoothstep(0.42, 0.66, smoothstep(0.945, 0.80, n.y) * 0.8 + kuppe * 0.42 + rinne * 0.75 + (fl - 0.5) * 0.7 + (fein - 0.5) * 0.35) * (1.0 - paved) * (1.0 - sandy);
   green *= 1.0 - 0.9 * blank;
   float wG = green * (1.0 - 0.92 * streu) * (1.0 - weg), wS = sandy * (1.0 - 0.45 * weg) * (1.0 - streu), wP = paved, wF = streu * (1.0 - 0.75 * weg), rest = max(0.0, 1.0 - wG - wS - wP - wF);
   float wK = rest * clamp(smoothstep(0.50, 0.72, macro + (fl - 0.5) * 0.3 + rinne * 0.35) * 0.7 + weg * 0.45, 0.0, 0.85) + wP * bk.b * 0.25, wD = rest - min(rest, wK);
-  vec4 Fs = vec4(0.0); vec3 Ns = vec3(0.0); vec2 bp = vWPos.xz;
   float trocken = smoothstep(0.50, 0.74, macro + (fl - 0.5) * 0.25 + kuppe * 0.22 - mulde * 0.25 - rinne * 0.3);
- vec3 wiese = lum * mix(vec3(0.40, 0.56, 0.17), vec3(0.66, 0.60, 0.29), trocken) * 0.72;   // satte und trockene Stellen
-  { vec3 g1 = max(vec3(wG, wD, wK) - 0.05, 0.0), g2 = max(vec3(wF, wS, wP) - 0.05, 0.0); wG = g1.x; wD = g1.y; wK = g1.z; wF = g2.x; wS = g2.y; wP = g2.z; if (wG + wD + wK + wF + wS + wP < 0.05) wD = 1.0; }   // kaum sichtbare Beimischungen weich weglassen: spart je Bodenart vier Bildzugriffe
-  if (wG > 0.0) bodenArt(8.0, wG, 1.15, mix(vc * 0.7, wiese, 0.7), bp, far, Fs, Ns);
-  if (wD > 0.0) bodenArt(9.0, wD, 1.5, vc, bp, far, Fs, Ns);
-  if (wK > 0.0) bodenArt(14.0, wK, 1.5, mix(vc, vec3(lum) * 0.62, 0.5), bp, far, Fs, Ns);
-  if (wF > 0.0) bodenArt(18.0, wF, 1.4, vc, bp, far, Fs, Ns);
-  if (wS > 0.0) bodenArt(10.0, wS, 1.3, vc, bp, far, Fs, Ns);
-  if (wP > 0.0) bodenArt(17.0, wP, 1.1, vc * (0.5 + vmx * 0.9), bp, far, Fs, Ns);
-  vec3 col = Fs.rgb / max(Fs.a, 1e-4); Ns /= max(Fs.a, 1e-4); sRough = clamp(Ns.z, 0.3, 1.0);
+  vec3 wiese = lum * mix(vec3(0.35, 0.40, 0.135), vec3(0.54, 0.47, 0.24), trocken);   // satte und trockene Stellen
+  // Je Bildpunkt gilt genau eine Bodenart. Nah entscheidet die Höhe (Steine schauen aus der Erde, Erde liegt in den Fugen), fern wird nach Gewicht gewürfelt
+  vec2 bp = vWPos.xz, bx = dFdx(bp), by = dFdy(bp); float ff = max(dot(bx, bx), dot(by, by)) * uMip.y * uMip.y, typ = 9.0, best = -1e9, schaerfe = mix(4.0, 1.0, smoothstep(8.0, 40.0, abst));
+  float bt[ 6 ] = float[ 6 ](8.0, 9.0, 14.0, 18.0, 10.0, 17.0), bw[ 6 ] = float[ 6 ](wG, wD, wK, wF, wS, wP);
+  for (int i = 0; i < 6; i++) { if (bw[i] < 0.03) continue; float s = surfScale(bt[i]), h = abst < 40.0 ? textureLod(surfA, vec3((bp * s + versatz), bt[i]), clamp(11.0 + 0.5 * log2(ff * s * s + 1e-12), 0.0, 9.0)).a : 0.5, u = clamp(fract(sWurf + float(i) * 0.618), 0.02, 0.98), p = (log(bw[i]) + (h - 0.5) * 3.2) * schaerfe${Q >= 1 ? ' - log(-log(u))' : ''}; if (p > best) { best = p; typ = bt[i]; } }
+  float istG = typ == 8.0 ? 1.0 : 0.0, istS = typ == 10.0 ? 1.0 : 0.0, istP = typ == 17.0 ? 1.0 : 0.0, s = surfScale(typ);
+  vec3 grund = typ == 8.0 ? mix(vc * 0.7, wiese, 0.7) : typ == 14.0 ? mix(vc, vec3(lum) * 0.62, 0.5) : typ == 17.0 ? vc * (0.5 + vmx * 0.9) : vc; float relief = typ == 8.0 ? 1.15 : typ == 17.0 ? 1.1 : typ == 10.0 ? 0.75 : 1.5;
+  vec2 p2 = mat2(0.94, 0.34, -0.34, 0.94) * bp * s * 0.19 + 0.37 + versatz; vec4 a2 = entpackt(texture(surfA, vec3(p2, typ), uMip.x)), A; vec2 tn;
+  if (w3 < far) { A = a2; tn = texture(surfB, vec3(p2, typ), uMip.x).rg; }   // weit weg: größerer Maßstab gegen sichtbare Wiederholung
+  else { vec2 uv = bp * s + versatz, dx = bx * s * uMip.y, dy = by * s * uMip.y;
+    ${tiefe ? `float rel = stB[int(typ + 0.5)].w * nah; if (rel > 0.0015) { float vn = max(dot(blick, n), 0.22), ln = dot(sonne, n); hinein(typ, uv, blick.xz / vn * rel * s, ln > 0.02 ? sonne.xz / max(ln, 0.16) * rel * s : vec2(99.0), clamp(10.0 + 0.5 * log2(ff * s * s + 1e-12), 0.0, 9.0), nah); }` : ''}
+    A = entpackt(textureGrad(surfA, vec3(uv, typ), dx, dy)); tn = textureGrad(surfB, vec3(uv, typ), dx, dy).rg; A.rgb *= mix(1.0, dot(a2.rgb, vec3(0.33333)), 0.5); }
+  vec3 Ns = vec3((tn * 2.0 - 1.0) * relief, 0.0); sRough = clamp(surfRauh(typ, A), 0.3, 1.0);
+  { vec3 b = mix(grund, surfMean(typ), typ == 8.0 ? mix(surfAbs(typ), 0.15, far) : surfAbs(typ)), tc = A.rgb; tc *= mix(1.0, clamp(0.55 + dot(tc, vec3(0.33333)) * 0.5, 0.0, 1.1), 0.6); col = mix(b * tc, tc, festAnteil(typ, A)); }
+  col *= 1.0 - 0.45 * smoothstep(0.42, 0.12, A.a) * (1.0 - far);   // tief im Relief kommt weniger Licht an
   // Mulden schattiger und feuchter, Kuppen ausgeblichen; auf Entfernung Grasbüschel und Flecken statt einer glatten Fläche
-  col *= 1.0 - 0.34 * wG * (1.0 - far);   // Eigenschatten der Halme
+  col *= 1.0 - (0.30 + 0.24 * istG) * wG * (1.0 - 0.5 * far);   // zwischen den Halmen kommt wenig Licht an
   col *= 1.0 - 0.30 * mulde - 0.14 * rinne + 0.10 * kuppe;
-  { float bu = smoothstep(0.30, 0.70, fein * 0.55 + fl * 0.45); col *= mix(1.0, mix(0.70, 1.22, bu), far * (1.0 - paved) * 0.85); vec3 fk = texture(surfB, vec3(vWPos.xz * 0.0083 + 0.4, 12.0)).aaa; col *= mix(vec3(1.0), mix(vec3(0.84, 0.90, 0.80), vec3(1.14, 1.08, 0.98), smoothstep(0.36, 0.64, fk.x)), 1.0 - paved); }
+  { float bu = smoothstep(0.30, 0.70, fein * 0.55 + fl * 0.45); col *= mix(1.0, mix(0.70, 1.22, bu), far * (1.0 - paved) * 0.85); float fk = rausch(vWPos.xz * 0.0083 + 0.4); col *= mix(vec3(1.0), mix(vec3(0.84, 0.90, 0.80), vec3(1.14, 1.08, 0.98), smoothstep(0.36, 0.64, fk)), 1.0 - paved); }
   // Sandrippeln quer zum Wind
-  if (wS > 0.05) { float ph = (vWPos.x * 0.86 + vWPos.z * 0.5) * 34.0 + (fl - 0.5) * 26.0 + (fein - 0.5) * 7.0, st = wS * nahB * smoothstep(0.35, 0.6, macro + (fl - 0.5) * 0.4) * (1.0 - weg) * smoothstep(1.2, 0.5, fwidth(ph)); Ns.xy += vec2(0.86, 0.5) * cos(ph) * 0.26 * st; col *= 1.0 + 0.07 * sin(ph) * st; }
-  // Nässe: dunkler Rand, darin spiegelnde Pfützen
-  float nassK = bk.a * (1.0 - wG * 0.85) * smoothstep(0.93, 0.985, n.y), pf = smoothstep(0.52, 0.68, nassK + (0.5 - dot(col, vec3(0.6))) * 0.12);
-  col *= 1.0 - 0.42 * smoothstep(0.08, 0.45, nassK); sRough = mix(sRough, 0.55, smoothstep(0.1, 0.5, nassK) * 0.7); col = mix(col, col * 0.32 + vec3(0.010, 0.009, 0.007), pf); sRough = mix(sRough, 0.05, pf); Ns.xy *= 1.0 - pf;
+  if (istS > 0.5) { float ph = (vWPos.x * 0.86 + vWPos.z * 0.5) * 34.0 + (fl - 0.5) * 26.0 + (fein - 0.5) * 7.0, st = wS * nahB * smoothstep(0.35, 0.6, macro + (fl - 0.5) * 0.4) * (1.0 - weg) * smoothstep(1.2, 0.5, fwidth(ph)); Ns.xy += vec2(0.86, 0.5) * cos(ph) * 0.26 * st; col *= 1.0 + 0.07 * sin(ph) * st; }
+  // Nässe: dunkler Rand, darin spiegelnde Pfützen (sie füllen zuerst die Tiefen des Reliefs)
+  float nassK = bk.a * (1.0 - wG * 0.85) * smoothstep(0.93, 0.985, n.y), pf = smoothstep(0.52, 0.68, nassK + (0.5 - A.a) * 0.22);
+  col *= 1.0 - 0.42 * smoothstep(0.08, 0.45, nassK); sRough = mix(sRough, 0.55, smoothstep(0.1, 0.5, nassK) * 0.7); col = mix(col, col * 0.32 + vec3(0.010, 0.009, 0.007), pf); sRough = mix(sRough, 0.05, pf); Ns.xy *= 1.0 - pf; sMikro = mix(sMikro, 1.0, pf);
   col *= 1.0 - 0.6 * bk.r;
-  sNw = normalize(vec3(n.x + Ns.x, n.y, n.z + Ns.y));
-  if (rock > 0.01) { vec4 ra; vec3 rn; float rr; surfTri(7.0, vWPos, n, ra, rn, rr);
-    if (far > 0.02) { vec4 rb; vec3 r2; float r3; surfTri(7.0, vWPos * 0.17 + 5.3, n, rb, r2, r3); ra = mix(ra, rb, far * 0.8); rn = normalize(mix(rn, r2, far * 0.8)); }
-    vec3 rc = mix(mix(vec3(lum), vc, 0.35) * 0.9, surfMean(7.0), surfAbs(7.0)) * ra.rgb * 2.0; rc = mix(rc, ra.rgb * 2.0, ra.a);
-    { float band = texture(surfB, vec3(vWPos.y * 0.11 + (vWPos.x * 0.14 - vWPos.z * 0.09) * 0.11, (vWPos.x + vWPos.z) * 0.006, 12.0)).a, rf = texture(surfB, vec3((vWPos.xz + vWPos.y * vec2(0.4, 0.7)) * 0.035, 12.0)).a; rc *= (1.0 - 0.55 * mulde + 0.18 * kuppe) * (0.72 + 0.56 * smoothstep(0.35, 0.65, band)) * (0.78 + 0.44 * smoothstep(0.3, 0.7, rf)) * (1.0 - 0.25 * rinne); rc *= mix(mix(vec3(1.42, 0.92, 0.60), vec3(1.24, 1.02, 0.78), smoothstep(0.36, 0.62, band)), vec3(1.0), uMoos); }   // Schichten, Klüfte, Wasserstreifen; in der Wüste roter und heller Sandstein
-    col = mix(col, rc, rock); sNw = normalize(mix(sNw, rn, rock)); sRough = mix(sRough, rr, rock); }
+  sNw = normalize(vec3(n.x + Ns.x, n.y, n.z + Ns.y)); }
   diffuseColor.rgb = col * (0.80 + 0.40 * macro);` : `
   float sT = floor(vSurf + 0.5), fas = floor((vSurf - sT) * 10.0 + 0.5); if (sT < 0.0) sT = 16.0;   // Zehntelstelle: Faserrichtung (maserung.js)
  ${mode === 'liegend' ? ' bool bruch = sT > 29.0; if (bruch) sT = 11.0; vec3 holzC = diffuseColor.rgb;' : ''}
-  vec2 rt = vSurfRot;
-  vec3 w2 = vec3(vWPos.x * rt.x - vWPos.z * rt.y, vWPos.y, vWPos.x * rt.y + vWPos.z * rt.x);
-  vec3 n2 = vec3(n.x * rt.x - n.z * rt.y, n.y, n.x * rt.y + n.z * rt.x);
-  vec4 A; vec3 nl; surfTri(sT, fas < 0.5 ? w2 : fas < 1.5 ? w2.yxz : fas < 2.5 ? w2.xzy : w2.zyx, fas < 0.5 ? n2 : fas < 1.5 ? n2.yxz : fas < 2.5 ? n2.xzy : n2.zyx, A, nl, sRough); nl = fas < 0.5 ? nl : fas < 1.5 ? nl.yxz : fas < 2.5 ? nl.xzy : nl.zyx;
+  vec2 rt = vSurfRot; mat3 dreh = mat3(rt.x, 0.0, rt.y, 0.0, 1.0, 0.0, -rt.y, 0.0, rt.x);   // Welt -> Achsen des Gebäudes
+  vec3 w2 = dreh * vWPos, n2 = dreh * n, k2 = dreh * blick, l2 = dreh * sonne, w3 = w2; vec2 versatz = vec2(0.0); float fleck = 0.0;
+  if (sT == 0.0 || sT == 3.0) {   // Putz und Lehm: kein Muster, das sich alle zwei Meter wiederholt; stellenweise ist er abgefallen
+    float vz = rausch((w2.xz + w2.y * vec2(0.6, 0.9)) * 0.041 + 0.17) * 11.0, vi = floor(vz) + step(fract(sWurf + 0.618), smoothstep(0.35, 0.65, fract(vz))); versatz = fract(vec2(vi * 0.379, vi * 0.713)); }
+  if (fas > 0.5) { if (fas < 1.5) { w3 = w3.yxz; n2 = n2.yxz; k2 = k2.yxz; l2 = l2.yxz; } else if (fas < 2.5) { w3 = w3.xzy; n2 = n2.xzy; k2 = k2.xzy; l2 = l2.xzy; } else { w3 = w3.zyx; n2 = n2.zyx; k2 = k2.zyx; l2 = l2.zyx; } }
+  vec4 A; vec3 nl; surfTri(sT, w3, n2, k2, l2, nah, versatz, A, nl, sRough); nl = fas < 0.5 ? nl : fas < 1.5 ? nl.yxz : fas < 2.5 ? nl.xzy : nl.zyx;
   if (sT == 0.0) {   // Putz: überwiegend heil, abgeplatzt nur in Flecken und unten am Sockel
-    float fl = texture(surfB, vec3((w2.xy + w2.zy) * 0.11 + 0.17, 12.0)).a, da = smoothstep(0.53, 0.66, fl * 0.75 + macro * 0.32);
-    A.rgb = mix(vec3(0.535) + (A.rgb - 0.5) * 0.2, A.rgb, da); nl = normalize(mix(n2, nl, 0.3 + 0.7 * da)); }
+    float fl = rausch((w2.xy + w2.zy) * 0.11 + 0.17), da = smoothstep(0.53, 0.66, fl * 0.75 + macro * 0.32);
+    A.rgb = mix(vec3(1.07) + (A.rgb - 1.0) * 0.2, A.rgb, da); vec3 nw = fas < 0.5 ? n2 : fas < 1.5 ? n2.yxz : fas < 2.5 ? n2.xzy : n2.zyx; nl = normalize(mix(nw, nl, 0.3 + 0.7 * da)); }
   sNw = vec3(nl.x * rt.x + nl.z * rt.y, nl.y, -nl.x * rt.y + nl.z * rt.x);
-  vec3 tintC = A.rgb * 2.0;
-  diffuseColor.rgb = mix(mix(diffuseColor.rgb, surfMean(sT), surfAbs(sT)) * tintC, tintC, A.a) * (0.84 + 0.32 * macro);
+  vec3 tintC = A.rgb;
+  diffuseColor.rgb = mix(mix(diffuseColor.rgb, surfMean(sT), surfAbs(sT)) * tintC, tintC, festAnteil(sT, A)) * (0.84 + 0.32 * macro);
   if (sT == 5.0 || sT == 25.0) { float gl = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)); float mo = smoothstep(0.5, 0.75, macro) * max(n.y, 0.0); diffuseColor.rgb = mix(vec3(gl), diffuseColor.rgb, 0.74 - 0.3 * mo) * mix(vec3(0.92), vec3(0.66, 0.70, 0.58), mo); }   // Dachziegel: gealtert, stellenweise Moos und Ruß
-  if (sT == 7.0) { float mo = smoothstep(0.62, 0.86, n2.y + (macro - 0.5) * 0.9 + (A.r - 0.5) * 0.25) * uMoos; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.052, 0.068, 0.022) * (0.6 + A.g), mo * 0.85); }   // Fels: oben bemoost
+  if (sT == 7.0) { float mo = smoothstep(0.62, 0.86, n.y + (macro - 0.5) * 0.9 + (A.r - 1.0) * 0.125) * uMoos; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.052, 0.068, 0.022) * (0.6 + A.g * 0.5), mo * 0.85); }   // Fels: oben bemoost
   sRough = clamp(sRough + (macro - 0.5) * 0.12, 0.04, 1.0);
   sMetal = surfMetal(sT);
   ${mode === 'liegend' ? `if (bruch) {   // frisch gerissenes Holz: helle Fasern in Längsrichtung, dazwischen dunklere Risse
-    float w = atan(vWPos.z, vWPos.x), f1 = texture(surfB, vec3(vWPos.x * 2.3 + vWPos.z * 1.1, vWPos.y * 0.16, 12.0)).a, f2 = texture(surfB, vec3((vWPos.z * 5.1 - vWPos.x * 3.7), vWPos.y * 0.3 + 0.4, 12.0)).a;
-    float f3 = texture(surfB, vec3((vWPos.x + vWPos.z * 0.7) * 11.0, vWPos.y * 0.7, 12.0)).a; diffuseColor.rgb = holzC * (0.5 + 0.9 * f1) * mix(0.5, 1.1, smoothstep(0.36, 0.58, f2)) * mix(0.66, 1.14, smoothstep(0.38, 0.6, f3)); sRough = 0.86; sMetal = 0.0; sNw = normalize(n + vec3((f2 - 0.5) * 0.7, 0.0, (f1 - 0.5) * 0.7)); }
+    float f1 = rausch(vec2(vWPos.x * 2.3 + vWPos.z * 1.1, vWPos.y * 0.16)), f2 = rausch(vec2(vWPos.z * 5.1 - vWPos.x * 3.7, vWPos.y * 0.3 + 0.4));
+    float f3 = rausch(vec2((vWPos.x + vWPos.z * 0.7) * 11.0, vWPos.y * 0.7)); diffuseColor.rgb = holzC * (0.5 + 0.9 * f1) * mix(0.5, 1.1, smoothstep(0.36, 0.58, f2)) * mix(0.66, 1.14, smoothstep(0.38, 0.6, f3)); sRough = 0.86; sMetal = 0.0; sNw = normalize(n + vec3((f2 - 0.5) * 0.7, 0.0, (f1 - 0.5) * 0.7)); }
   sNw = normalize(mat3(modelMatrix) * sNw); if (false)` : ''}
   { // Verwitterung: Spritzschmutz am Sockel, senkrechte Regenspuren, Staub auf waagerechten Flächen
     float hg = vWPos.y - texture2D(gndTex, vWPos.xz / (2.0 * gndHalf) + 0.5).r, wall = smoothstep(0.75, 0.35, abs(n.y));
     float ax = smoothstep(0.35, 0.65, n.x * n.x / max(n.x * n.x + n.z * n.z, 1e-4));   // Seite x oder z, weich überblendet (runde Flächen: keine verzerrten Schlieren)
-    vec3 vH = vWPos * 0.31; float ns = mix(texture(surfB, vec3(vH.xy, 12.0)).a, texture(surfB, vec3(vH.zy, 12.0)).a, ax);
-    vec3 vR = vec3(vWPos.x * 0.55, vWPos.y * 0.035 + 0.2, vWPos.z * 0.55); float st = mix(texture(surfB, vec3(vR.xy, 12.0)).a, texture(surfB, vec3(vR.zy, 12.0)).a, ax);
+    vec2 vH = (ax > fract(sWurf + 0.382) ? vWPos.zy : vWPos.xy); float ns = rausch(vH * 0.31), st = rausch(vec2(vH.x * 0.55, vH.y * 0.035 + 0.2));
     float grime = wall * smoothstep(0.95, 0.0, hg + (ns - 0.5) * 1.3) * 0.62 * step(-0.6, hg) * max(uWetter, 0.1), run = wall * smoothstep(0.52, 0.78, st) * 0.34 * (1.0 - sMetal) * uWetter;
     vec3 dirtC = vec3(0.105, 0.086, 0.062);
     diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - run), dirtC * (0.7 + 0.6 * ns), grime);
@@ -545,7 +557,7 @@ ${mode === 'terrain' ? `
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = sMetal;')
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(sNw, 0.0)).xyz);');
   };
-  material.customProgramCacheKey = () => 'surf13-' + mode;
+  material.customProgramCacheKey = () => 'surf16-' + mode;
   material.needsUpdate = true;
   return material;
 }

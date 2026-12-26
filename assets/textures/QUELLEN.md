@@ -22,3 +22,7 @@ Je Oberfläche: Farbe (`_diff`), Normal-Map im OpenGL-Format (`_nor`) und Rauhei
 | asphalt | asphalt_02 | https://polyhaven.com/a/asphalt_02 |
 | forest | forest_ground_04 | https://polyhaven.com/a/forest_ground_04 |
 | gunwood | wood_table_worn | https://polyhaven.com/a/wood_table_worn |
+
+## Selbst gerechnet
+
+`kies`, `erde`, `wald`, `wiese`, `schutt` und `fels` stammen aus `tools/blender/boden.py`: Jeder Stein, jede Nadel, jedes Blatt und jeder Halm ist einzeln in ein Höhenfeld gelegt, Farbe, Normale und Rauheit kommen aus demselben Feld. Neu rechnen: `bash tools/blender/rechne.sh boden.py kies assets/textures`.

@@ -436,7 +436,7 @@ export class Effects {
     const T = G.terrain, t = T && Math.abs(T.heightAt(x, z) - y) < 0.3 ? T.normalAt(x, z) : { x: 0, y: 1, z: 0 }, g = tuch(x, G.world ? G.world.groundHeight(x, z, y + 0.4, 0) : y, z, size, size, Math.random() * 6, Math.min(40, Math.max(8, Math.round(size / 0.4))), 0.022, t, 0.16);
     if (!this.brandMat) { this.brandMat = new THREE.MeshBasicMaterial({ map: TEX.scorch, transparent: true, opacity: 0.74, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); this.brandMat.onBeforeCompile = (sh) => { sh.vertexShader = 'attribute float halt; varying float vHalt;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvHalt = halt;'); sh.fragmentShader = 'varying float vHalt;\n' + sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= smoothstep(0.5, 0.95, vHalt);'); }; this.brandMat.customProgramCacheKey = () => 'brandfleck'; }
     const m = new THREE.Mesh(g, this.brandMat); m.position.set(x, g.userData.y, z);
-    this.scene.add(m); this.scorch.push(m);
+    this.scene.add(m); this.scorch.push(m); if (G.grass) G.grass.verbrannt(x, z, size * 0.42);
     if (this.scorch.length > 20) { const o = this.scorch.shift(); this.scene.remove(o); o.geometry.dispose(); }
   }
 

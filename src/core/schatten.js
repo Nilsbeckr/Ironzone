@@ -68,6 +68,9 @@ tausch('lights_fragment_begin', '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direc
 		{
 			sonnenAnteil = min( sonnenSchatten( weltOrt, flaeche, zufall ), vorVerd.y );
 			if ( uSchZ.w > 0.5 ) { vec3 el = uSchER * ( cameraPosition + geometryPosition * mat3( viewMatrix ) ); sonnenAnteil = min( sonnenAnteil, schattenLage( el, uSchER * ( normalize( cross( dFdx( geometryPosition ), dFdy( geometryPosition ) ) ) * mat3( viewMatrix ) ), uSchE, ${EGO.toFixed(1)}, zufall, 0.006 ) ); }
+			#ifdef MIKRO
+			sonnenAnteil *= sMikro;   // feines Relief der Oberfläche (world/surface.js)
+			#endif
 		}
 	}`);
 
@@ -85,14 +88,14 @@ export function platzhalter(renderer) { binde(renderer, feld(renderer, 1, 1, tru
 
 export class Schatten {
   constructor(renderer) {
-    this.r = renderer; this.gl = renderer.getContext(); this.an = false; this.n = 0; this.nr = 0; this.faellig = []; this.neu = true; this.leib = null; this.egoAn = false; this.bereich = 1; this.wolke = { x: 0, y: 0, k: 0, c: 0.5 };
+    this.r = renderer; this.gl = renderer.getContext(); this.an = false; this.n = 0; this.nr = 0; this.faellig = []; this.neu = true; this.leib = null; this.halme = null; this.egoAn = false; this.bereich = 1; this.wolke = { x: 0, y: 0, k: 0, c: 0.5 };
     this._felder(1, 1, 1);   // Platzhalter: Schattentexturen müssen immer gebunden sein, auch im Menü
     this.L = AUS.map((a, i) => this._licht(a, i)); this.LE = this._licht(0.6, EGO); this.LG = this._licht(40, GI); this.giAn = this.giNeu = false;
     const M = renderer.shadowMap, alt = M.render, ich = this;
     M.render = function (lichter, scene, camera) {
       if (ich.an && ich.faellig.length && (scene === ich.scene || scene === ich.egoScene)) {
         const w = M.needsUpdate, rest = [], ziel = renderer.getRenderTarget(); if (ich.bereich < 1) ich.gl.depthRange(0, 1);   // die Ego-Waffe wird in einen schmalen Tiefenbereich gezeichnet, ihre Schattenaufnahme braucht den ganzen
-        for (const l of ich.faellig) { if (l.scene !== scene) { rest.push(l); continue; } ich._lage(l.lage); if (l.alle) alleZeigen(true); const leib = l.lage === 0 ? ich.leib : null; if (leib) leib.visible = true;   // der eigene Körper ist unsichtbar, wirft aber Schatten (nur in der nächsten Stufe)
+        for (const l of ich.faellig) { if (l.scene !== scene) { rest.push(l); continue; } ich._lage(l.lage); if (l.alle) alleZeigen(true); const leib = l.lage === 0 ? ich.leib : null; if (leib) leib.visible = true; if (ich.halme) for (const m of ich.halme) m.castShadow = l.lage === 0;   // der eigene Körper ist unsichtbar, wirft aber Schatten (nur in der nächsten Stufe)
           M.needsUpdate = true; l.shadow.needsUpdate = true; alt.call(M, [l], scene, camera); if (l.alle) alleZeigen(false); if (leib) leib.visible = false; ich._kopie(l.lage); }
         ich.faellig = rest; M.needsUpdate = w; renderer.setRenderTarget(ziel); if (ich.bereich < 1) ich.gl.depthRange(0, ich.bereich);
       }

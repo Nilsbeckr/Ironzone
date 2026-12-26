@@ -44,9 +44,10 @@ export function wirft(x, y, z, r, unten) {
 
 // ------------------------------------------------------------------ BatchedMesh
 const EIMER = [12, 28, 60, Infinity].map((d) => ({ d2: d * d, L: [] }));
-/** o.fern(id) = grobe Form zu einer Form-Nummer (für Schatten ab o.fernAb m); o.klein(i) = Schattenweite des Stücks i in m (Infinity = immer); o.boden(x, z) = Bodenhöhe */
+/** b.nurSchatten[i] = 1: Stück i wirft Schatten, ist selbst aber nicht zu sehen (ferne Bäume, die als Bild gezeichnet werden, world/fernbaum.js).
+ *  o.fern(id) = grobe Form zu einer Form-Nummer (für Schatten ab o.fernAb m); o.klein(i) = Schattenweite des Stücks i in m (Infinity = immer); o.boden(x, z) = Bodenhöhe */
 export function schnell(b, o = {}) {
-  const N = b.maxInstanceCount, S = new Float32Array(N * 5), info = b._instanceInfo, geo = b._geometryInfo;
+  const N = b.maxInstanceCount, nur = (b.nurSchatten = new Uint8Array(N)), S = new Float32Array(N * 5), info = b._instanceInfo, geo = b._geometryInfo;
   const kugel = (i) => { b.getMatrixAt(i, _M); b.getBoundingSphereAt(info[i].geometryIndex, _S).applyMatrix4(_M); S[i * 5] = _S.center.x; S[i * 5 + 1] = _S.center.y; S[i * 5 + 2] = _S.center.z; S[i * 5 + 3] = _S.radius; };
   const sm = b.setMatrixAt, sg = b.setGeometryIdAt; b.setMatrixAt = function (i, m) { sm.call(this, i, m); kugel(i); return this; }; b.setGeometryIdAt = function (i, g) { sg.call(this, i, g); kugel(i); return this; };
   for (let i = 0; i < info.length; i++) { kugel(i); S[i * 5 + 4] = (o.boden ? o.boden(S[i * 5], S[i * 5 + 2]) : S[i * 5 + 1] - S[i * 5 + 3]) - 7; }
@@ -58,7 +59,7 @@ export function schnell(b, o = {}) {
     const kx = schatten ? C[0] : camera.matrixWorld.elements[12], ky = schatten ? C[1] : camera.matrixWorld.elements[13], kz = schatten ? C[2] : camera.matrixWorld.elements[14];
     if (!schatten) for (const e of EIMER) e.L.length = 0;
     aussen: for (let i = 0, l = info.length; i < l; i++) {
-      const I = info[i]; if (!I.visible || !I.active) continue; const q = i * 5, x = S[q], y = S[q + 1], z = S[q + 2], r = S[q + 3];
+      const I = info[i]; if (!I.visible || !I.active || (!schatten && nur[i])) continue; const q = i * 5, x = S[q], y = S[q + 1], z = S[q + 2], r = S[q + 3];
       for (let e = 0; e < 24; e += 4) if (ebenen[e] * x + ebenen[e + 1] * y + ebenen[e + 2] * z + ebenen[e + 3] < -r) continue aussen;
       const dx = x - kx, dy = y - ky, dz = z - kz, d2 = dx * dx + dy * dy + dz * dz;
       if (schatten) {
