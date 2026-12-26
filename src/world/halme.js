@@ -85,7 +85,7 @@ function horste() {
   const t = new THREE.DataTexture(D, n, n, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; return t;
 }
 
-const _f = new THREE.Frustum(), _m = new THREE.Matrix4(), _b = new THREE.Box3(), _v = new THREE.Vector2();
+const _f = new THREE.Frustum(), _m = new THREE.Matrix4(), _b = new THREE.Box3();
 
 export class Halme {
   /** regel(x, z, o): schreibt nach o { h, hoch, dicht, trocken, lum } */
@@ -93,7 +93,7 @@ export class Halme {
     const st = this.st = STUFEN[q]; this.an = !!st; if (!st) return; this.regel = regel; this.scene = scene;
     const tex = (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.unpackAlignment = 1; t.needsUpdate = true; return t; };
     this.H = tex(new THREE.DataTexture(new Float32Array(NT * NT), NT, NT, THREE.RedFormat, THREE.FloatType)); this.W = tex(new THREE.DataTexture(new Uint8Array(NT * NT * 4), NT, NT, THREE.RGBAFormat)); this.W.minFilter = this.W.magFilter = THREE.LinearFilter;
-    this.kH = new THREE.DataTexture(new Float32Array(JE * JE), JE, JE, THREE.RedFormat, THREE.FloatType); this.kW = new THREE.DataTexture(new Uint8Array(JE * JE * 4), JE, JE, THREE.RGBAFormat); this.kH.unpackAlignment = this.kW.unpackAlignment = 1;
+    this.kH = new Float32Array(JE * JE); this.kW = new Uint8Array(JE * JE * 4);
     HALM.uHoehe.value = this.H; HALM.uWuchs.value = this.W; HALM.uHorst.value = horste(); HALM.uHalm.value.set(st.n, st.voll, st.weit, 0.001);
     this.slot = Array.from({ length: NB * NB }, () => ({ i: 1e9, j: 1e9, lo: 0, hi: 0, w: 0 })); this.o = { h: 0, hoch: 0, dicht: 0, trocken: 0, lum: 0 };
     // Reihenfolge der Blöcke rund um die Kamera: nahe zuerst
@@ -123,15 +123,17 @@ ${DURCHLICHT('vec3( 1.25, 1.2, 0.42 )', '0.55', '0.7', '0.45')}
 
   /** einen Block der Karte neu berechnen und hochladen */
   _rechne(bi, bj) {
-    const s = this.slot[(bj & (NB - 1)) * NB + (bi & (NB - 1))], o = this.o, H = this.kH.image.data, W = this.kW.image.data; let lo = 1e9, hi = -1e9, w = 0;
+    const s = this.slot[(bj & (NB - 1)) * NB + (bi & (NB - 1))], o = this.o, H = this.kH, W = this.kW; let lo = 1e9, hi = -1e9, w = 0;
     for (let j = 0; j < JE; j++) for (let i = 0; i < JE; i++) {
       const x = bi * BLOCK + (i + 0.5) * C, z = bj * BLOCK + (j + 0.5) * C, k = j * JE + i; o.hoch = o.dicht = o.trocken = 0; o.lum = 0.15; this.regel(x, z, o);
       for (const b of this.brand) { const d = Math.hypot(b[0] - x, b[1] - z) / b[2]; if (d < 1) { o.hoch *= d < 0.55 ? 0 : (d - 0.55) / 0.45; o.trocken = 1; } }
       H[k] = o.h; W[k * 4] = Math.min(255, o.hoch / 1.2 * 255); W[k * 4 + 1] = Math.min(1, o.dicht) * 255; W[k * 4 + 2] = Math.min(1, o.trocken) * 255; W[k * 4 + 3] = Math.min(255, o.lum * 510);
       if (o.h < lo) lo = o.h; if (o.h > hi) hi = o.h; if (o.hoch * Math.min(1, o.dicht * 9) > w) w = o.hoch;
     }
-    s.i = bi; s.j = bj; s.lo = lo; s.hi = hi; s.w = w; this.kH.needsUpdate = this.kW.needsUpdate = true; _v.set((bi & (NB - 1)) * JE, (bj & (NB - 1)) * JE);
-    const r = G.renderer; r.copyTextureToTexture(this.kH, this.H, null, _v); r.copyTextureToTexture(this.kW, this.W, null, _v);
+    s.i = bi; s.j = bj; s.lo = lo; s.hi = hi; s.w = w;
+    // unmittelbar hochladen: renderer.copyTextureToTexture fragt je Aufruf fünf Einstellungen der Grafikkarte ab und wartet jedes Mal auf sie
+    const r = G.renderer, gl = r.getContext(), x = (bi & (NB - 1)) * JE, y = (bj & (NB - 1)) * JE, t = (T, f, a, d) => { r.state.bindTexture(gl.TEXTURE_2D, r.properties.get(T).__webglTexture); gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, JE, JE, f, a, d); };
+    r.state.activeTexture(gl.TEXTURE0); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); t(this.H, gl.RED, gl.FLOAT, H); t(this.W, gl.RGBA, gl.UNSIGNED_BYTE, W);
   }
   /** Feuer und Sprengungen: hier wächst nichts mehr */
   verbrannt(x, z, r) { if (!this.an) return; this.brand.push([x, z, r]); if (this.brand.length > 60) this.brand.shift(); for (const s of this.slot) if (s.i < 1e8 && Math.hypot((s.i + 0.5) * BLOCK - x, (s.j + 0.5) * BLOCK - z) < r + 1.5) s.i = 1e9; }

@@ -82,7 +82,7 @@ const FAHNE = { value: new THREE.Vector2() };   // Zeit, Windstärke 0…1
 /** Fahnentuch: grobes Gewebe, doppelt genähter Saum, Hohlsaum am Mast, breiter Streifen mit Ring, Flecken und Knicke. Grau gezeichnet, die Farbe gibt das Team */
 let TUCH = null;
 function tuchbild() {
-  if (TUCH) return TUCH; const W = 512, H = 320, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'), g = (v) => `rgb(${v},${v},${v})`;
+  if (TUCH) return TUCH; const W = 512, H = 320, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }), g = (v) => `rgb(${v},${v},${v})`;
   x.fillStyle = g(208); x.fillRect(0, 0, W, H); x.fillStyle = g(74); x.fillRect(0, H * 0.36, W, H * 0.28); x.fillStyle = g(208); x.beginPath(); x.arc(W * 0.4, H / 2, H * 0.25, 0, 7); x.fill(); x.lineWidth = H * 0.05; x.strokeStyle = g(74); x.beginPath(); x.arc(W * 0.4, H / 2, H * 0.185, 0, 7); x.stroke();
   x.fillStyle = g(74); for (let k = 0; k < 3; k++) { x.beginPath(); const y = H * (0.44 + k * 0.055), m = W * 0.4, b = H * 0.085, s = H * 0.036; x.moveTo(m - b, y + s); x.lineTo(m, y - s * 0.4); x.lineTo(m + b, y + s); x.lineTo(m + b, y + s * 2); x.lineTo(m, y + s * 0.6); x.lineTo(m - b, y + s * 2); x.fill(); }   // drei Winkel im Ring
   const R = makeRng(77); for (let i = 0; i < 26; i++) { const r = 20 + R() * 90, a = R() * W, b = R() * H, q = x.createRadialGradient(a, b, 0, a, b, r), v = R() < 0.6 ? '70,58,40' : '255,250,240'; q.addColorStop(0, `rgba(${v},${0.05 + R() * 0.09})`); q.addColorStop(1, `rgba(${v},0)`); x.fillStyle = q; x.fillRect(0, 0, W, H); }
