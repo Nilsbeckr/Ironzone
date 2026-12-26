@@ -9,7 +9,7 @@ import { G } from '../core/context.js';
 import { SURF, surfFor, applySurface } from './surface.js';
 import { Flora } from './flora.js';
 import { GAS } from './gas.js';
-import { satteldach, giebelwand } from './haus.js';
+import { satteldach, giebelwand, pultdach } from './haus.js';
 import { weld } from '../core/weld.js';
 import { AUFBAUTEN } from './aufbauten.js';
 import { GROSSBAUTEN } from './grossbauten.js';
@@ -19,10 +19,12 @@ import { hochstand } from './anlagen.js';
 const CHUNK = 48;
 const lageM = (x, y, z, yaw = 0, s = 1) => new THREE.Matrix4().makeRotationY(yaw).scale(new THREE.Vector3(s, s, s)).setPosition(x, y, z);
 
+/** Höhe einer Lage Sandsäcke (m) */
+const SACKHOCH = 0.125;
 /** vereinfachte Form eines Sandsacks für Treffer (geteilt) */
 let BAGS = null;
 function bagShape() {
-  if (!BAGS) { const g = new THREE.SphereGeometry(1, 10, 6), p = g.attributes.position, f = (v, e) => Math.sign(v) * Math.abs(v) ** e; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = Math.hypot(x, z) || 1e-6, rr = f(r, 0.42); p.setXYZ(i, f(x / r, 0.55) * rr * 0.32, 0.125 + f(y, 0.72) * 0.137, f(z / r, 0.55) * rr * 0.218); } BAGS = meshShape(g); g.dispose(); }
+  if (!BAGS) { const g = new THREE.SphereGeometry(1, 10, 6), p = g.attributes.position, f = (v, e) => Math.sign(v) * Math.abs(v) ** e; for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = Math.hypot(x, z) || 1e-6, rr = f(r, 0.42); p.setXYZ(i, f(x / r, 0.55) * rr * 0.33, SACKHOCH / 2 + f(y, 0.6) * 0.068, f(z / r, 0.55) * rr * 0.19); } BAGS = meshShape(g); g.dispose(); }
   return BAGS;
 }
 
@@ -93,7 +95,7 @@ export class Builder {
   box(x, y, z, sx, sy, sz, yaw, color, mat = MAT.concrete, opts = {}) {
     const bg = boxGeom(sx, sy, sz); if (opts.off) bg.translate(opts.off[0], opts.off[1], opts.off[2] || 0); if (opts.roll) bg.rotateZ(opts.roll);   // off/roll: nur Darstellung (z. B. Mühlenflügel)
     this.add(this._place(bg, x, y, z, yaw), color, opts.jitter ?? 0.035, opts.shadow !== false, faser(opts.surf ?? surfFor(mat, color), sx, sy, sz, 0.3), yaw);
-    if (opts.collide !== false) { const col = this.world.addBox(x, y, z, sx, sy, sz, yaw, mat, opts); if (col) { col.surf = opts.surf ?? surfFor(mat, color); col.genau = !opts.unsichtbar; } return col; }   // surf: Putz oder Ziegel sichtbar (Staubfarbe beim Einschlag)
+    if (opts.collide !== false) { const col = this.world.addBox(x, y, z, sx, sy, sz, yaw, mat, opts); if (col) { col.surf = opts.surf ?? surfFor(mat, color); col.genau = !opts.unsichtbar; col.farbe = color; } return col; }   // surf: Putz oder Ziegel sichtbar (Staubfarbe beim Einschlag)
     return null;
   }
 
@@ -233,7 +235,7 @@ export class Builder {
           const a = s0 + len * i / n, b = s0 + len * (i + 1) / n, ya = y0 + (y1 - y0) * j / rows, yb = y0 + (y1 - y0) * (j + 1) / rows, mid = (a + b) / 2;
           const [lx, lz, sx, sz] = axis === 'x' ? [mid, c, b - a, t] : [c, mid, t, b - a];
           const [wx, wz] = f.p(lx, lz), wy = f.y0 + ya;
-          const col = this.world.addBox(wx, wy, wz, sx, yb - ya, sz, f.yaw, mat); if (col) { col.surf = this.wandSurf ?? surfFor(mat, color); col.genau = true; }
+          const col = this.world.addBox(wx, wy, wz, sx, yb - ya, sz, f.yaw, mat); if (col) { col.surf = this.wandSurf ?? surfFor(mat, color); col.genau = true; col.farbe = color; }
           const tint = new THREE.Color(color).multiplyScalar(this.wandSurf === undefined ? 0.93 + this.rng() * 0.1 : 1).getHex();
           const o = G.destruct.add('wall', wx, wy, wz, sx, yb - ya, sz, f.yaw, tint, HP * (b - a) * (yb - ya), [col], { mat, hp0: HP * (b - a) * (yb - ya), surf: this.wandSurf ?? surfFor(mat, color) });
           paneele.push([o, a, b, ya, yb]); if (below) { below.above = o; o.below = below; }
@@ -413,7 +415,7 @@ export class Builder {
       if (mat === MAT.adobe) { const n = Math.floor(w / 0.85); for (let i = 0; i < n; i++) { const lx = (i + 0.5) / n * w - w / 2, g = new THREE.CylinderGeometry(0.075, 0.08, d + 1.0 + zf(20 + i) * 0.14, 8); g.rotateX(Math.PI / 2); const [gx, gz] = f.p(lx, 0); this.add(this._place(g, gx, y0 + H - 0.14, gz, yaw), 0x6b4e34, 0.05, true, SURF.bark, yaw); } }
       else if (Math.min(w, d) > 4.5) for (let i = 0; i < (w * d > 90 ? 3 : 1); i++) if (zf(9 + i) < 0.75) { const [kx, kz] = f.p((zf(30 + i) - 0.5) * (w - 3), (zf(40 + i) - 0.5) * (d - 3)), ky = y0 + H + 0.3; this.requisite('klima', kx, kz, yaw + (zf(50 + i) < 0.5 ? 0 : Math.PI / 2), null, ky); }
     } else {
-      f.box(0, H, 0, w + 0.2, 0.15, d + 0.2, 0x6d5a45, MAT.wood, { jitter: 0.02 }); if (mat !== MAT.wood) f.box(0, H - 0.012, 0, w - 2 * t, 0.012, d - 2 * t, 0xf2eee4, MAT.brick, { collide: false, shadow: false, surf: -1 });
+      f.box(0, H, 0, w + 0.2, 0.15, d + 0.2, 0x6d5a45, MAT.wood, { jitter: 0.02 }); if (mat !== MAT.wood) f.box(0, H - 0.012, 0, w - 2 * t, 0.012, d - 2 * t, 0xf2eee4, MAT.brick, { collide: false, shadow: false, surf: SURF.anstrich });
       const ridge = o.ridge ?? Math.min(w, d) * 0.38;
       const alongZ = d >= w;
       const span = alongZ ? w : d, len = (alongZ ? d : w) + 0.7;
@@ -454,7 +456,7 @@ export class Builder {
     const D0 = 2.88, D1 = OG + 0.12, n = 14, tritt = 0.245, st = (D1 - 0.133) / n, B = 0.98, xw = w / 2 - t, xi = xw - B, dz = zf(14) < 0.5 ? 1 : -1, za = dz * (d / 2 - t - 0.92), ze = za - dz * n * tritt, zl = za + dz * 0.1, W = { surf: SURF.planks, jitter: 0.04 }, dunkel = new THREE.Color(holz).multiplyScalar(0.72).getHex();
     const box = (x0, x1, y0, y1, z0, z1, c, o) => f.box((x0 + x1) / 2, Math.min(y0, y1), (z0 + z1) / 2, Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0), c, MAT.wood, o), nur = { ...W, collide: false };
     // Decke: große Fläche, dazu die Streifen vor und hinter dem Treppenloch; unten verputzt, darunter Balken
-    for (const [x0, x1, z0, z1] of [[-tr * xw, tr * xi, -d / 2 + t, d / 2 - t], [tr * xi, tr * xw, dz * (d / 2 - t), zl], [tr * xi, tr * xw, ze, -dz * (d / 2 - t)]]) { box(x0, x1, D0 + 0.014, D1, z0, z1, holz, W); f.box((x0 + x1) / 2, D0, (z0 + z1) / 2, Math.abs(x1 - x0), 0.014, Math.abs(z1 - z0), mat === MAT.adobe ? 0x8f93a0 : 0xf2eee4, MAT.wood, { collide: false, shadow: false, surf: mat === MAT.adobe ? SURF.planks : -1 }); }
+    for (const [x0, x1, z0, z1] of [[-tr * xw, tr * xi, -d / 2 + t, d / 2 - t], [tr * xi, tr * xw, dz * (d / 2 - t), zl], [tr * xi, tr * xw, ze, -dz * (d / 2 - t)]]) { box(x0, x1, D0 + 0.014, D1, z0, z1, holz, W); f.box((x0 + x1) / 2, D0, (z0 + z1) / 2, Math.abs(x1 - x0), 0.014, Math.abs(z1 - z0), mat === MAT.adobe ? 0x8f93a0 : 0xf2eee4, MAT.wood, { collide: false, shadow: false, surf: mat === MAT.adobe ? SURF.planks : SURF.anstrich }); }
     { const m = Math.max(3, Math.round(d / 1.25)); for (let i = 0; i < m; i++) { const z = -d / 2 + t + (i + 0.5) * (d - 2 * t) / m; box(-tr * xw, tr * xi, D0 - 0.13, D0, z - 0.06, z + 0.06, dunkel, { ...nur, shadow: false }); } }
     // Treppe: Setz- und Trittstufen, Wange, Handlauf mit Stäben
     for (let i = 0; i < n; i++) { const z0 = za - dz * i * tritt, z1 = z0 - dz * tritt, y = 0.133 + (i + 1) * st; box(tr * xi, tr * xw, 0.12, y - 0.035, z0 - dz * 0.025, z1 - dz * 0.025, 0xcfc6b4, { ...W, surf: SURF.paint }); if (i < n - 1) box(tr * (xi - 0.03), tr * xw, y - 0.035, y, z0 + dz * 0.012, z1, holz, W); }
@@ -474,37 +476,34 @@ export class Builder {
     return { unten: [q(tr * (xi - 0.12), tr * xw, dz * d / 2, ze - dz * 0.05), q(tr * (xi - 0.9), tr * xw, dz * d / 2, za)], oben: [q(tr * (xi - 0.12), tr * xw, dz * (d / 2 - t - 0.9), -dz * d / 2), q(tr * (xi - 0.9), tr * xw, ze + dz * 0.1, -dz * d / 2)] };
   }
 
-  /** kleines Pultdach über der Haustür: Bohlen auf zwei Streben */
+  /** kleines Ziegeldach über der Haustür auf zwei Streben (haus.js) */
   _vordach(f, x, z, farbe) {
-    const g = new THREE.BoxGeometry(1.75, 0.05, 1.0), holz = 0x5a4430; g.rotateX(0.38); const [wx, wz] = f.p(x, z + 0.47); this.add(this._place(g, wx, f.y0 + 2.72, wz, f.yaw), new THREE.Color(farbe).lerp(new THREE.Color(0x6a5a4c), 0.35).getHex(), 0.03, true, SURF.roof, f.yaw);
-    for (const s of [-1, 1]) { const o = { collide: false, surf: SURF.planks }; f.box(x + s * 0.72, 2.1, z + 0.04, 0.09, 0.72, 0.08, holz, MAT.wood, o); const h = new THREE.BoxGeometry(0.07, 0.08, 0.92); h.rotateX(-0.62); const [a, b] = f.p(x + s * 0.72, z + 0.42); this.add(this._place(h, a, f.y0 + 2.36, b, f.yaw), holz, 0.03, true, SURF.planks, f.yaw); }
-    f.box(x, 2.5, z + 0.86, 1.7, 0.08, 0.08, holz, MAT.wood, { collide: false, surf: SURF.planks });
+    const [wx, wz] = f.p(x, z), seed = 1 + Math.floor(Math.abs(Math.sin(wx * 3.7 + wz)) * 3); this.req.add(pultdach(`vordach:${farbe}:${seed}`, { len: 1.8, tief: 0.98, neig: 0.42, farbe, seed, streben: true }), lageM(wx, f.y0 + 2.5, wz, f.yaw));
   }
 
   sandbags(x, z, len, yaw, h = 1.0) {
     if (this.imHaus(x, z)) return false;
     { const c = Math.cos(yaw), sn = Math.sin(yaw); if (this._blockedSpans(x - c * len / 2, z + sn * len / 2, x + c * len / 2, z - sn * len / 2, 0.3).length) return false; }
     const y = this.ground(x, z) - 0.05;
-    const rows = Math.round(h / 0.25);
-    const f = this.frame(x, z, yaw, y), S = [];
+    const RH = SACKHOCH, rows = Math.round(h / RH), f = this.frame(x, z, yaw, y), S = [], n = Math.max(1, Math.round(len / 0.62)), w = len / n, T = this.terrain;
+    // Läuferverband: jede zweite Lage um einen halben Sack versetzt, die Lücken an den Enden füllt ein quer gelegter Sack. Am Hang folgt die Mauer dem Boden
     for (let r = 0; r < rows; r++) {
-      const n = Math.max(1, Math.round(len / 0.62));
-      for (let i = 0; i < n; i++) {
-        const lx = -len / 2 + (i + 0.5 + (r % 2) * 0.5) * (len / n);
-        if (lx > len / 2) continue;
-        const [wx, wz] = f.p(lx, 0);
-        const by = yaw + (this.rng() - 0.5) * 0.16, u = this.rng(), v = this.rng();
-        const col = this.world.addMesh(bagShape(), MAT.dirt, { tag: 'sandbag' }, { x: wx, y: y + r * 0.25, z: wz, rot: by });
-        const rq = this.req.add('sack' + Math.floor(u * 3), lageM(wx, y + r * 0.25 - 0.012 + (u * 7 % 1) * 0.018, wz, by + (v < 0.5 ? Math.PI : 0), 1.03 + (v * 5 % 1) * 0.06), [0x857a60, 0x8f8367, 0x7a7058, 0x978a70, 0x8a8270][Math.floor(u * 25) % 5]);   // ausgeblichene Jute, jeder Sack etwas anders
-        S.push({ r: rq, col, lx, reihe: r, x: wx, y: y + r * 0.25, z: wz, rot: by });
+      const L = []; if (r % 2 && n > 1) { L.push([-len / 2 + 0.15, 1]); for (let i = 0; i < n - 1; i++) L.push([-len / 2 + (i + 1) * w, 0]); L.push([len / 2 - 0.15, 1]); } else for (let i = 0; i < n; i++) L.push([-len / 2 + (i + 0.5) * w, 0]);
+      for (const [lx, quer] of L) {
+        const u = this.rng(), v = this.rng(), k = this.rng(), oben = r === rows - 1; if (oben && k < 0.07 && n > 2) continue;   // hier und da fehlt oben einer
+        const [wx, wz] = f.p(lx, (k - 0.5) * 0.03 * (1 + r * 0.25)), by = yaw + (quer ? Math.PI / 2 : 0) + (this.rng() - 0.5) * (oben ? 0.24 : 0.10), yy = y + r * RH;
+        const col = this.world.addMesh(bagShape(), MAT.dirt, { tag: 'sandbag' }, { x: wx, y: yy, z: wz, rot: by }), q = by + (v < 0.5 ? Math.PI : 0), s = 1.0 + (v * 5 % 1) * 0.04;
+        const m = new THREE.Matrix4().makeRotationY(q).scale(new THREE.Vector3(quer ? 0.9 : s * w / 0.62, 1.02, quer ? 0.86 : s)).setPosition(wx, yy, wz);
+        const rq = this.req.add(oben ? 'oben' + Math.floor(u * 2) : 'sand' + Math.floor(u * 4), m, [0x8d836c, 0x978c73, 0x82785f, 0x9f947c, 0x8a8370, 0x7b7460][Math.floor(u * 36) % 6]);   // ausgeblichene Jute, jeder Sack etwas anders
+        S.push({ r: rq, col, lx, reihe: r, x: wx, y: yy, z: wz, rot: by });
       }
     }
-    const box = this.world.addBox(x, y, z, len, rows * 0.25, 0.45, yaw, MAT.dirt, { tag: 'sandbag', bullet: false }), deck = { x, z, r: len / 2, h: rows * 0.25, wall: true, yaw };
-    this.coverSpots.push(deck); G.bewegt?.sandsaecke({ S, box, deck, x, y, z, len, yaw, h: rows * 0.25, form: bagShape() });
+    const box = this.world.addBox(x, y, z, len, rows * RH, 0.42, yaw, MAT.dirt, { tag: 'sandbag', bullet: false }), deck = { x, z, r: len / 2, h: rows * RH, wall: true, yaw };
+    this.coverSpots.push(deck); G.bewegt?.sandsaecke({ S, box, deck, x, y, z, len, yaw, h: rows * RH, rh: RH, form: bagShape() });
   }
 
   container(x, z, yaw, color, stack = 1, y0) {
-    { const c = new THREE.Color(color), g = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; color = c.lerp(new THREE.Color(g, g, g), 0.3).multiplyScalar(0.92).getHex(); }   // ausgeblichener Schiffslack
+    { const c = new THREE.Color(color), g = c.r * 0.3 + c.g * 0.59 + c.b * 0.11; color = c.lerp(new THREE.Color(g, g, g), 0.16).multiplyScalar(0.66).getHex(); }   // Schiffslack (das Ausbleichen macht der Oberflächen-Shader)
     if (this.doorBlocked(x, z, 3.1)) return false;
     const base = y0 ?? this.ground(x, z) - 0.05;
     for (let s = 0; s < stack; s++) {

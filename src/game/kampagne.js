@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { Input } from '../core/input.js';
+import { durchLinse } from '../core/geteilt.js';
 import { clamp, rand, angleDiff } from '../core/utils.js';
 import { Soldier } from '../actors/soldier.js';
 import { Geisel } from '../actors/geisel.js';
@@ -337,7 +338,7 @@ export class Mission {
     // Marken im Bild
     const O = this.orte = this._orte(Z), cam = G.camera; E.marker.classList.remove('hidden'); while (this.mk.length < O.length) { const d = document.createElement('div'); d.innerHTML = '<i></i><span></span>'; E.marker.appendChild(d); this.mk.push(d); }
     this.mk.forEach((d, k) => {
-      const o = O[k]; if (!o) { d.style.display = 'none'; return; } _a.set(o[0], o[1], o[2]); const e = Math.hypot(o[0] - cam.position.x, o[2] - cam.position.z); _a.project(cam); let x = _a.x, y = _a.y; const hinten = _a.z > 1; if (hinten) { x = -x; y = -1; }
+      const o = O[k]; if (!o) { d.style.display = 'none'; return; } _a.set(o[0], o[1], o[2]); const e = Math.hypot(o[0] - cam.position.x, o[2] - cam.position.z); _a.project(cam); let [x, y] = durchLinse(_a.x, _a.y); const hinten = _a.z > 1; if (hinten) { x = -x; y = -1; }
       const raus = hinten || Math.abs(x) > 0.93 || Math.abs(y) > 0.86; d.style.display = ''; d.className = (o[3] || '') + (raus ? ' rand' : ''); d.style.left = `${clamp(x, -0.93, 0.93) * 50 + 50}%`; d.style.top = `${50 - clamp(y, -0.7, 0.8) * 50}%`;
       d.style.opacity = G.player.s.adsT > 0.5 ? 0.4 : e < 4 ? 0.35 : 1; d.lastChild.textContent = e > 6 ? `${Math.round(e)} m` : '';
     });

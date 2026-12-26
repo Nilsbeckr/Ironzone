@@ -8,6 +8,7 @@ import { angleDiff, clamp, lerp, rand, makeRng } from '../core/utils.js';
 import { raySphere, rayCapsule } from '../combat/ballistics.js';
 import { woundProfile } from './wounds.js';
 import { exposure } from '../ai/vision.js';
+import { bewegt } from '../core/geteilt.js';
 const _see = new THREE.Vector3();
 
 // Großes Monster: ausgezehrter, gut 3 m langer Leib auf sechs langen Beinen mit Knochenspitzen, zwei Fangarme mit Pranken und langen Krallen,
@@ -123,7 +124,7 @@ export class Monster {
       mesh(Gm.oberarm, HA, up); mesh(Gm.unterarm, HA, fo); const cl = mesh(Gm.pranke, HA, fo); mesh(Gm.krallen, NA, cl); cl.position.y = -0.8; cl.rotation.y = s * 0.3;
       this.arms.push({ s, sh, up, fo, cl, el: new THREE.Vector3(), hand: new THREE.Vector3(), shW: new THREE.Vector3() });
     }
-    root.visible = false; G.scene.add(root);
+    bewegt(root); root.visible = false; G.scene.add(root);
   }
 
   spawn(x, z, yaw, hp = 1300) {
@@ -215,7 +216,7 @@ export class Monster {
     const bx = this.pos.x, bz = this.pos.z;
     this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt;
     G.world.pushOut(this.pos, 0.6, 2.0, 0.6);
-    if (dt > 0) { this.vel.x = (this.pos.x - bx) / dt; this.vel.z = (this.pos.z - bz) / dt; }
+    if (dt > 0) { const v0 = Math.hypot(this.vel.x, this.vel.z), x = (this.pos.x - bx) / dt, z = (this.pos.z - bz) / dt, l = Math.hypot(x, z), k = l > v0 ? v0 / (l || 1) : 1; this.vel.x = x * k; this.vel.z = z * k; }   // aus einem Hindernis geschoben werden gibt keinen Schwung
     const B = G.map.bounds; this.pos.x = clamp(this.pos.x, B.minX, B.maxX); this.pos.z = clamp(this.pos.z, B.minZ, B.maxZ);
     this.pos.y = G.world.groundHeight(this.pos.x, this.pos.z, this.pos.y + 1.2);
     // Spieler wegschieben (der Körper ist groß)

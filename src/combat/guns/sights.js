@@ -53,6 +53,8 @@ export function reticleMesh() {
   return m;
 }
 
+/** Helligkeit der Spiegelungen in allen Visiergläsern: im Dunkeln spiegelt sich nichts */
+export const GLASLICHT = new THREE.Color(1, 1, 1);
 /** Vergütetes Glas: in der Mitte klar, zum Rand hin leicht bläulich-violett gespiegelt, oben ein schwacher Lichtreflex */
 export function lensMaterial(tint = [150, 185, 255], rect = false) {
   const t = tex('lens' + tint.join() + rect, 128, (x, s) => {
@@ -69,5 +71,5 @@ export function lensMaterial(tint = [150, 185, 255], rect = false) {
     h.addColorStop(0, 'rgba(255,255,255,0.1)'); h.addColorStop(1, 'rgba(255,255,255,0)');
     x.fillStyle = h; x.beginPath(); x.arc(c, c, c * 0.95, Math.PI * 1.05, Math.PI * 1.6); x.arc(c, c, c * 0.72, Math.PI * 1.6, Math.PI * 1.05, true); x.fill();
   });
-  return new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, toneMapped: false }); m.color = GLASLICHT; return m;
 }

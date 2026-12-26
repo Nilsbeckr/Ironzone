@@ -138,8 +138,8 @@ export function buildProvinz(seed = 163) {
 
   return {
     id: 'provinz', name: 'Wüstenprovinz', wueste: true, size, points: L.orte, cover: b.coverSpots, builder: b, wege: L.wege(), viewDist: 190, seen: [{ y: TEICH.y, form: teichForm }], bruecken: [BR],
-    bounds: { minX: -H + 20, maxX: H - 20, minZ: -H + 20, maxZ: H - 20 }, zoneR: 392, zoneTime: 1.9, big: true, conceal: () => 0, umland: { baeume: 60, hoch: 26, arten: ['palm', 'dead', 'dead'] },
-    env: { sky: 0x7fb3e0, horizon: 0xf0dfc0, fog: 0xe6d5b6, fogNear: 80, fogFar: 520, sun: 0xffecc8, sunI: 2.9, hemiSky: 0xdce9f5, hemiGround: 0x9a7a52, hemiI: 1.15, sunDir: [0.610, 0.681, 0.406], skyImg: 'kloofendal_43d_clear', skyU: 0.5996, nass: 0, berge: 'wueste', snow: 0, skySpread: 0.25, skyGain: 1.25, mountains: 6, mountainH: 0.5, mountainD: 1.3 },
+    bounds: { minX: -H + 20, maxX: H - 20, minZ: -H + 20, maxZ: H - 20 }, zoneR: 392, zoneTime: 1.9, big: true, conceal: () => 0, umland: { baeume: 60, hoch: 26, arten: ['palm', 'dead', 'dead'], wald: 0, vorberge: 50 },
+    env: { sky: 0x7fb3e0, sicht: 4500, sonne: 30, horizon: 0xf0dfc0, fog: 0xe6d5b6, fogNear: 80, fogFar: 520, sun: 0xffecc8, sunI: 2.9, hemiSky: 0xdce9f5, hemiGround: 0x9a7a52, hemiI: 1.15, sunDir: [0.610, 0.681, 0.406], nass: 0, snow: 0, skySpread: 0.25, skyGain: 1.25, mountains: 6, mountainH: 0.5, mountainD: 1.3 },
     wind: { x: rng.range(-5, 5), z: rng.range(-5, 5) },
   };
 }

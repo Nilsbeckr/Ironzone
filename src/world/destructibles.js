@@ -25,7 +25,7 @@ function unitBox() { const g = paint(new THREE.BoxGeometry(1, 1, 1), 0xffffff, 0
 const KINDS = {
   crate: { geo: unitCrate, mat: () => new THREE.MeshStandardMaterial({ vertexColors: true }), debris: 'wood', shadow: true },
   table: { geo: unitBox, mat: () => new THREE.MeshStandardMaterial({ vertexColors: true }), debris: 'wood', shadow: true },
-  glass: { geo: unitBox, mat: () => glassMaterial({ color: 0x0d1716, opacity: 0.2, env: 1.4 }), debris: 'glass', shadow: false },
+  glass: { geo: unitBox, mat: () => glassMaterial({ color: 0x0d1716, opacity: 0.2, env: 1.4, spiegel: true }), debris: 'glass', shadow: false },
   wall: { geo: unitBox, mat: () => new THREE.MeshStandardMaterial({ vertexColors: true }), debris: 'wall', shadow: true },
 };
 
@@ -73,7 +73,7 @@ export class Destructibles {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 4));
     geo.computeBoundingSphere();
     // leicht grünliches Glas: fast klar, spiegelt aber kräftig (Fresnel über die Umgebungskarte)
-    const m = this.carGlass = new THREE.Mesh(geo, glassMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.02, env: 0.8 }));
+    const m = this.carGlass = new THREE.Mesh(geo, glassMaterial({ vertexColors: true, color: 0xffffff, roughness: 0.02, env: 0.8, spiegel: true }));
     m.renderOrder = 1; m.frustumCulled = false; scene.add(m);
     for (const o of list) o.mesh = m;
   }

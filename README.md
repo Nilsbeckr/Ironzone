@@ -279,7 +279,7 @@ Alle Waffen kommen **ohne Optik** – nur mit Kimme und Korn bzw. Klappvisieren,
 Jeder Aufsatz bringt sein Gewicht mit (Anschlagzeit, Bewegung, Rückstoß ändern sich). Bots tragen je Waffe eine von wenigen festen Ausstattungen, Scharfschützen fast immer ein Zielfernrohr; deren Modelle werden beim Laden gebaut, damit im Spiel nichts ruckelt.
 
 - **Durchschauen** (`combat/guns/sights.js`, `actors/viewmodel.js`): Das Absehen von Rotpunkt, Holo, Mikro- und Pistolen-Rotpunkt liegt wie beim echten Reflexvisier optisch im Unendlichen. Es zeigt immer in Visierrichtung, ist nur durch das Fenster zu sehen und wandert beim Schwanken nicht mit dem Gehäuse. Aus der Hüfte verschwindet es. Die Punkte leuchten über das Bloom, das Holo hat einen 65-MOA-Ring mit Mittelpunkt. Die Gläser sind vergütet (klar in der Mitte, leicht farbig zum Rand, schwacher Reflex). Beim Zielen rückt das Auge je nach Optik passend dicht heran.
-- **Zielfernrohr:** Das Okularbild entsteht jetzt im Nachbearbeitungs-Shader (`core/post.js`): Rohrrand mit Lichtkante, leichte Tonnenverzeichnung und Farbsaum zum Rand. Sitzt das Auge nicht genau hinter dem Okular (Schwanken, Rückstoß), wandert ein Schattenrand ins Bild. Schwanken und Schattenrand sind beim Blick durchs Zielfernrohr halb so stark wie aus Kimme und Korn. Bei niedrigster Qualitätsstufe bleibt die alte Maske.
+- **Zielfernrohr:** Das Okularbild entsteht im letzten Schritt der Bildkette (`core/bild.js`): Rohrrand mit Lichtkante, leichte Tonnenverzeichnung und Farbsaum zum Rand. Sitzt das Auge nicht genau hinter dem Okular (Schwanken, Rückstoß), wandert ein Schattenrand ins Bild. Schwanken und Schattenrand sind beim Blick durchs Zielfernrohr halb so stark wie aus Kimme und Korn. Bei niedrigster Qualitätsstufe bleibt die alte Maske.
 - **Visiermodelle überarbeitet:** Holo mit offener Haube aus Front- und Heckrahmen, querliegendem Batteriefach, Tastenfeld, Justierschrauben und Rändelmutter. Röhren-Rotpunkt mit echter Wandstärke (man blickt hindurch), Turmsattel, Helligkeitsschalter, Batteriefach, Ringmontage und aufgeklappter Gummikappe. Mikro-Rotpunkt und Pistolen-Rotpunkt mit Rändeln, Rastmarken, Tasten, LED-Sender und Befestigungsschrauben. Kompaktoptik mit schmalem Lichtleiter in einer Rinne mit Haltern. Linsen der Vergrößerungsoptiken sind gewölbt und mehrschichtvergütet (grün-violetter Schimmer).
 - **Laser-Licht-Modul:** Klemmplatte, angefastes Gehäuse mit Kühlrippen, Lampenkopf mit Rändelring, Hohlspiegel, LED und Schutzglas, zwei Laseröffnungen (rot und IR) mit Schutzlippe, Justierschrauben für Höhe und Seite, Wahlschalter, Wipptaster, Kabelanschluss und gelber Warnaufkleber.
 - **Klappvisiere (Kimme und Korn):** Hinten mit Schutzohren, erhabener Lochscheibe (Ghost-Ring), Rillen und Erleichterungsfenster; vorn mit Schutzohren, Rasttrommel und schlankem Kornpfosten.
@@ -375,16 +375,17 @@ Das Spiel zielt auf ein möglichst fotorealistisches Bild statt Low-Poly-Optik:
 - **Wasser**: spiegelt den Himmel, laufende Wellen, am Ufer flach und durchsichtig mit Schaumsaum, zur Tiefe dunkel.
 - **Ego-Ansicht**: Waffe und Arme werden vom Himmel der Karte beleuchtet und sind im Schatten von Häusern, Bäumen und Hängen dunkler.
 - **Waffenoberflächen** (`combat/guns/kit.js`, `gtex.js`): Holzteile tragen eine Foto-Holzmaserung mit Relief (Poly Haven, CC0). Metall und Kunststoff haben Gebrauchsspuren – fleckige Brünierung, Griff- und Ölspuren, feine Kratzer, an gefasten Kanten blankes Metall –, im Koordinatensystem der Waffe projiziert, sodass alle Modelle sie ohne eigene Texturkoordinaten bekommen.
-- **Nachbearbeitung** (`core/post.js`): Umgebungsverdeckung (GTAO), Bloom mit weicher Schwelle, filmische Abbildung (AgX) und Farbkorrektur in einem Durchgang, angepasste Schärfung, minimale Farbquerfehler zum Bildrand, Filmkorn, Vignette. An Wänden zusätzlich Schmutz und Regenspuren.
+- **Bildkette** (`core/bild.js`, gemeinsame Bausteine in `core/geteilt.js`): Die Szene wird je Bild um Bruchteile eines Bildpunkts versetzt gezeichnet und über mehrere Bilder zusammengesetzt (zeitliche Hochskalierung). Dadurch ist das fertige Bild feiner als das einzeln gezeichnete, Kanten und dünne Gitter flimmern nicht. Umgebungsverdeckung (GTAO) und Kontaktschatten kommen aus der Tiefe und dämpfen nur das indirekte Licht, nicht nachträglich das ganze Bild. Danach Bloom, automatische Blende (misst die Bildmitte stärker, nachts eng begrenzt), filmische Abbildung (AgX), Farbkorrektur und Schärfung (RCAS) in einem Durchgang.
+- **Sonnenschatten** (`core/schatten.js`): vier Stufen (13, 42, 135 und 420 m) in einem Texturstapel, Halbschatten werden mit dem Abstand zum Hindernis breiter, Wolken ziehen als Schatten über die Karte. Der eigene Körper und die Waffe werfen Schatten, die Waffe auch auf sich selbst.
 
 Einstellbar unter **Esc → Einstellungen → Grafikqualität**:
 
 | Stufe | Inhalt |
 |---|---|
 | Niedrig | ohne Nachbearbeitung, kein Gras |
-| Mittel | Bloom, Farbkorrektur, FXAA, Gras |
-| Hoch (Standard) | + Kantenglättung per SMAA, 3072er-Schatten, dichtere Wiese, Umgebungsverdeckung in halber Auflösung, 1024er-Texturen |
-| Ultra | + echte 4× Kantenglättung (MSAA), 4K-Schatten, Umgebungsverdeckung in voller Auflösung, volle Retina-Auflösung, dichteste Wiese |
+| Mittel | neue Bildkette mit niedriger interner Auflösung, 1024er-Schatten in drei Stufen, Gras |
+| Hoch (Standard) | + Umgebungsverdeckung, Kontaktschatten, 2048er-Schatten in vier Stufen, dichtere Wiese |
+| Ultra | + höhere interne Auflösung, mehr Abtastungen für Schatten und Verdeckung, dichteste Wiese |
 
 **Flüssiges Bild** (`main.js`):
 
@@ -423,7 +424,7 @@ Stahlregen/
 │   └── pruefen.sh            Schreibfehler in allen Modulen finden
 └── src/
     ├── main.js               Spielschleife, Menüs, Rendering
-    ├── core/                 Eingabe, Netze (netz.js), Bildkette (post.js), Klang (audio, sfx, knall, geraeusche)
+    ├── core/                 Eingabe, Netze (netz.js), Bildkette (bild.js, geteilt.js, schatten.js), Klang (audio, sfx, knall, geraeusche)
     ├── world/                Kollision, Gelände, Baukasten (builder, aufbauten, grossbauten, anlagen, leben, haus, modelle, moebel),
     │                         Oberflächen, Himmel, Pflanzen, Wasser, Zerstörung (mauerloch, baumfall, destructibles), Innenlicht (lichtraum), Stadt, Hubschrauber, Fallschirm
     │   └── maps/             eine Datei je Karte, gemeinsame Teile in common.js und gross.js

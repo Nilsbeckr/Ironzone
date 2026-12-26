@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Kit, mergeToVertexColors, vertexGunMaterial } from './kit.js';
+import { Kit, waffenNetz, vertexGunMaterial } from './kit.js';
+import { G } from '../../core/context.js';
 import { buildLMG, buildSniper, buildAMR, buildBullpup } from './long.js';
 import { buildRifle, buildDMR } from './ar.js';
 import { buildShotgun, buildPistol, buildRevolver, buildGrenade } from './others.js';
@@ -13,7 +14,6 @@ import { fitAttachments, magazin } from './attach.js';
 import { attKey } from '../attachments.js';
 import { stelleZweibein } from './rifles.js';
 import { bakeAO } from './bake.js';
-import { weld } from '../../core/weld.js';
 
 const BUILDERS = { rifle: buildRifle, dmr: buildDMR, lmg: buildLMG, sniper: buildSniper, smg: buildSMG, shotgun: buildShotgun, pistol: buildPistol, revolver: buildRevolver,
   ak: buildAK, bullpup: buildBullpup, battle: buildBattle, amr: buildAMR, heavypistol: buildHeavyPistol, autopistol: buildAutoPistol, modular: buildModular, rpg: buildRPG, law: buildLAW, quad: buildQuad, knife: buildKnife,
@@ -75,7 +75,6 @@ export function buildGrenadeModel(type, detailed = true) {
   return g;
 }
 
-const lodCache = new Map();
 const einzeln = new Map(), LIEGT = { griff: Math.PI / 2, winkel: Math.PI / 2, zweibein: Math.PI / 2 };   // Griffe und Zweibein liegen auf der Seite
 /** Ein einzelner Aufsatz auf einer gedachten Montagestelle, mit echten Werkstoffen (Menübilder) */
 export function buildAttachment(slot, id, d = true) {
@@ -89,7 +88,7 @@ export function buildAttachmentLOD(slot, id) {
   const key = slot + ':' + id;
   if (!einzeln.has(key)) {
     const bau = (d) => {
-      const g = buildAttachment(slot, id, d), p = new THREE.Group(); g.rotation.z = LIEGT[id] || 0; p.add(g); return weld(mergeToVertexColors(p, d ? 0 : 0.6));
+      const g = buildAttachment(slot, id, d), p = new THREE.Group(); g.rotation.z = LIEGT[id] || 0; p.add(g); return waffenNetz(p, d ? 0 : 0.6);
     };
     const near = bau(true), far = bau(false); near.computeBoundingBox(); const b = near.boundingBox, x = -(b.min.x + b.max.x) / 2, y = -b.min.y, z = -(b.min.z + b.max.z) / 2;
     for (const g of [near, far]) { g.translate(x, y, z); g.computeBoundingSphere(); } einzeln.set(key, [near, far]);
@@ -99,27 +98,45 @@ export function buildAttachmentLOD(slot, id) {
 }
 let LOD_MAT = null;
 const ZB_H = 0.265;   // so hoch liegt der Drehpunkt des Zweibeins bei einem liegenden Soldaten über dem Boden
-export const GUN_LOD_DIST = 9;   // m: näher -> volles Detailmodell (mit gebackener Verdeckung), weiter -> geglättete grobe Stufe
-/** Modell für Soldaten in der 3. Person und liegende Waffen: THREE.LOD aus Detailmodell (nah) und grober, geglätteter Stufe (fern),
- *  jeweils ein einziges Mesh mit Farbe/Rauheit/Metall/Verdeckung je Eckpunkt */
+export const GUN_LOD_DIST = 9;   // m: näher -> volles Detailmodell, weiter -> geglättete grobe Stufe
+
+// Modelle der 3. Person, eins je Ausstattung (Waffe + Aufsätze). Die grobe Stufe entsteht sofort (~6 ms). Die feine (~20 ms, ~1,5 MB) nur dann, wenn sie wirklich
+// gebraucht wird: beim Laden für alle, die gleich mit dieser Waffe im Spiel sind, sonst erst, wenn jemand näher als 9 m kommt – dann in Etappen, eine je Bild, damit nichts ruckelt.
+// Auf der niedrigsten Grafikstufe gibt es nur die grobe.
+const MODELLE = new Map(), RUF = [];
+/** Netze einer Stufe: { steht, liegt (Zweibein ausgeklappt), rohre (drehendes Laufbündel), rohrAn } */
+function* netze(g, glatt) {
+  const T = g.userData.parts || {}, r = T.rohre, N = {};
+  if (r) { g.remove(r); const h = new THREE.Group(); N.rohrAn = r.position.clone(); h.add(r); r.position.set(0, 0, 0); N.rohre = waffenNetz(h, glatt); yield; }
+  N.steht = waffenNetz(g, glatt);
+  if (T.bipodL) { yield; stelleZweibein(T, 1, ZB_H); N.liegt = waffenNetz(g, glatt); }
+  return N;
+}
+const ganz = (lauf) => { for (;;) { const r = lauf.next(); if (r.done) return r.value; } };
+function modell(model, att) {
+  const key = model + ':' + attKey(att); let e = MODELLE.get(key); if (e) return e;
+  const g = buildGunModel(model, false, false, att), u = g.userData;
+  e = { model, att: att && { ...att }, ud: { grip: u.grip, fore: u.fore, foreKind: u.foreKind, sightY: u.sightY, magWell: u.magWell, ejectPort: u.ejectPort }, muzzle: u.muzzle.position.clone(), grob: null, fein: null, lauf: null };
+  e.grob = ganz(netze(g, 0.6)); MODELLE.set(key, e); return e;
+}
+function* verfeinern(e) { const g = buildGunModel(e.model, true, false, e.att, false); yield; e.fein = yield* netze(g, 0); }
+const rufe = (e) => { if (!e.fein && !e.lauf) { e.lauf = verfeinern(e); RUF.push(e); } };
+/** Je Bild einmal: die nächste Etappe einer angeforderten feinen Stufe rechnen (höchstens eine) */
+export function waffenEtappe() { const e = RUF[0]; if (e && e.lauf.next().done) { e.lauf = null; RUF.shift(); } }
+/** Beim Laden: Modelle für alle Ausstattungen der Liste [[Modell, Aufsätze], …] fertig bauen; was aus früheren Gefechten übrig ist und nicht gebraucht wird, freigeben */
+export function waffenBereit(liste, fein = true) {
+  const da = new Set(liste.map(([m, a]) => m + ':' + attKey(a))); RUF.length = 0;
+  for (const [k, e] of MODELLE) { e.lauf = null; if (!da.has(k)) MODELLE.delete(k); }
+  for (const [m, a] of liste) { const e = modell(m, a); if (fein && !e.fein) ganz(verfeinern(e)); }
+}
+/** Modell für Soldaten und liegende Waffen: THREE.LOD aus feiner (nah) und grober, geglätteter Stufe (fern), je ein einziges Netz mit Farbe/Rauheit/Metall/Verdeckung je Ecke */
 export function buildGunLOD(model, att = null) {
-  const key = model + ':' + (att ? attKey(att) : '');
-  if (!lodCache.has(key)) {
-    const far = buildGunModel(model, false, true, att), near = buildGunModel(model, true, true, att, false);
-    const fr = far.userData.parts?.rohre, nr = near.userData.parts?.rohre; let rohre = null;   // drehendes Laufbündel: eigenes Mesh
-    if (fr) { const eins = (g, r, s) => { g.remove(r); const h = new THREE.Group(), P = r.position.clone(); h.add(r); r.position.set(0, 0, 0); const o = weld(mergeToVertexColors(h, s)); h.remove(r); r.position.copy(P); return o; }; rohre = [eins(near, nr), eins(far, fr, 0.6), fr.position.clone()]; }
-    const e = { near: weld(mergeToVertexColors(near)), far: weld(mergeToVertexColors(far, 0.6)), ud: far.userData };   // weld: nahe Stufe ~100k -> ~25k Ecken
-    if (e.rohre = rohre) for (const [g, r] of [[near, nr], [far, fr]]) g.add(r);
-    if (far.userData.parts?.bipodL) { for (const g of [near, far]) stelleZweibein(g.userData.parts, 1, ZB_H); e.zb = [weld(mergeToVertexColors(near)), weld(mergeToVertexColors(far, 0.6))]; }   // zweite Fassung mit ausgeklapptem Zweibein (Soldat liegt)
-    lodCache.set(key, e);
-  }
-  if (!LOD_MAT) LOD_MAT = vertexGunMaterial();
-  const { near, far, ud, zb, rohre } = lodCache.get(key);
-  const grp = new THREE.LOD();
-  for (const [geo, d] of [[near, 0], [far, GUN_LOD_DIST]]) { const m = new THREE.Mesh(geo, LOD_MAT); m.castShadow = true; grp.addLevel(m, d, d ? 0.5 : 0); }
-  const mz = new THREE.Object3D(); mz.position.copy(ud.muzzle.position); grp.add(mz);
-  grp.userData = { muzzle: mz, grip: ud.grip, fore: ud.fore, foreKind: ud.foreKind, sightY: ud.sightY, magWell: ud.magWell, ejectPort: ud.ejectPort, model, lod: true };
-  if (rohre) { grp.userData.rohre = grp.levels.map((l, i) => { const m = new THREE.Mesh(rohre[i], LOD_MAT); m.castShadow = true; m.position.copy(rohre[2]); l.object.add(m); return m; }); }
-  if (zb) grp.userData.zweibein = (auf) => { if (!!grp.userData.auf === auf) return; grp.userData.auf = auf; grp.levels[0].object.geometry = auf ? zb[0] : near; grp.levels[1].object.geometry = auf ? zb[1] : far; };
+  const e = modell(model, att), grp = new THREE.LOD(); if (!LOD_MAT) LOD_MAT = vertexGunMaterial(); let auf = false;
+  const netz = (geo) => { const m = new THREE.Mesh(geo, LOD_MAT); m.castShadow = true; return m; }, rohre = [], [nah, fern] = [0, GUN_LOD_DIST].map((d) => { const m = netz(e.grob.steht); grp.addLevel(m, d, d ? 0.5 : 0); if (e.grob.rohre) { const r = netz(e.grob.rohre); r.position.copy(e.grob.rohrAn); m.add(r); rohre.push(r); } return m; });
+  const zeig = () => { const N = e.fein && G.settings.quality > 0 ? e.fein : e.grob; nah.geometry = auf && N.liegt ? N.liegt : N.steht; if (rohre.length) rohre[0].geometry = N.rohre; fern.geometry = auf && e.grob.liegt ? e.grob.liegt : e.grob.steht; };
+  nah.onBeforeRender = () => { if (G.settings.quality > 0) { if (!e.fein) rufe(e); else if (nah.geometry === e.grob.steht || nah.geometry === e.grob.liegt) zeig(); } else if (nah.geometry !== e.grob.steht && nah.geometry !== e.grob.liegt) zeig(); }; zeig();
+  const mz = new THREE.Object3D(); mz.position.copy(e.muzzle); grp.add(mz);
+  grp.userData = { ...e.ud, muzzle: mz, model, lod: true }; if (rohre.length) grp.userData.rohre = rohre;
+  if (e.grob.liegt) grp.userData.zweibein = (a) => { if (auf !== a) { auf = a; zeig(); } };
   return grp;
 }

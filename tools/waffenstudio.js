@@ -6,6 +6,7 @@
 //   await W.ego('ego.jpg', ['sturmgewehr', 'ak'], false)            – so sieht der Spieler die Waffe (true = im Visier)
 // Die Bilder gehen an einen Empfänger auf 127.0.0.1:8799 (POST /name), ohne Empfänger liefert to() das Canvas zurück.
 import * as THREE from 'three';
+import { platzhalter } from '../src/core/schatten.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildGunModel } from '../src/combat/guns/index.js';
 import { WEAPONS } from '../src/combat/weapons.js';
@@ -16,7 +17,7 @@ const models = new Map();
 
 function setup(W, H) {
   if (!R) {
-    R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R.setPixelRatio(1); R.toneMapping = THREE.NeutralToneMapping;
+    R = platzhalter(new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })); R.setPixelRatio(1); R.toneMapping = THREE.NeutralToneMapping;
     ENV = new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(), 0.04).texture;
   }
   R.setSize(W, H, false); R.setClearColor(0x74777b, 1);
@@ -42,7 +43,7 @@ export function bild(id, view = 'side', W = 1200, H = 420, focus = null, att = n
 }
 export async function to(name, c) {
   const bl = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.92));
-  try { await fetch('http://127.0.0.1:8799/' + name, { method: 'POST', body: bl }); return name; } catch (e) { return c; }
+  try { await fetch((new URLSearchParams(location.search).has('pruefung') ? '/__pruefung/' : 'http://127.0.0.1:8799/') + name, { method: 'POST', body: bl }); return name; } catch (e) { return c; }   // Empfänger: tools/kartentest.py --warte, sonst tools/bildempfang.py
 }
 /** Vergleichsblatt einer Waffe: rechte Seite, linke Seite, schräg von hinten, vorn, oben und das Visierbild */
 export async function sechs(name, id, att = null, W = 1000, H = 600) { const c = document.createElement('canvas'), x = c.getContext('2d'), V = ['side', 'left', 'h', 'v', 'fpl', 'o']; c.width = W * 2; c.height = H * 3; V.forEach((v, i) => x.drawImage(bild(id, v, W, H, null, att), (i % 2) * W, Math.floor(i / 2) * H)); return to(name, c); }

@@ -1,6 +1,7 @@
 import { anlegen, haltAttribute, tragweite, umkreis, traegt, tuch, HALT_VERT, HALT_VMAIN, HALT_FRAG } from './halt.js';
 import * as THREE from 'three';
 import { G } from '../core/context.js';
+import { textur } from '../core/laden.js';
 import { rand } from '../core/utils.js';
 import { feucht } from '../actors/wounds.js';
 
@@ -14,12 +15,11 @@ const timeU = { value: 0 };
 
 /** berechnete Blutbilder (tools/blut/blut.py). flecken: 8 Kacheln – 0/1 Aufprall, 2/3 längliche Spritzer (Schweif nach oben), 4/5 Sprühregen, 6 einzelner Tropfen, 7 Rinnsal; R = Dicke, G = Relief, A = Deckung.
  *  spritzer: 8×8 Bilder, 0–31 von der Seite, 32–63 entlang der Flugbahn */
-const BILD = {}, bild = (n) => BILD[n] || (BILD[n] = new Promise((ok) => { const t = new THREE.TextureLoader().load(new URL(`../../assets/blut/${n}.webp`, import.meta.url).href, () => ok(t), undefined, () => { console.warn('Blutbild fehlt:', n); ok(t); }); t.colorSpace = THREE.NoColorSpace; t.anisotropy = 8; BILD['_' + n] = t; }));
-export const ladeBlut = () => Promise.all(['flecken', 'spritzer'].map(bild));
-const textur = (n) => (bild(n), BILD['_' + n]);
+const BILD = {};
+export const ladeBlut = () => Promise.all(['flecken', 'spritzer'].map(async (n) => { BILD[n] = await textur(`blut/${n}.webp`, { aniso: 8 }); }));
 /** Blutmaterial: frisch dunkelrot und nass glänzend, mit der Zeit braun und matt; Rand leicht erhaben */
 function bloodMaterial(pool) {
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: pool ? null : textur('flecken'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, roughness: 0.2 });
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: pool ? null : BILD.flecken, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, roughness: 0.2 });
   if (pool) m._pool = { value: new THREE.Vector4(0, 0, 0, 1) };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uBT = timeU; if (pool) sh.uniforms.uPool = m._pool;
@@ -53,7 +53,7 @@ class Spritzer {
   constructor(scene) {
     this.list = []; const g = this.geo = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1); g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv);
     const A = (n, k) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(SP_CAP * 2 * k), k).setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); return a; }; this.aP = A('iPos', 4); this.aD = A('iDir', 4); this.aB = A('iBild', 4); g.instanceCount = 0;
-    this.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: textur('spritzer') }, fogCol: { value: new THREE.Color() }, fogNear: { value: 0 }, uSonneV: { value: new THREE.Vector3(0, 1, 0) }, uSonne: { value: new THREE.Color(1, 1, 1) }, uHimmel: { value: new THREE.Color(0.42, 0.47, 0.55) } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    this.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: BILD.spritzer }, fogCol: { value: new THREE.Color() }, fogNear: { value: 0 }, uSonneV: { value: new THREE.Vector3(0, 1, 0) }, uSonne: { value: new THREE.Color(1, 1, 1) }, uHimmel: { value: new THREE.Color(0.42, 0.47, 0.55) } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
       vertexShader: `attribute vec4 iPos, iDir, iBild; varying vec2 vUv; varying vec3 vBild; varying float vTiefe;
 void main() {
   vec3 c = (viewMatrix * vec4(iPos.xyz, 1.0)).xyz, d = normalize((viewMatrix * vec4(iDir.xyz, 0.0)).xyz), blick = normalize(c); float laengs = abs(dot(d, blick)), quer = sqrt(max(0.0, 1.0 - laengs * laengs)), ende = iDir.w, g = ende > 0.5 ? smoothstep(0.55, 0.88, laengs) : 1.0 - smoothstep(0.72, 0.97, laengs);
@@ -68,7 +68,7 @@ void main() {
   float dick = t.x, oben = t.y * 2.0 - 1.0, hinten = max(0.0, -uSonneV.z);
   vec3 blut = mix(vec3(0.17, 0.012, 0.008), vec3(0.045, 0.0022, 0.0018), smoothstep(0.03, 0.55, dick));   // dünn durchscheinend rot, dick dunkel
   vec3 c = blut * (uHimmel * (0.75 + 0.5 * oben) + uSonne * (0.35 + 0.65 * clamp(0.5 + oben, 0.0, 1.0)) * (0.55 + 0.45 * abs(uSonneV.y))) + blut * uSonne * hinten * (1.0 - dick) * 0.9;
-  float a = A * vBild.y * smoothstep(0.12, 0.6, vTiefe), fk = fogNear * vTiefe, n = 1.0 - exp(-fk * fk); gl_FragColor = vec4(mix(c, fogCol, n) * a, a);
+  float a = A * vBild.y * smoothstep(0.12, 0.6, vTiefe), fk = abs(fogNear) * vTiefe, n = 1.0 - exp(fogNear > 0.0 ? -fk * fk : -fk); gl_FragColor = vec4(mix(c, fogCol, n) * a, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }` });

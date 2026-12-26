@@ -1,17 +1,21 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { makeRng } from '../core/utils.js';
-import { applySurface, SURF } from './surface.js';
+import { applySurface, SURF, surfaceTint } from './surface.js';
 import { schnell } from './sicht.js';
+import { geaest, laubplaetze, kronenlicht } from './geaest.js';
+import { Fernbaeume, aufnehmen, werkzeugWeg } from './fernbaum.js';
+import { DURCHLICHT, DECKUNG } from '../core/geteilt.js';
 import { MAT, meshShape } from './physics.js';
+import { werk, prog } from '../core/textur.js';
+import { bild, luft } from '../core/laden.js';
 
 // Vegetation: Bäume und Büsche mit Stamm, Ästen und Blattwerk aus vielen texturierten Blatt-/Zweigflächen (Alpha-Test),
 // als Instanzen je Kartenbereich gezeichnet, mit zwei Detailstufen und Windbewegung im Vertex-Shader.
 
-const CHUNK = 40, HI_DIST = [0, 24, 38, 70];   // Kachelgröße; Abstand, bis zu dem die volle Detailstufe gezeichnet wird (je Qualitätsstufe)
+const HI_DIST = [0, 24, 38, 60], BILD_AB = [26, 40, 52, 68], SCHATTEN_BIS = 400;   // je Qualitätsstufe: Abstand, bis zu dem die volle Detailstufe gezeichnet wird; Abstand, ab dem ein Bild des Baums genügt (fernbaum.js). Schatten werfen auch die Bäume dahinter noch
 export const floraTime = { value: 0 };
 const windU = { value: new THREE.Vector2(0.6, 0.3) };
-const sunU = { value: new THREE.Vector3(0.5, 0.8, 0.3) }, sunColU = { value: new THREE.Color(1, 1, 1) };
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
 
@@ -60,29 +64,13 @@ function card(geo, P, U, W, w, len, uv, nrm, c0, c1, centered = false) {
 }
 const mulc = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 
-// ---------------------------------------------------------------- Texturen (gezeichnet, keine Dateien): Farbe mit Deckung, dazu Normalen je Blatt
-/** Zwei Zeichenflächen (Farbe, Normalen) zu Texturen machen. Verkleinerte Stufen behalten ihre Deckung (ferne Kronen dünnen nicht aus). v = 0 ist unten */
-function atlas(w, h, draw, avg) {
-  const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.lineCap = 'round'; return x; }, X = mk(), Y = mk();
-  Y.fillStyle = 'rgb(128,128,255)'; Y.fillRect(0, 0, w, h); draw(X, Y, w, h);
-  const lies = (x, f) => { const d = x.getImageData(0, 0, w, h).data, o = new Uint8Array(d.length); for (let y = 0; y < h; y++) { const s = (h - 1 - y) * w * 4, t = y * w * 4; for (let i = 0; i < w * 4; i += 4) f(o, t + i, d, s + i); } return o; };
-  const A = lies(X, (o, t, d, s) => { if (d[s + 3] < 12) { o[t] = avg[0]; o[t + 1] = avg[1]; o[t + 2] = avg[2]; o[t + 3] = 0; } else { o[t] = d[s]; o[t + 1] = d[s + 1]; o[t + 2] = d[s + 2]; o[t + 3] = d[s + 3]; } });
-  const N = lies(Y, (o, t, d, s) => { o[t] = d[s]; o[t + 1] = d[s + 1]; o[t + 2] = d[s + 2]; o[t + 3] = 255; });
-  const deck = (a, k) => { let c = 0; for (let i = 3; i < a.length; i += 4) if (a[i] * k > 102) c++; return c / (a.length / 4); }, ziel = deck(A, 1), M = [{ data: A, width: w, height: h }];
-  for (let mw = w, mh = h, a = A; mw > 1 || mh > 1;) {
-    const nw = Math.max(1, mw >> 1), nh = Math.max(1, mh >> 1), o = new Uint8Array(nw * nh * 4), dx = mw > 1 ? 4 : 0, dy = mh > 1 ? mw * 4 : 0;
-    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {   // Farbe nach Deckung gewichtet (keine dunklen Säume)
-      const i = (y * (mh > 1 ? 2 : 1) * mw + x * (mw > 1 ? 2 : 1)) * 4, q = (y * nw + x) * 4; let r = 0, g = 0, b = 0, s = 0, e = 0;
-      for (const j of [i, i + dx, i + dy, i + dx + dy]) { const k = a[j + 3] + 1; r += a[j] * k; g += a[j + 1] * k; b += a[j + 2] * k; s += k; e += a[j + 3]; }
-      o[q] = r / s; o[q + 1] = g / s; o[q + 2] = b / s; o[q + 3] = e / 4;
-    }
-    M.push({ data: o, width: nw, height: nh, roh: o }); a = o; mw = nw; mh = nh;
-  }
-  for (const m of M.slice(1)) { if (m.width * m.height < 16) continue; let lo = 0.5, hi = 4; for (let k = 0; k < 9; k++) { const c = (lo + hi) / 2; if (deck(m.data, c) < ziel) lo = c; else hi = c; } m.k = (lo + hi) / 2; }
-  for (const m of M) if (m.k) { const d = m.data; for (let i = 3; i < d.length; i += 4) d[i] = Math.min(255, d[i] * m.k); }
-  const t = new THREE.DataTexture(A, w, h, THREE.RGBAFormat); t.mipmaps = M.map(({ data, width, height }) => ({ data, width, height })); t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
-  const n = new THREE.DataTexture(N, w, h, THREE.RGBAFormat); n.generateMipmaps = true; n.minFilter = THREE.LinearMipmapLinearFilter; n.magFilter = THREE.LinearFilter; n.needsUpdate = true; t.userData.normale = n;
-  return t;
+// ---------------------------------------------------------------- Zweigbilder
+const LAUBBILD = prog('laub', 'uniform sampler2D uQ; uniform vec3 uMitte; layout( location = 0 ) out vec4 aus; void main() { vec4 c = texelFetch( uQ, ivec2( gl_FragCoord.xy ), 0 ); if ( c.a < 0.047 ) c = vec4( uMitte / 255.0, 0.0 ); float k = c.a + 0.0039216; aus = vec4( c.rgb * k, k ); }'), DECKBILD = prog('deckung', 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { aus = vec4( texelFetch( uQ, ivec2( gl_FragCoord.xy * 4.0 ), 0 ).a ); }');
+const DICHTER = [1, 0.85, 0.8, 0.77, 0.76, 0.75, 0.77, 0.85, 1];   // Stufe „Niedrig“ hat harte Blattkanten: Faktor auf die Deckung je verkleinerter Stufe, damit Kronen mit der Entfernung weder dichter noch lichter werden (an den vier Bildern gemessen)
+/** Bild (f Farbe mit Deckung, n Normalen; beide schon hochgeladen) verkleinern und packen: Farbe nach Deckung gewichtet, Lücken in der mittleren Farbe – so entstehen keine dunklen Säume */
+function zweigbild(f, n, mitte) {
+  const W = werk(G.renderer), t = W.male('laub', LAUBBILD, { uQ: f, uMitte: mitte }, f.w, f.h, { srgb: true, wickeln: false, deckung: (G.settings.quality ?? 2) >= 1 ? [1] : DICHTER });
+  t.userData.normale = W.packe(n, { art: 'normale', aniso: 1, wickeln: false }); return t;
 }
 const hsl = (h, s, l) => `hsl(${h.toFixed(0)},${s.toFixed(0)}%,${l.toFixed(1)}%)`;
 const nrgb = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return `rgb(${Math.round(127.5 + 127.5 * x / l)},${Math.round(127.5 + 127.5 * y / l)},${Math.round(127.5 + 127.5 * z / l)})`; };
@@ -93,22 +81,28 @@ function flechte(X, Y, W, H, seed) {
     for (let k = 0; k < n; k++) { const t = k / n, y = t * L, nx = x + (R() - 0.5) * W * 0.035 + Math.sin(f + t * 5) * W * 0.006, ny = (k + 1) / n * L, w = Math.max(1.4, W * 0.02 * (1 - t * 0.8)); X.strokeStyle = hsl(70 + R() * 14, 14 + R() * 8, 24 + R() * 16); X.lineWidth = w; X.beginPath(); X.moveTo(x, y); X.lineTo(nx, ny); X.stroke(); Y.strokeStyle = nrgb((R() - 0.5) * 0.8, 0.2, 1); Y.lineWidth = w; Y.beginPath(); Y.moveTo(x, y); Y.lineTo(nx, ny); Y.stroke();
       if (R() < 0.35) { const s = R() < 0.5 ? -1 : 1; X.lineWidth = 1.2; X.beginPath(); X.moveTo(x, y); X.lineTo(x + s * W * 0.045, y + H * 0.03); X.stroke(); } x = nx; } }
 }
-let TEX = null;
-/** In Blender gerechnete Zweigbilder (tools/blender/pflanzen.py): Farbe mit Deckung (_f) und Normalen (_n) */
-const BILD = Object.fromEntries(await Promise.all(['fichte', 'laub', 'busch', 'palme'].flatMap((a) => ['f', 'n'].map(async (k) => [a + k, await createImageBitmap(await (await fetch(new URL(`../../assets/pflanzen/${a}_${k}.webp`, import.meta.url))).blob(), { colorSpaceConversion: 'none' })]))));
-const ausBild = (a, avg, k = 1) => atlas(BILD[a + 'f'].width * k, BILD[a + 'f'].height * k, (X, Y, w, h) => { X.drawImage(BILD[a + 'f'], 0, 0, w, h); Y.drawImage(BILD[a + 'n'], 0, 0, w, h); }, avg);
-function textures() {
-  if (TEX) return TEX;
-  TEX = { oak: ausBild('laub', [62, 82, 38]), bush: ausBild('busch', [68, 82, 40]), pine: ausBild('fichte', [46, 60, 36]), flechte: atlas(256, 512, (X, Y, w, h) => flechte(X, Y, w, h, 3), [74, 78, 62]), palm: ausBild('palme', [94, 102, 50]) };
-  return TEX;
+/** In Blender gerechnete Zweigbilder (tools/blender/pflanzen.py): Farbe mit Deckung (_f), Normalen (_n); dazu die mittlere Farbe der Blätter */
+const ZWEIGE = { oak: ['laub', [62, 82, 38]], bush: ['busch', [68, 82, 40]], pine: ['fichte', [46, 60, 36]], palm: ['palme', [94, 102, 50]] }, TEX = {}, LAUF = {};
+/** Bilder der genannten Pflanzenarten laden. Muss vor Flora.finish() fertig sein; im Menü kommen die häufigen Arten schon vorweg */
+export const ladePflanzen = (arten) => Promise.all([...arten].map((a) => LAUF[a] || (LAUF[a] = ZWEIGE[a] ? ladeZweig(a) : a === 'dead' ? flechtenbild() : null)));
+async function ladeZweig(a) {
+  const [n, mitte] = ZWEIGE[a], [bf, bn] = await Promise.all(['f', 'n'].map((k) => bild(`pflanzen/${n}_${k}.webp`))); if (!bf || !bn) throw new Error('Pflanzenbild fehlt: ' + n); await luft();
+  const W = werk(G.renderer).auf(), f = W.bild(bf, { stufen: 1 }), q = W.bild(bn), t = TEX[a] = zweigbild(f, q, mitte), w = f.w >> 2, h = f.h >> 2, z = W.leer(w, h, 'R32F'); bf.close(); bn.close();
+  const d = W.hol(W.rechne('deckung', DECKBILD, z, { uQ: f })); W.loesche(f, q, z); W.zu();
+  const D = await d, o = new Uint8Array(w * h); for (let i = 0; i < o.length; i++) o[i] = D[i * 4] * 255; t.userData.deckung = { d: o, w, h };   // für die Sicht der Gegner (leafSamples)
+}
+function flechtenbild() {
+  const w = 256, h = 512, mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.lineCap = 'round'; return x; }, X = mk(), Y = mk(); Y.fillStyle = 'rgb(128,128,255)'; Y.fillRect(0, 0, w, h); flechte(X, Y, w, h, 3);
+  const W = werk(G.renderer).auf(), f = W.bild(X.canvas, { stufen: 1 }), q = W.bild(Y.canvas), t = TEX.dead = zweigbild(f, q, [74, 78, 62]); W.loesche(f, q); W.zu();
+  const D = X.getImageData(0, 0, w, h).data, o = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) o[y * w + x] = D[((h - 1 - y) * w + x) * 4 + 3]; t.userData.deckung = { d: o, w, h };
 }
 const FELD = (k) => { const x = (k % 2) * 0.5, y = (Math.floor(k / 2) % 2) * 0.5; return [x + 0.004, y + 0.002, x + 0.496, y + 0.498]; };   // Feld k des Laubbilds: [u0, v0, u1, v1]
 
 // ---------------------------------------------------------------- Pflanzen (lod 0 = nah, 1 = mittel, 2 = fern)
 const BARK_PINE = [0.21, 0.155, 0.12], BARK_OAK = [0.235, 0.2, 0.16], BARK_PALM = [0.36, 0.30, 0.22];
 
-/** Feld k der Fichtenzweige (rechte Bildhälfte; Zeile 0 = oben im Bild = obere v-Hälfte) */
-const NFELD = (k) => { const x = 0.5 + (k % 2) * 0.25, y = k < 2 ? 0.5 : 0; return [x + 0.002, y + 0.003, x + 0.248, y + 0.497]; };
+/** Feld k der Fichtenzweige: 0–5 flache, 6–7 hängende (vier Spalten, zwei Zeilen; Zeile 0 = oben im Bild = obere v-Hälfte) */
+const NFELD = (k) => { const x = (k % 4) * 0.25, y = k < 4 ? 0.5 : 0; return [x + 0.002, y + 0.003, x + 0.248, y + 0.497]; };
 /** Fichte aus der Nähe (lod 0) und mittlerer Entfernung (lod 1): Astquirle mit hölzernen Ästen, daran einzelne Zweige – flach zu beiden Seiten, an den unteren Ästen zusätzlich hängend */
 function fichteNah(seed, lod) {
   const R = makeRng(seed), bark = new Geo(false), leaf = new Geo(true), Ht = 10.2 + R() * 1.2, ph = R() * 6, pts = [], rad = [], K = [10, 5, 2][lod], fern = lod === 2;
@@ -131,12 +125,12 @@ function fichteNah(seed, lod) {
       const r0 = 0.012 + 0.011 * L; if (!lod) tube(bark, [P[0], P[2], P[3]], [r0 * 0.8, r0 * 0.4, 0.003], 4, AST); else if (L > 1.2 && !fern) tube(bark, [P[0], P[2]], [r0 * 0.6, 0.004], 3, AST);
       const am = (q) => { const f = Math.min(SG - 1e-4, q * SG), i = Math.floor(f); return P[i].clone().lerp(P[i + 1], f - i); }, hell = (0.8 + t * 0.26) * (0.86 + R() * 0.24), c = (q, k = 1) => [1, 1, 1].map((v) => v * k * hell * (0.62 + 0.52 * q ** 0.85));
       const nG = out.clone().multiplyScalar(0.55).addScaledVector(UP, 0.72).normalize(), vor = P[4].clone().sub(P[3]).normalize(), n = fern ? 1 : lod ? Math.max(1, Math.round(L / 0.62)) : Math.max(2, Math.round(L / 0.27)), gr = [1, 1.65, 2.5][lod];
-      zweig(am([0.72, 0.55, 0.36][lod]), vor, [0.36, 0.55, 0.72][lod] * L + 0.16, (0.3 + 0.12 * L) * [1, 1.5, 2.1][lod], Math.floor(R() * 3), nG, c(0.75), c(1.05), side.clone().addScaledVector(UP, (R() - 0.5) * 0.5), lod ? 1 : 2);   // Spitze
+      zweig(am([0.72, 0.55, 0.36][lod]), vor, [0.36, 0.55, 0.72][lod] * L + 0.16, (0.3 + 0.12 * L) * [1, 1.5, 2.1][lod], Math.floor(R() * 6), nG, c(0.75), c(1.05), side.clone().addScaledVector(UP, (R() - 0.5) * 0.5), lod ? 1 : 2);   // Spitze
       for (let k = 0; k < n; k++) for (const s of [-1, 1]) {
         const q = 0.16 + 0.76 * (k + 0.3 + (s > 0 ? 0.45 : 0) + (R() - 0.5) * 0.3) / n, Q = am(q), len = (0.36 + 0.23 * L) * Math.sin(Math.min(1, (1 - q) * 1.25 + 0.24) * Math.PI / 2) * (0.75 + R() * 0.5) * gr, D = out.clone().multiplyScalar(0.72 + R() * 0.3).addScaledVector(side, s * (0.85 + R() * 0.3)).addScaledVector(UP, -0.12 - R() * 0.32);
-        zweig(Q, D, len, len * (0.78 + R() * 0.2), Math.floor(R() * 3), nG.clone().addScaledVector(side, s * 0.3).normalize(), c(q * 0.8, 0.95), c(Math.min(1, q + 0.3)), V().crossVectors(D, UP).addScaledVector(UP, (R() - 0.5) * 0.9), 1);
+        zweig(Q, D, len, len * (0.78 + R() * 0.2), Math.floor(R() * 6), nG.clone().addScaledVector(side, s * 0.3).normalize(), c(q * 0.8, 0.95), c(Math.min(1, q + 0.3)), V().crossVectors(D, UP).addScaledVector(UP, (R() - 0.5) * 0.9), 1);
       }
-      const hn = fern ? (L > 1.1 && j % 2 ? 1 : 0) : lod ? (L > 1 ? 1 : 0) : Math.round(L * 1.7); for (let k = 0; k < hn; k++) { const q = 0.2 + 0.7 * (k + R()) / hn, len = (0.24 + 0.13 * L) * (0.7 + R() * 0.6) * gr, D = V((R() - 0.5) * 0.5, -1, (R() - 0.5) * 0.5).addScaledVector(out, 0.28); zweig(am(q), D, len, len * 0.8, 3, nG.clone().addScaledVector(UP, -0.45).normalize(), c(q * 0.7, 0.8), c(q, 0.72), R() < 0.6 ? out : side, 1); }   // hängend
+      const hn = fern ? (L > 1.1 && j % 2 ? 1 : 0) : lod ? (L > 1 ? 1 : 0) : Math.round(L * 1.7); for (let k = 0; k < hn; k++) { const q = 0.2 + 0.7 * (k + R()) / hn, len = (0.24 + 0.13 * L) * (0.7 + R() * 0.6) * gr, D = V((R() - 0.5) * 0.5, -1, (R() - 0.5) * 0.5).addScaledVector(out, 0.28); zweig(am(q), D, len, len * 0.8, R() < 0.5 ? 6 : 7, nG.clone().addScaledVector(UP, -0.45).normalize(), c(q * 0.7, 0.8), c(q, 0.72), R() < 0.6 ? out : side, 1); }   // hängend
     }
   }
   for (let k = 0; k < (fern ? 2 : 3); k++) { const a = k * Math.PI / (fern ? 2 : 3) + ph, s = V(Math.cos(a), 0, Math.sin(a)); zweig(axis(Ht - 1.05), UP.clone().addScaledVector(s, 0.02), 1.45, 0.62, k, V(s.z, 0.8, -s.x).normalize(), [0.8, 0.8, 0.8], [1.12, 1.12, 1.12], s, 1); }
@@ -148,23 +142,39 @@ function zweigkarte(leaf, R, P, D, len, w, feld, n0, c0, c1, seg, A = UP, streu 
   const [u0, v0, u1, v1] = FELD(feld); let v = null, p = P.clone(), d = D.clone();
   for (let k = 0; k <= seg; k++) { const t = k / seg, m = [0, 1, 2].map((i) => c0[i] + (c1[i] - c0[i]) * t), n = n0.clone().addScaledVector(F, 0.22).normalize(), a = leaf.vert(p.clone().addScaledVector(U, -w / 2), n, m, u0, v0 + (v1 - v0) * t), b = leaf.vert(p.clone().addScaledVector(U, w / 2), n, m, u1, v0 + (v1 - v0) * t); if (v) leaf.quad(v[0], v[1], b, a); v = [a, b]; d.y -= 0.34; d.normalize(); p = p.clone().addScaledVector(d, len / seg); }
 }
-/** Laubbaum: Wurzelanläufe, gegabelter Stamm, Leitäste zu gut einem Dutzend Laubwolken; jede Wolke aus nach außen zeigenden Zweigen, dazwischen Lücken mit Blick ins Geäst */
+/** Laub an ein Geäst hängen: an jedem Platz ein Zweig in Wuchsrichtung, die Fläche zum Licht gedreht. M Kronenmitte, rad Halbachsen */
+function laubwerk(leaf, B, R, M, rad, { abstand, dick, len, seg, ast = 0.034, streu = 1.1 }) {
+  const S = laubplaetze(B, R, abstand, dick), P = S.map((k) => [B.x[k], B.y[k], B.z[k]]), licht = kronenlicht(P, [M.x, M.y, M.z]);
+  // Laubmassen: alle Zweige desselben Asts bilden einen Ballen, der für sich rund beleuchtet wird – so liest das Auge einzelne Äste statt einer Kugel
+  const wo = S.map((k) => { let q = k; while (B.e[q] >= 0 && B.r[B.e[q]] < ast) q = B.e[q]; return q; }), masse = new Map(); wo.forEach((q, i) => { let g = masse.get(q); if (!g) masse.set(q, g = [0, 0, 0, 0]); for (let k = 0; k < 3; k++) g[k] += P[i][k]; g[3]++; });
+  S.forEach((k, i) => {
+    const p = V(...P[i]), aus = V((p.x - M.x) / rad.x, (p.y - M.y) / rad.y, (p.z - M.z) / rad.z).normalize(), g = masse.get(wo[i]), rund = V(p.x - g[0] / g[3], p.y - g[1] / g[3], p.z - g[2] / g[3]), rl = rund.length(); if (rl > 1e-4) rund.multiplyScalar(Math.min(1, rl / 0.5) / rl);
+    const D = V(B.rx[k], B.ry[k], B.rz[k]).multiplyScalar(0.8).addScaledVector(aus, 0.4).add(V((R() - 0.5) * 1.1, (R() - 0.5) * 0.8, (R() - 0.5) * 1.1)).normalize(), A = V((R() - 0.5) * 0.9, 0.62 + (R() - 0.5) * 0.5, (R() - 0.5) * 0.9).addScaledVector(aus, 0.6).normalize();
+    const N = aus.clone().multiplyScalar(0.5).addScaledVector(rund, 0.55).addScaledVector(UP, 0.22).normalize(), l = len * (0.82 + R() * 0.36), li = licht[i], sh = (0.4 + 0.66 * li ** 0.85) * (0.9 + R() * 0.2), gelb = (R() - 0.4) * 0.16 * li, c = [sh * (1 + gelb), sh, sh * (1 - gelb * 0.9)];
+    zweigkarte(leaf, R, p.addScaledVector(D, -l * 0.34), D, l, l, Math.floor(R() * 4), N, mulc(c, 0.72), mulc(c, 1.05), seg, A, streu);
+  });
+}
+/** Äste als Schläuche: dünne Triebe stecken schon in den Zweigbildern und werden weggelassen */
+function astwerk(bark, B, ab, lod, col, breit = null) {
+  for (const K of B.ketten) { const pts = [], rad = []; for (let i = 0; i < K.length; i++) { const k = K[i], r = B.r[k]; if (i > 1 && r < ab) break; if (r < 0.032 && i % (lod ? 3 : 2) && i < K.length - 1 && i > 0) continue; pts.push(V(B.x[k], B.y[k], B.z[k])); rad.push((i === 0 && B.e[k] >= 0 ? Math.min(r, B.r[K[1]] * 1.5) : r) + (breit ? breit(B.y[k]) : 0)); } if (pts.length < 2 || rad[1] < ab) continue; const r = rad[Math.min(1, rad.length - 1)]; tube(bark, pts, rad, r > 0.1 ? [10, 6, 4][lod] : r > 0.045 ? [7, 4, 3][lod] : r > 0.018 ? [5, 3, 3][lod] : 3, r > 0.1 ? mulc(col, 0.88) : col, col); }
+}
+const GERUEST = {}, W3 = (R) => { const y = 2 * R() - 1, a = R() * 6.28318, r = Math.sqrt(1 - y * y); return [Math.cos(a) * r, y, Math.sin(a) * r]; };
+/** Laubbaum: gerader Stamm, einige Leitäste, dann wächst das Geäst ins freie Licht der Krone (geaest.js). Beulen und Lücken in der Krone machen jeden Baum eigen */
+function eiche(seed) {
+  if (GERUEST[seed]) return GERUEST[seed]; const R = makeRng(seed), tH = 2.15 + R() * 0.4, lx = (R() - 0.5) * 0.5, lz = (R() - 0.5) * 0.5, M = V(lx * 1.2, 4.85, lz * 1.2), rad = V(2.35 + R() * 0.45, 2.25 + R() * 0.35, 2.35 + R() * 0.45), ph = R() * 6;
+  const stamm = [], n0 = 11; for (let i = 0; i < n0; i++) { const t = i / (n0 - 1), y = -0.1 + t * (tH + 0.1); stamm.push([lx * t * t + Math.sin(t * 4 + ph) * 0.035 * t, y, lz * t * t + Math.cos(t * 3.4 + ph) * 0.035 * t]); }
+  const oben = stamm[n0 - 1], achse = [], ziel = 4.6 + R() * 1.3, start = [{ von: -1, pts: stamm }]; let x = oben[0], z = oben[2], dx = (R() - 0.5) * 0.3, dz = (R() - 0.5) * 0.3; for (let y = tH + 0.22; y < ziel; y += 0.22) { dx += (R() - 0.5) * 0.22 - dx * 0.2; dz += (R() - 0.5) * 0.22 - dz * 0.2; x += dx * 0.22; z += dz * 0.22; achse.push([x, y, z]); }
+  start.push({ von: n0 - 1, pts: achse }); const nL = 4 + Math.floor(R() * 2), a0 = R() * 6.28; for (let k = 0; k < nL; k++) { const von = n0 - 1 + Math.floor(k * 0.9 + R()), a = a0 + k * 2.39996 + (R() - 0.5) * 0.5, p = von < n0 ? oben : achse[Math.min(achse.length - 1, von - n0)], steil = 0.45 + R() * 0.5, pts = []; let q = [...p], w = steil; for (let i = 0; i < 6; i++) { w += (R() - 0.35) * 0.16; q = [q[0] + Math.cos(a + (R() - 0.5) * 0.3) * Math.cos(w) * 0.21, q[1] + Math.sin(w) * 0.21, q[2] + Math.sin(a + (R() - 0.5) * 0.3) * Math.cos(w) * 0.21]; pts.push(q); } start.push({ von, pts }); }
+  const beule = Array.from({ length: 11 }, () => [W3(R), -0.16 + R() * 0.46]), loch = Array.from({ length: 6 }, () => W3(R));
+  const krone = () => { for (;;) { const d = W3(R), f = R() ** 0.42; if (d[1] < -0.72 || (f > 0.5 && loch.some((h) => h[0] * d[0] + h[1] * d[1] + h[2] * d[2] > 0.945))) continue; let s = 1; for (const [b, k] of beule) { const c = b[0] * d[0] + b[1] * d[1] + b[2] * d[2]; if (c > 0) s += k * c ** 7; } return [M.x + d[0] * rad.x * f * s, M.y + d[1] * rad.y * f * (d[1] < 0 ? 0.86 : s), M.z + d[2] * rad.z * f * s]; } };
+  const B = geaest(R, { start, krone, punkte: 1250, schritt: 0.19, nah: 0.29, weit: 1.6, traege: 0.55, hoch: 0.05, wirr: 0.3, spitze: 0.0062, fuss: 0.205 });
+  return (GERUEST[seed] = { B, M, rad, tH });
+}
 function makeOak(seed, lod) {
-  const R = makeRng(seed), bark = new Geo(false), leaf = new Geo(true), sg = [9, 5, 4][lod], tH = 2.25 + R() * 0.5, top = V((R() - 0.5) * 0.3, tH, (R() - 0.5) * 0.3);
-  tube(bark, [V(0, -0.1, 0), V(top.x * 0.1, 0.28, top.z * 0.1), V(top.x * 0.4 + 0.03, tH * 0.55, top.z * 0.4), top], [0.4, 0.28, 0.235, 0.215], sg, mulc(BARK_OAK, 0.85), BARK_OAK);
-  if (!lod) for (let j = 0; j < 5; j++) { const a = j / 5 * 6.28 + R() * 0.6, o = V(Math.cos(a), 0, Math.sin(a)); tube(bark, [V(o.x * 0.1, 0.5, o.z * 0.1), V(o.x * 0.3, 0.16, o.z * 0.3), V(o.x * 0.62, -0.1, o.z * 0.62)], [0.14, 0.1, 0.04], 5, mulc(BARK_OAK, 0.8)); }
-  const C = V(top.x * 1.4, 5.0, top.z * 1.4), rad = V(2.7 + R() * 0.4, 2.5 + R() * 0.3, 2.7 + R() * 0.4), nW = 15, W = [], a0 = R() * 6.28;
-  for (let i = 0; i < nW; i++) { const y = 1 - (i + 0.5) / nW * 1.62, r = Math.sqrt(Math.max(0, 1 - y * y)), a = a0 + i * 2.39996 + (R() - 0.5) * 0.5, d = V(Math.cos(a) * r, y, Math.sin(a) * r), f = 0.6 + R() * 0.16; W.push({ d, c: V(C.x + d.x * rad.x * f, C.y + d.y * rad.y * f, C.z + d.z * rad.z * f), r: (0.95 + R() * 0.4) * (y < -0.3 ? 0.85 : 1) }); }
-  // Leitäste: vier bis fünf Hauptäste, jede Wolke hängt am nächstgelegenen
-  const nL = 4 + (R() < 0.5 ? 1 : 0), LA = []; for (let k = 0; k < nL; k++) { const a = a0 + k / nL * 6.28 + (R() - 0.5) * 0.6, st = k === nL - 1 ? 0.15 : 0.75 + R() * 0.3, e = V(top.x + Math.cos(a) * st * 1.7, 4.7 + R() * 1.1 + (st < 0.3 ? 1 : 0), top.z + Math.sin(a) * st * 1.7), m = top.clone().lerp(e, 0.45).add(V(Math.cos(a) * 0.18, -0.12, Math.sin(a) * 0.18)), s = top.clone().add(V(0, -0.25 * R(), 0)), P = [s, s.clone().lerp(m, 0.55), m, m.clone().lerp(e, 0.55).add(V(0, 0.1, 0)), e]; tube(bark, P, [0.155, 0.13, 0.1, 0.075, 0.04], [7, 4, 3][lod], BARK_OAK, mulc(BARK_OAK, 0.95)); LA.push(P); }
-  if (lod < 2) for (const w of W) { let b = null, bd = 1e9; for (const P of LA) for (const p of P.slice(1)) { const d = p.distanceTo(w.c) + (p.y > w.c.y ? 1.2 : 0); if (d < bd) { bd = d; b = p; } } const m = b.clone().lerp(w.c, 0.5).add(V((R() - 0.5) * 0.3, 0.12, (R() - 0.5) * 0.3)); tube(bark, lod ? [b, w.c] : [b, m, w.c], lod ? [0.05, 0.015] : [0.055, 0.035, 0.015], lod ? 3 : 5, BARK_OAK, mulc(BARK_OAK, 0.9)); if (!lod) for (let k = 0; k < 2; k++) { const e = w.c.clone().add(V((R() - 0.5) * w.r * 1.3, R() * w.r * 0.7, (R() - 0.5) * w.r * 1.3)); tube(bark, [m, m.clone().lerp(e, 0.5).add(V(0, 0.08, 0)), e], [0.026, 0.018, 0.007], 4, BARK_OAK); } }
-  const nK = [20, 9, 5][lod], D = V(), N = V(), A = V(), T = V();
-  for (const w of W) { const b0 = R() * 6.28; for (let k = 0; k < nK; k++) {
-    const y = 1 - (k + 0.5) / nK * 1.75, r = Math.sqrt(Math.max(0, 1 - y * y)), a = b0 + k * 2.39996; A.set(Math.cos(a) * r, y, Math.sin(a) * r).addScaledVector(w.d, 0.45).normalize(); T.set(R() - 0.5, R() - 0.35, R() - 0.5).addScaledVector(A, -A.dot(T)).normalize(); D.copy(A).multiplyScalar(k % 3 ? 0.62 : 1.3).add(T).normalize();   // Zweige liegen wie Schindeln auf der Wolke, jeder dritte steht heraus
-    const len = w.r * (0.95 + R() * 0.4) * [1, 1.35, 1.95][lod], P = w.c.clone().addScaledVector(A, w.r * (0.3 + R() * 0.35)).addScaledVector(D, -len * [0.3, 0.36, 0.42][lod]), tip = P.clone().addScaledVector(D, len), q = Math.min(1.15, Math.hypot((tip.x - C.x) / rad.x, (tip.y - C.y) / rad.y, (tip.z - C.z) / rad.z)), hoch = 0.5 + 0.5 * Math.min(1, Math.max(-1, (tip.y - C.y) / rad.y));
-    N.copy(A).multiplyScalar(0.6).addScaledVector(w.d, 0.45).addScaledVector(UP, 0.2).normalize(); const sh = (0.38 + 0.62 * q * q) * (0.66 + 0.34 * hoch) * (0.88 + R() * 0.24), s1 = Math.min(1.12, sh * 1.12);
-    zweigkarte(leaf, R, P, D.clone(), len, len * [0.98, 1.0, 1.1][lod], Math.floor(R() * 4), N, mulc([1, 1, 1], sh * 0.66), mulc([1, 1, 1], s1), lod ? 1 : 2, A, 1.3);
-  } }
+  const { B, M, rad } = eiche(seed), R = makeRng(seed + 78 + (lod >> 1)), W = makeRng(seed + 5), bark = new Geo(false), leaf = new Geo(true);
+  astwerk(bark, B, [0.0085, 0.02, 0.045][lod], lod, BARK_OAK, (y) => 0.045 * Math.exp(-Math.max(0, y) * 1.1) + 0.12 * Math.exp(-Math.max(0, y + 0.1) * 5.5));
+  if (!lod) for (let j = 0; j < 5; j++) { const a = j / 5 * 6.28 + W() * 0.6, o = V(Math.cos(a), 0, Math.sin(a)); tube(bark, [V(o.x * 0.1, 0.5, o.z * 0.1), V(o.x * 0.3, 0.16, o.z * 0.3), V(o.x * 0.62, -0.1, o.z * 0.62)], [0.14, 0.1, 0.04], 5, mulc(BARK_OAK, 0.8)); }
+  laubwerk(leaf, B, R, M, rad, [{ abstand: 0.225, dick: 0.0135, len: 0.88, seg: 2 }, { abstand: 0.225, dick: 0.0135, len: 0.88, seg: 1 }, { abstand: 0.62, dick: 0.0135, len: 1.5, seg: 1 }][lod]);   // in mittlerer Entfernung dieselben Zweige, nur ungeknickt: weniger, dafür größere Zweige sahen aus wie Riesenblätter
   return { bark: bark.build(), leaf: leaf.build() };
 }
 
@@ -225,24 +235,26 @@ function makePalm(seed, lod) {
   return { bark: bark.build(), leaf: leaf.build() };
 }
 
-/** Busch: mehrere Triebe aus dem Boden, daran nach außen zeigende Zweige */
+/** Busch: viele Ruten aus einem Wurzelstock, die sich nach außen neigen und dort verzweigen */
+function strauch(seed) {
+  if (GERUEST[seed]) return GERUEST[seed]; const R = makeRng(seed), start = [{ von: -1, pts: [[0, -0.05, 0], [0, 0.02, 0]] }], n = 7 + Math.floor(R() * 3), M = V(0, 0.5, 0), rad = V(0.72 + R() * 0.14, 0.62 + R() * 0.12, 0.72 + R() * 0.14), a0 = R() * 6.28;
+  for (let k = 0; k < n; k++) { const a = a0 + k * 2.39996 + R() * 0.6, st = 0.25 + 0.7 * Math.sqrt((k + 0.4) / n), pts = []; let q = [0, 0.02, 0], w = 1.45 - st * 0.75; for (let i = 0; i < 4; i++) { q = [q[0] + Math.cos(a) * Math.cos(w) * 0.1, q[1] + Math.sin(w) * 0.1, q[2] + Math.sin(a) * Math.cos(w) * 0.1]; w -= 0.05 + R() * 0.1; pts.push(q); } start.push({ von: 1, pts }); }
+  const beule = Array.from({ length: 7 }, () => [W3(R), -0.2 + R() * 0.55]), krone = () => { for (;;) { const d = W3(R), f = R() ** 0.45; if (d[1] < -0.55) continue; let s = 1; for (const [b, k] of beule) { const c = b[0] * d[0] + b[1] * d[1] + b[2] * d[2]; if (c > 0) s += k * c ** 6; } return [d[0] * rad.x * f * s, Math.max(0.12, M.y + d[1] * rad.y * f * s), d[2] * rad.z * f * s]; } };
+  return (GERUEST[seed] = { B: geaest(R, { start, krone, punkte: 420, schritt: 0.09, nah: 0.115, weit: 0.8, traege: 0.6, hoch: 0.08, wirr: 0.34, spitze: 0.0032, fuss: 0.03, grenze: 900 }), M, rad });
+}
 function makeBush(seed, lod) {
-  const R = makeRng(seed), bark = new Geo(false), leaf = new Geo(true), nT = [13, 8, 5][lod], nK = [9, 5, 2][lod], N = V();
-  for (let k = 0; k < nT; k++) {
-    const a = k * 2.39996 + R() * 0.5, st = 0.2 + 0.75 * Math.sqrt((k + 0.5) / nT), h = (1.12 - st * 0.5) * (0.8 + R() * 0.35), B = V(Math.cos(a) * 0.12 * st, 0, Math.sin(a) * 0.12 * st), E = V(Math.cos(a) * st * 0.72, h * 0.8, Math.sin(a) * st * 0.72), M = B.clone().lerp(E, 0.5).add(V(0, 0.12, 0)); if (lod < 2) tube(bark, lod ? [B, E] : [B, M, E], lod ? [0.018, 0.006] : [0.024, 0.016, 0.006], lod ? 3 : 4, BARK_OAK);
-    for (let j = 0; j < nK; j++) { const t = 0.15 + 0.85 * (j + 1) / nK, P = B.clone().lerp(M, Math.min(1, t * 2)); if (t > 0.5) P.lerp(E, (t - 0.5) * 2); const w = a + (R() - 0.5) * 2.6, D = V(Math.cos(w) * (0.75 - t * 0.3), 0.35 + t * 0.55 + (R() - 0.5) * 0.4, Math.sin(w) * (0.75 - t * 0.3)).normalize(), len = (0.42 + R() * 0.24) * [1, 1.4, 2.2][lod];
-      N.copy(D).multiplyScalar(0.6).addScaledVector(UP, 0.45).normalize(); const sh = (0.5 + 0.5 * Math.min(1, P.length() / 0.95)) * (0.86 + R() * 0.28); zweigkarte(leaf, R, P, D, len, len, Math.floor(R() * 4), N, mulc([1, 1, 1], sh * 0.62), mulc([1, 1, 1], sh * 1.08), lod ? 1 : 2, V(Math.cos(a), 0.5, Math.sin(a)).normalize(), 1.6); }
-  }
+  const { B, M, rad } = strauch(seed), R = makeRng(seed + 91 + lod), bark = new Geo(false), leaf = new Geo(true); if (lod < 2) astwerk(bark, B, [0.0042, 0.009][lod], lod, BARK_OAK);
+  laubwerk(leaf, B, R, M, rad, [{ abstand: 0.1, dick: 0.0075, len: 0.42, seg: 2, ast: 0.012, streu: 1.6 }, { abstand: 0.19, dick: 0.0075, len: 0.56, seg: 1, ast: 0.012, streu: 1.6 }, { abstand: 0.31, dick: 0.009, len: 0.8, seg: 1, ast: 0.012, streu: 1.6 }][lod]);
   if (!bark.i.length) tube(bark, [V(0, 0, 0), V(0, 0.2, 0)], [0.02, 0.01], 3, BARK_OAK);
   return { bark: bark.build(), leaf: leaf.build() };
 }
 
 const KINDS = {
-  pine: { make: fichteNah, variants: 3, tex: 'pine', surf: SURF.bark, rough: 0.82 },
-  oak: { make: makeOak, variants: 3, tex: 'oak', surf: SURF.bark, rough: 0.72 },
-  palm: { make: makePalm, variants: 2, tex: 'palm', surf: SURF.bark, rough: 0.6 },
-  bush: { make: makeBush, variants: 3, tex: 'bush', surf: SURF.bark, rough: 0.95 },
-  dead: { make: makeDead, variants: 4, tex: 'flechte', surf: SURF.bark, rough: 0.9 },
+  pine: { make: fichteNah, variants: 3, surf: SURF.bark, rough: 0.82 },
+  oak: { make: makeOak, variants: 3, surf: SURF.bark, rough: 0.72 },
+  palm: { make: makePalm, variants: 2, surf: SURF.bark, rough: 0.6 },
+  bush: { make: makeBush, variants: 3, surf: SURF.bark, rough: 0.95 },
+  dead: { make: makeDead, variants: 4, surf: SURF.bark, rough: 0.9 },
 };
 const GEOS = {}, MATS = {};
 export function geos(kind, variant, lod) {
@@ -253,13 +265,13 @@ export function geos(kind, variant, lod) {
 /** Laubflächen als Stichproben für die Sicht der Gegner (ai/vision.js): je vier Werte – Abstand vom Stamm, Höhe, Fläche, waagerechter Anteil der Normale.
  *  Durchsichtige Stellen der Blatttextur zählen nicht mit. */
 export function leafSamples(kind, variant) {
-  const g = geos(kind, variant, false).leaf, P = g.attributes.position, T = g.attributes.uv, I = g.index, img = textures()[KINDS[kind].tex].image, out = [], A = V(), B = V(), C = V(), U = V(), W = V(), N = V();
+  const g = geos(kind, variant, false).leaf, P = g.attributes.position, T = g.attributes.uv, I = g.index, B2 = TEX[kind].userData.deckung, out = [], A = V(), B = V(), C = V(), U = V(), W = V(), N = V();
   for (let i = 0; i < I.count; i += 3) {
     const a = I.getX(i), b = I.getX(i + 1), c = I.getX(i + 2); A.fromBufferAttribute(P, a); B.fromBufferAttribute(P, b); C.fromBufferAttribute(P, c);
     N.crossVectors(U.subVectors(B, A), W.subVectors(C, A)); const area = N.length() / 2; if (area < 1e-6) continue; const nh = Math.hypot(N.x, N.z) / (area * 2), n = Math.max(2, Math.ceil(Math.sqrt(area / 0.012)));
     for (let p = 0; p < n; p++) for (let q = 0; q < n - p; q++) {
       const u = (p + 1 / 3) / n, v = (q + 1 / 3) / n, w = 1 - u - v, tu = T.getX(a) * w + T.getX(b) * u + T.getX(c) * v, tv = T.getY(a) * w + T.getY(b) * u + T.getY(c) * v;
-      const ix = Math.min(img.width - 1, Math.max(0, Math.floor(tu * img.width))), iy = Math.min(img.height - 1, Math.max(0, Math.floor(tv * img.height))); if (img.data[(iy * img.width + ix) * 4 + 3] < 110) continue;
+      const ix = Math.min(B2.w - 1, Math.max(0, Math.floor(tu * B2.w))), iy = Math.min(B2.h - 1, Math.max(0, Math.floor(tv * B2.h))); if (B2.d[iy * B2.w + ix] < 110) continue;
       const x = A.x * w + B.x * u + C.x * v, y = A.y * w + B.y * u + C.y * v, z = A.z * w + B.z * u + C.z * v; out.push(Math.hypot(x, z), y, area * 2 / (n * (n + 1)), nh);
     }
   }
@@ -285,47 +297,51 @@ export function liegendLaub(kind, farbe) {
 }
 function materials(kind) {
   if (MATS[kind]) return MATS[kind];
-  const K = KINDS[kind], T = textures();
+  const K = KINDS[kind], T = TEX[kind];
   const bark = applySurface(new THREE.MeshStandardMaterial({ vertexColors: true }), 'const' + K.surf);
   const prev = bark.onBeforeCompile;
   bark.onBeforeCompile = (sh, r) => {
     prev(sh, r); sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU;
     sh.vertexShader = WIND_PARS + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WIND_VERT(false));
   };
-  bark.customProgramCacheKey = () => 'flora-bark' + K.surf;
-  const leaf = new THREE.MeshStandardMaterial({ map: T[K.tex], alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: K.rough, metalness: 0 });
+  bark.customProgramCacheKey = () => 'flora-bark';
+  const leaf = new THREE.MeshStandardMaterial({ map: T, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: K.rough, metalness: 0 });
   leaf.onBeforeCompile = (sh) => {
-    sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU; sh.uniforms.uFloraSun = sunU; sh.uniforms.uFloraSunCol = sunColU; sh.uniforms.uFloraN = { value: T[K.tex].userData.normale };
+    sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU; sh.uniforms.uFloraN = { value: T.userData.normale };
     sh.vertexShader = WIND_PARS + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WIND_VERT(true));
-    sh.fragmentShader = 'uniform vec3 uFloraSun; uniform vec3 uFloraSunCol; uniform sampler2D uFloraN;\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform sampler2D uFloraN;\n' + sh.fragmentShader
       // Kronen-Normalen nicht je nach Flächenseite umdrehen (weiche, volumenhafte Schattierung)
       // Flächen, die man fast von der Kante sieht, verschwinden (sonst schmale, verzerrte Streifen)
-      .replace('#include <alphatest_fragment>', 'diffuseColor.a *= smoothstep(0.16, 0.5, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))) + 0.02);\n#include <alphatest_fragment>')
+      .replace('#include <alphatest_fragment>', 'diffuseColor.a *= smoothstep(0.16, 0.5, abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition))) + 0.02);\n' + DECKUNG)
       .replace('#include <normal_fragment_begin>', `vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;
 #ifdef FLORA_N
       { // jedes Blatt hat seine eigene Neigung (Normalen aus dem Zweigbild)
         vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 s0 = dFdx(vMapUv), s1 = dFdy(vMapUv); vec3 a0 = cross(q1, normal), a1 = cross(normal, q0), Tg = a0 * s0.x + a1 * s1.x, Bt = a0 * s0.y + a1 * s1.y;
-        float dt = max(dot(Tg, Tg), dot(Bt, Bt)), sc = dt == 0.0 ? 0.0 : inversesqrt(dt); vec3 mN = texture2D(uFloraN, vMapUv).xyz * 2.0 - 1.0; normal = normalize(Tg * sc * mN.x + Bt * sc * mN.y + normal * max(mN.z, 0.35)); }
+        float dt = max(dot(Tg, Tg), dot(Bt, Bt)), sc = dt == 0.0 ? 0.0 : inversesqrt(dt); vec2 mN = texture2D(uFloraN, vMapUv, uMip.x).xy * 2.0 - 1.0; normal = normalize(Tg * sc * mN.x + Bt * sc * mN.y + normal * sqrt(max(1.0 - dot(mN, mN), 0.1225))); }
 #endif`)
       // Durchlicht: gegen die Sonne gesehen leuchten Blätter gelbgrün auf
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.55; material.specularF90 = 0.12;')   // Wachsschicht: matter Schimmer, aber kein weißer Glanz im Streiflicht
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.4; material.specularF90 = 0.07;')   // Wachsschicht: matter Schimmer, aber kein weißer Glanz im Streiflicht
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
-      { vec3 Ls = normalize((viewMatrix * vec4(uFloraSun, 0.0)).xyz); float back = pow(max(dot(-normalize(vViewPosition), Ls), 0.0), 3.0);
-        reflectedLight.indirectDiffuse *= vec3(1.5, 1.42, 1.3);   // Streulicht zwischen den Blättern: Laub im Schatten ist nie schwarz
-        reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.15, 1.2, 0.55) * uFloraSunCol * back * 0.05; }`);
+      reflectedLight.indirectDiffuse *= vec3(1.08, 1.06, 0.98);   // Streulicht zwischen den Blättern: Laub im Schatten ist nie schwarz
+${DURCHLICHT('vec3(1.12, 1.16, 0.30)', '0.72', '0.55', '0.5')}`);
   };
-  leaf.customProgramCacheKey = () => 'flora-leaf-nah';
-  leaf.defines = { ...leaf.defines, FLORA_N: 1 };
-  const leafLo = leaf.clone(); leafLo.defines = { ...leafLo.defines }; delete leafLo.defines.FLORA_N; leafLo.alphaTest = 0.4; leafLo.onBeforeCompile = leaf.onBeforeCompile; leafLo.customProgramCacheKey = () => 'flora-leaf-fern';   // fern: mehr Deckung
+  leaf.customProgramCacheKey = () => 'flora-leaf-nah3';
+  leaf.defines = { ...leaf.defines, FLORA_N: 1, LAUB: 1 }; if ((G.settings.quality ?? 2) >= 1) leaf.defines.WEICHE_DECKUNG = 1;
+  let leafLo = leaf; if ((G.settings.quality ?? 2) < 2) { leafLo = leaf.clone(); leafLo.defines = { ...leaf.defines }; delete leafLo.defines.FLORA_N; leafLo.onBeforeCompile = leaf.onBeforeCompile; leafLo.customProgramCacheKey = () => 'flora-leaf-fern2'; }   // auf schwachen Geräten ohne eigene Neigung jedes Blatts
   return (MATS[kind] = { bark, leaf, leafLo });
 }
 
 export class Flora {
-  constructor() { this.items = []; this.chunks = []; this.fall = null; }
+  /** Pflanzenarten, die auf der Karte stehen (für ladePflanzen) */
+  arten() { return new Set([...this.items, ...this.weit].map((i) => i.kind)); }
+  constructor() { this.items = []; this.weit = []; this.fall = null; }
   /** Explosion am Stamm: Bäume im Umkreis R (m) brechen und stürzen um (world/baumfall.js) */
   druck(x, y, z, R, owner) { if (this.fall) this.fall.druck(x, y, z, R, owner); }
   /** Pflanze vormerken: kind = pine | oak | palm | bush; tint = Farbstich des Laubs (THREE.Color oder null) */
   add(kind, x, y, z, s, rot, tint) { this.items.push({ kind, x, y, z, s, rot, tint, v: this.items.length }); }
+
+  /** Baum weit hinter dem Kartenrand: gibt es nur als Bild */
+  fern(kind, x, y, z, s, rot, tint) { this.weit.push({ kind, x, y, z, s, rot, tint }); }
 
   /** Performance: je Pflanzenart ein BatchedMesh für Rinde und je eines für nahes/fernes Laub – alle Varianten und Detailstufen
    *  in einem Zeichenaufruf (Multi-Draw), Sichtprüfung je Pflanze. Vorher: eine Instanzgruppe je Kachel, Art und Variante (Hunderte Aufrufe). */
@@ -337,6 +353,7 @@ export class Flora {
       if (!byKind.has(it.kind)) byKind.set(it.kind, []);
       byKind.get(it.kind).push(it);
     }
+    for (const it of this.weit) if (!byKind.has(it.kind)) byKind.set(it.kind, []);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = V(), s = V(), c = new THREE.Color(), R = makeRng(4242);
     const count = (gs, k) => gs.reduce((a, g) => [a[0] + g[k].attributes.position.count, a[1] + g[k].index.count], [0, 0]);
     for (const [kind, list] of byKind) {
@@ -359,9 +376,15 @@ export class Flora {
       const bo = (x, z) => (G.terrain ? G.terrain.heightAt(x, z) : 0), nv = K.variants;   // Schatten: ab 9 m Abstand reicht die mittlere, ab da nie die feinste Form
       schnell(bark, { boden: bo, fern: (g) => { const k = idB.indexOf(g); return k < nv ? idB[k + nv] : g; } }); schnell(leafHi, { boden: bo }); schnell(leafLo, { boden: bo });
       leafHi.userData.noAO = leafLo.userData.noAO = true;
-      this.batches.push({ kind, list, bark, leafHi, leafLo, idB, idL, nv: K.variants });
+      const weit = this.weit.filter((w) => w.kind === kind), rt = surfaceTint(K.surf), rindenton = [...rt.mean, rt.abs], atlas = aufnehmen(kind, hiG, TEX[kind], rindenton), bild = new Fernbaeume(kind, n, atlas, floraTime, windU, K.rough);
+      list.forEach((it, i) => { it.ibild = i; it.alsBild = false; bild.setze(i, it.x, it.y, it.z, it.s, it.sy, it.rot, it.variant, it.laubfarbe, false); });
+      // Wald im Umland: in Himmelsrichtungen geteilt, was hinter der Kamera liegt, wird nicht gezeichnet
+      const sekt = Array.from({ length: 12 }, () => []); for (const it of weit) sekt[Math.floor((Math.atan2(it.z, it.x) / 6.28319 + 0.5) * 11.999)].push(it);
+      for (const L of sekt) { if (!L.length) continue; const w = new Fernbaeume(kind, L.length, atlas, floraTime, windU, K.rough, bild.netz.material); L.forEach((it, i) => { const v = 0.80 + R() * 0.36, hue = R(); c.setRGB(v * (0.92 + hue * 0.2), v, v * (0.82 + (1 - hue) * 0.2)); if (it.tint) c.multiply(it.tint); w.setze(i, it.x, it.y, it.z, it.s, it.s * (0.88 + R() * 0.26), it.rot, Math.floor(R() * K.variants), c, true); w.art.array[i * 4 + 3] = 2; }); w.gruppe(); w.netz.name = 'wald:' + kind; scene.add(w.netz); }
+      bild.fertig(); scene.add(bild.netz);
+      this.batches.push({ kind, list, bark, leafHi, leafLo, idB, idL, nv: K.variants, bild });
     }
-    this.items = [];
+    this.items = []; this.weit = []; werkzeugWeg();
     return this;
   }
 
@@ -369,14 +392,14 @@ export class Flora {
     floraTime.value = time;
     const w = G.wind || { x: 0, z: 0 }; windU.value.set(w.x * 0.35 + 0.3, w.z * 0.35 + 0.15);
     windL.value.copy(windU.value).multiplyScalar(0.2); if (this.fall) { const dt = Math.max(0, Math.min(0.05, time - (this.t0 ?? time))); this.t0 = time; if (dt > 0) this.fall.update(dt, cam); }
-    if (G.atmo) { sunU.value.copy(G.atmo.sunDir); sunColU.value.copy(G.atmo.sunCol); }
     if ((this.lodN++ % 6) !== 0) return;   // Detailstufen nur alle sechs Bilder prüfen
-    const hiD = HI_DIST[G.settings.quality] || 0, far = this.far;
+    const Q = G.settings.quality, K = G.camera, zoom = K && G.settings.fov ? Math.min(7, Math.max(1, Math.tan(G.settings.fov * 0.00872665) / Math.tan(K.fov * 0.00872665))) : 1, hiD = (HI_DIST[Q] || 0) * zoom, biD = this.bildAb ?? (BILD_AB[Q] || 50) * zoom;   // durchs Zielfernrohr zählt die scheinbare Entfernung
     for (const b of this.batches) for (const it of b.list) {
       if (it.weg) continue;
-      const d = Math.hypot(it.x - cam.x, it.z - cam.z) - 4 * it.s, vis = d < far, hi = vis && d < hiD, fern = !hi && d > hiD + (it.fern ? 30 : 36);
-      if (hi === it.hi && vis === it.vis && fern === it.fern) continue;   // nur Änderungen schreiben (jede Änderung erzwingt neues Sortieren)
-      if (hi !== it.hi || fern !== it.fern) { b.bark.setGeometryIdAt(it.ib, b.idB[(hi ? 0 : fern ? 2 * b.nv : b.nv) + it.variant]); if (!hi) b.leafLo.setGeometryIdAt(it.il, b.idL[(fern ? b.nv : 0) + it.variant]); it.fern = fern; }
+      const d = Math.hypot(it.x - cam.x, it.z - cam.z) - 4 * it.s, bild = d > biD - (it.alsBild ? 3 : 0), hi = !bild && d < hiD, vis = !bild || d < SCHATTEN_BIS;
+      if (hi === it.hi && vis === it.vis && bild === it.alsBild) continue;   // nur Änderungen schreiben
+      if (hi !== it.hi || bild !== it.alsBild) { b.bark.setGeometryIdAt(it.ib, b.idB[(hi ? 0 : bild ? 2 * b.nv : b.nv) + it.variant]); if (!hi) b.leafLo.setGeometryIdAt(it.il, b.idL[(bild ? b.nv : 0) + it.variant]); }
+      if (bild !== it.alsBild) { it.alsBild = bild; b.bild.sichtbar(it.ibild, bild); b.bark.nurSchatten[it.ib] = b.leafLo.nurSchatten[it.il] = bild ? 1 : 0; }
       if (vis !== it.vis) b.bark.setVisibleAt(it.ib, vis);
       it.hi = hi; it.vis = vis; b.leafHi.setVisibleAt(it.ih, hi); b.leafLo.setVisibleAt(it.il, vis && !hi);
     }

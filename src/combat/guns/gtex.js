@@ -4,7 +4,7 @@ import * as THREE from 'three';
 // UV-Koordinaten der Profilteile sind Meter (Seitenansicht z/y) -> Wiederholung pro Meter.
 
 function rnd(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
-function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; }   // im Arbeitsspeicher zeichnen: von der Grafikkarte zurücklesen kostete eine Viertelsekunde
 function tex(c, rx, ry, srgb) {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
   t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t;

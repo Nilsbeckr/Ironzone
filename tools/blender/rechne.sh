@@ -7,4 +7,4 @@ if ! mkdir "$SPERRE" 2>/dev/null; then
   mkdir -p "$SPERRE"
 fi
 echo $$ > "$SPERRE/pid"; trap 'rm -f "$SPERRE/pid"; rmdir "$SPERRE"' EXIT
-F=$1; shift; nice -n 15 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python "tools/blender/$F" -- "$@" 2>&1 | grep -v "^Fra\|^$\|Saved\|Time:\|^Blender \|quit"
+F=$1; shift; nice -n 15 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup -t 5 --python "tools/blender/$F" -- "$@" 2>&1 | grep --line-buffered -v "^Fra\|^$\|Saved\|Time:\|^Blender \|quit"

@@ -178,7 +178,7 @@ export function buildBuero(seed = 11) {
       raeume: [[-FX, FX, H, -FZ, FZ], [-9, 9, 7.1, -9, 9], [TER[0], TER[1], 7.1, TER[2] + 0.2, TER[3]]] },
     points: [{ id: 'A', name: 'A', label: 'Büro Nordwest', x: -20, z: -20.3, r: 6 }, { id: 'B', name: 'B', label: 'Büro Südwest', x: -23.8, z: 19.9, r: 6 }, { id: 'C', name: 'C', label: 'Atrium', x: 0, z: 0, r: 6.5 }, { id: 'D', name: 'D', label: 'Büro Nordost', x: 20, z: -20.3, r: 6 }, { id: 'E', name: 'E', label: 'Schulung', x: 15.5, z: 25, r: 6 }],
     bases: [{ x: -36.5, z: 3, yaw: -PI2 }, { x: 36.5, z: 3, yaw: PI2 }], cover: b.coverSpots, builder: b, viewDist: 95, bounds: { minX: -FX + 0.3, maxX: FX - 0.3, minZ: -FZ + 0.3, maxZ: TER[3] - 0.2 },
-    env: { sky: 0x86b8e6, horizon: 0xe2ecf2, fog: 0xc4d2dc, fogNear: 90, fogFar: 1100, sun: 0xfff2dd, sunI: 2.4, hemiSky: 0xcfe3ff, hemiGround: 0x777777, hemiI: 1.1, sunDir: [0.5, 0.56, 0.66], skyImg: 'kloofendal_43d_clear', skyU: 0.5996, nass: 0 },
+    env: { sky: 0x86b8e6, horizon: 0xe2ecf2, fog: 0xc4d2dc, fogNear: 90, fogFar: 1100, sun: 0xfff2dd, sunI: 2.4, hemiSky: 0xcfe3ff, hemiGround: 0x777777, hemiI: 1.1, sunDir: [0.5, 0.56, 0.66], nass: 0 },
     wind: { x: rng.range(-3, 3), z: rng.range(-3, 3) },
   };
   return map;

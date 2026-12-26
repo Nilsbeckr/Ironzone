@@ -10,13 +10,13 @@ export function nightEnv(env, map) {
   const horror = map && map.id === 'horror', sd = env.sunDir;
   const az = Math.atan2(sd[2], sd[0]) + Math.PI * 0.85, el = horror ? 0.5 : 0.62;   // Mond in einer anderen Himmelsrichtung als die Tagessonne
   return {
-    ...env, night: true, skyImg: null,
+    ...env, night: true,
     sunDir: [Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)],
-    sunI2: horror ? 0.62 : 0.75, moonCol: 0x9fb6ff,
-    fog: horror ? 0x0c1219 : 0x101823, hazeI: 1,
+    sunI2: horror ? 0.36 : 0.42, moonCol: 0x9fb6ff,   // Mondlicht zeigt nur Umrisse; was man sehen will, muss man anleuchten
+    fog: horror ? 0x070b10 : 0x0a0f16, hazeI: 1, bergSicht: horror ? 520 : 900,
     fogFar: Math.min(env.fogFar, horror ? 62 : 120),
     zenith: horror ? 0x020308 : 0x02040b, clouds: horror ? 0.62 : 0.45, cirrus: 0.25,
-    envI: horror ? 1.25 : 1.35, exposure: (env.exposure ?? 0.62) * 1.35,
+    envI: horror ? 0.95 : 1.0, exposure: (env.exposure ?? 0.62) * 1.3,
     hemiGround: 0x141a14, snow: (env.snow ?? 0.6) * 0.5,
   };
 }
@@ -47,14 +47,14 @@ export class Flashlight {
     const n = quality >= 3 ? 2048 : quality >= 1 ? 1024 : 512;
     L.shadow.mapSize.set(n, n); L.shadow.camera.near = 0.25; L.shadow.camera.far = 45; L.shadow.bias = -0.00012; L.shadow.normalBias = 0.025; L.shadow.radius = 2;
     scene.add(L, L.target);
-    this.on = true; this.k = 0; this.dir = new THREE.Vector3(0, 0, -1); this.pos = new THREE.Vector3(); this.flick = 0; this.adapt = 1;
+    this.on = true; this.k = 0; this.dir = new THREE.Vector3(0, 0, -1); this.pos = new THREE.Vector3(); this.flick = 0; this.adapt = 1; this.weit = 30;   // weit: Entfernung der angestrahlten Fläche (m)
     this.power = 300;   // Lichtstärke im Kern (bei Abfall 1,5: ~4 in 13 m wie physikalisch 700 cd)
   }
   toggle() { this.on = !this.on; if (G.audio) G.audio.click(); }
   /** Lage aus der Ego-Waffe übernehmen: Linse und Laufrichtung im Raum der Waffenkamera -> Welt */
   update(dt, player) {
     const L = this.light, cam = G.camera, alive = player && player.s.alive;
-    this.k += ((this.on && alive ? 1 : 0) - this.k) * Math.min(1, dt * 30);
+    this.k += ((this.on && alive ? 1 : 0) - this.k) * Math.min(1, dt * 75);   // eine LED ist sofort an und sofort aus
     // Flackern selten und kurz (Wackelkontakt bei harten Stößen)
     if (this.flick > 0) this.flick -= dt;
     L.intensity = this.power * this.k * this.adapt * (this.flick > 0 ? 0.25 + 0.75 * (Math.sin(G.time * 90) > 0 ? 1 : 0) : 1);
@@ -73,8 +73,7 @@ export class Flashlight {
       this.pos.set(0.14, -0.16, -0.25).applyMatrix4(cam.matrixWorld);
       want.set(0, 0, -1).transformDirection(cam.matrixWorld);
     }
-    // ganz leichte Trägheit: der Lichtkegel schwingt beim schnellen Herumreißen kurz nach
-    this.dir.lerp(want, 1 - Math.exp(-dt * 40)).normalize();
+    this.dir.copy(want).normalize();   // sitzt fest an der Waffe: Was sich beim Herumreißen träge bewegt, ist die Waffe selbst
     // Helligkeitsanpassung des Auges: trifft der Kern eine nahe Fläche oder einen Gegner, regelt sich die Lampe herunter (sonst wäre Nahes weiß überstrahlt)
     const d = this.dir, p = this.pos, h = G.world.raycast(p.x, p.y, p.z, d.x, d.y, d.z, 30, 'bullet');
     let dh = h ? h.t : 30;
@@ -85,8 +84,8 @@ export class Flashlight {
       if (t <= 0 || t >= dh) continue;
       if (Math.hypot(ox - d.x * t, oy - d.y * t, oz - d.z * t) < (s.monster ? 1.2 : 0.45) + t * 0.12) dh = t;
     }
-    const aw = Math.min(1, Math.max(0.2, (dh / 9) ** 1.1));
-    this.adapt += (aw - this.adapt) * Math.min(1, dt * (aw < this.adapt ? 9 : 2.5));
+    this.weit = dh; const aw = Math.min(1, Math.max(0.2, (dh / 9) ** 1.1));
+    this.adapt += (aw - this.adapt) * Math.min(1, dt * (aw < this.adapt ? 24 : 9));
     L.position.copy(this.pos);
     L.target.position.copy(this.pos).addScaledVector(this.dir, 10);
     L.target.updateMatrixWorld();

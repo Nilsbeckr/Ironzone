@@ -1,6 +1,6 @@
 """Zweigbilder aus echten 3D-Zweigen: jede Nadel und jedes Blatt ist Geometrie, Cycles rechnet Farbe mit Umgebungsverschattung und die Normalen.
 Blender --background --factory-startup --python tools/blender/pflanzen.py -- <fichte|laub|busch|palme|wiese> <Zielordner> [Breite]
-Aufteilung wie in src/world/flora.js (fichte 2:1 = flacher Ast | Vorhang | 2×2 Zweige; laub/busch 1:1 = 2×2 Zweige, Basis unten). Einheit: 1 = Bildhöhe eines großen Feldes"""
+Aufteilung wie in src/world/flora.js (fichte 2:1 = 4×2 Zweige, die letzten beiden hängend; laub/busch 1:1 = 2×2 Zweige, Basis unten). Einheit: 1 = Bildhöhe eines großen Feldes"""
 import bpy, sys, os, math, numpy as np
 A = sys.argv[sys.argv.index('--') + 1:]; art, ziel = A[0], A[1]; W = int(A[2]) if len(A) > 2 else 2048; R = np.random.default_rng({'fichte': 5, 'laub': 11, 'busch': 47, 'palme': 7, 'wiese': 31}[art])
 nrm = lambda v: v / np.maximum(1e-9, np.linalg.norm(v, axis=-1, keepdims=True))
@@ -27,54 +27,45 @@ def nadeln(P, len_, dichte, l, dick, hell, jung=0.0, oben=0.35):
     v = np.concatenate([ring(p, 0.7), ring(m, 1.0), sp[:, None]], 1).reshape(-1, 3); o = np.arange(n)[:, None, None] * 7; f = np.array([[0, 1, 4], [0, 4, 3], [1, 2, 5], [1, 5, 4], [2, 0, 3], [2, 3, 5], [3, 4, 6], [4, 5, 6], [5, 3, 6]])[None]
     j = jung * np.clip((t - 0.55) / 0.45, 0, 1); h = hsl(100 - j * 20 + R.normal(0, 5, n), 0.25 + 0.13 * j, hell * R.uniform(0.8, 1.2, n) + 0.1 * j); tot = R.random(n) < 0.012; h[tot] = hsl(32, 0.4, 0.3); dazu(v, (f + o).reshape(-1, 3), np.repeat(h, 7, 0))
 HOLZ = np.array([0.33, 0.25, 0.17]); JUNG = np.array([0.46, 0.36, 0.21])
-def fichtenzweig(cx, y0, S, haengt, seite=0):
-    """Zweig (Basis unten): Trieb mit gegenständigen Seitentrieben in einer Ebene, daran kurze Triebe; alles ringsum benadelt"""
-    st = bahn((cx, y0 + S * 0.004, 0), (R.normal(0, 0.03), 1, 0.05), S * 0.93, 12, 0.03, (0, 0, -0.02)); l, d = S * 0.034, S * 0.0046; holz(st, S * 0.005, S * 0.0016, HOLZ); nadeln(st, S * 0.93, 210 / S, l, d, 0.27, 0.6); N = 15 if haengt else 13
+def fichtenzweig(cx, y0, S, haengt):
+    """Zweig (Basis unten): ein Trieb, zu beiden Seiten dicht an dicht lange Seitentriebe wie Flaschenbürsten; nur nahe der Basis tragen sie selbst kurze Triebe. Alles ringsum fein benadelt"""
+    st = bahn((cx, y0 + S * 0.004, 0), (R.normal(0, 0.05), 1, 0.05), S * 0.9, 14, 0.045, (0, 0, -0.02)); l, d = S * 0.036, S * 0.0027; holz(st, S * 0.0055, S * 0.0016, HOLZ); nadeln(st, S * 0.9, 330 / S, l, d, 0.24, 0.6); N = 17 if haengt else 19
     for i in range(N):
         for s in (-1, 1):
-            t = (i + 0.35 + (0.4 if s > 0 else 0) + R.normal(0, 0.12)) / N; um = 0.5 + 0.5 * math.sin(t * 2.6 + 0.35) if haengt else min(1, 0.35 + t * 2.4) * max(0, 1 - t) ** 0.72 * 1.32 + 0.1; L = S * 0.43 * um * R.uniform(0.74, 1.1)
-            if L < S * 0.03 or t > 0.985 or R.random() < 0.04: continue
-            p, _ = an(st, np.array(t)); a = 0.62 if haengt else 0.9 - t * 0.2 + R.uniform(-0.08, 0.1); z = bahn(p, (s * math.sin(a), math.cos(a), R.normal(0.02, 0.12)), L, 8, 0.05, (0, 0.012, -0.03)); holz(z, S * 0.0026, S * 0.001, JUNG); nadeln(z, L, 235 / S, l * 0.95, d * 0.95, 0.25, 0.9)
-            m = int(L / (S * 0.058))
-            for k in range(1, m + 1):
-                u = k / (m + 1); l2 = L * 0.38 * (1 - u * 0.65) * R.uniform(0.7, 1.2)
-                if l2 < S * 0.02: continue
-                q, _ = an(z, np.array(u)); b = a * s + (1 if k % 2 else -1) * R.uniform(0.66, 0.95); y = bahn(q, (math.sin(b), math.cos(b), R.normal(0, 0.2)), l2, 5, 0.06, (0, 0.01, -0.03)); holz(y, S * 0.0018, S * 0.0008, JUNG); nadeln(y, l2, 250 / S, l * 0.86, d * 0.9, 0.25, 1.0)
-def ast(cx, H, S):
-    """ganzer Ast von oben für die Ferne (S breit, H hoch)"""
-    st = bahn((cx, 0.004, 0), (0, 1, 0), H * 0.955, 14, 0.02); holz(st, 0.0055, 0.0015, HOLZ); l, d = 0.02, 0.0028; nadeln(st, H * 0.9, 220, l, d, 0.25, 0.4)
-    for i in range(50):
-        t = i / 50 * 0.98; L = S * 0.6 * min(1, (1 - t) * 1.6 + 0.08) * R.uniform(0.66, 1.02); s = 1 if i % 2 else -1; a = R.uniform(0.76, 1.06); p, _ = an(st, np.array(t)); L = min(L, (S * 0.485) / math.sin(a)); z = bahn(p, (s * math.sin(a), math.cos(a), R.normal(0, 0.12)), L, 8, 0.05, (0, 0.012, -0.02)); holz(z, 0.0018, 0.0007, HOLZ); nadeln(z, L, 200, l, d, 0.24, 0.7)
-        for k in range(1, 8):
-            u = k / 8; l2 = L * 0.36 * (1 - u * 0.6); q, _ = an(z, np.array(u)); b = a * s + (1 if k % 2 else -1) * R.uniform(0.6, 1.0); y = bahn(q, (math.sin(b), math.cos(b), R.normal(0, 0.25)), l2, 4, 0.07); nadeln(y, l2, 210, l * 0.9, d, 0.24, 0.9)
-def vorhang(x0, H, S):
-    """vom Ast (linker Rand) hängende Zweige: rechts = unten"""
-    ax = bahn((x0 + 0.006, 0.004, 0), (0, 1, 0), H * 0.96, 8, 0.004); holz(ax, 0.0055, 0.002, HOLZ); l, d = 0.02, 0.0028
-    for i in range(64):
-        t = (i + R.random() * 0.8) / 64 * 0.97; L = S * 0.9 * (0.4 + 0.6 * math.sin(min(1, t * 1.1 + 0.18) * math.pi)) * R.uniform(0.5, 1.04); z = bahn((x0 + 0.006, H * t, R.normal(0, 0.01)), (1, R.uniform(0.02, 0.2), R.normal(0, 0.08)), L, 10, 0.05, (0.03, 0, 0)); holz(z, 0.0014, 0.0006, JUNG); nadeln(z, L, 200, l, d, 0.23, 0.6)
-        for k in range(1, 7):
-            u = k / 7; q, _ = an(z, np.array(u)); b = (1 if k % 2 else -1) * R.uniform(0.35, 0.8); l2 = L * R.uniform(0.12, 0.24); y = bahn(q, (math.cos(b), math.sin(b), R.normal(0, 0.25)), l2, 4, 0.06, (0.05, 0, 0)); nadeln(y, l2, 210, l * 0.88, d, 0.23, 0.9)
+            t = (i + 0.3 + (0.45 if s > 0 else 0) + R.normal(0, 0.2)) / N
+            if t > 0.97 or t < 0.03 or R.random() < 0.07: continue
+            um = (0.62 + 0.3 * math.sin(t * 2.4 + 0.3)) * (1 - t) ** 0.35 if haengt else min(1, 0.5 + t * 1.9) * (1 - t) ** 0.7 * 1.3 + 0.06; L = S * (0.44 if haengt else 0.54) * um * R.uniform(0.6, 1.12)
+            if L < S * 0.03: continue
+            p, _ = an(st, np.array(t)); a = R.uniform(0.45, 0.75) if haengt else R.uniform(0.86, 1.2) - 0.35 * t; L = min(L, S * 0.455 / math.sin(a)); z = bahn(p, (s * math.sin(a), math.cos(a), R.normal(0.02, 0.2)), L, 9, 0.075, (0, 0.012, -0.03)); holz(z, S * 0.0026, S * 0.001, JUNG); nadeln(z, L, 340 / S, l * R.uniform(0.82, 1.02), d, 0.225 * R.uniform(0.88, 1.14), 0.85)
+            if L > S * 0.16:
+                for u in np.linspace(0.16, 0.62, int(R.integers(2, 5))) + R.normal(0, 0.03, 1):
+                    q, _ = an(z, np.array(u)); b = a * s + (1 if R.random() < 0.5 else -1) * R.uniform(0.45, 0.8); l2 = L * R.uniform(0.18, 0.4) * (1.1 - u); y = bahn(q, (math.sin(b), math.cos(b), R.normal(0, 0.45)), l2, 5, 0.08, (0, 0.02, -0.03)); holz(y, S * 0.0018, S * 0.0008, JUNG); nadeln(y, l2, 340 / S, l * 0.84, d * 0.95, 0.23, 1.0)
 # ---- Laub
 NL, NB = 14, 7
-def blaetter(P, D, len_, breit, hue, hell):
-    """gewölbte Blätter mit Mittelrippe, welligem gesägtem Rand und Durchhang; P Ansatz, D Richtung"""
-    n = len(P); N = nrm(np.stack([R.normal(0, 0.42, n), R.normal(0, 0.42, n), np.ones(n)], -1)); S = nrm(np.cross(D, N)); N = np.cross(S, D); u = np.linspace(0, 1, NL)[None, :, None]; b = np.linspace(-1, 1, NB)[None, None, :]
-    prof = np.sin(np.clip(u, 0, 1) ** 0.72 * math.pi) ** 0.82 * (1 + 0.05 * np.sin(u * 60)); w = prof * breit; L = len_[:, None, None]; durch = R.uniform(0.1, 0.55, n)[:, None, None]; falt = R.uniform(0.1, 0.5, n)[:, None, None]; well = R.uniform(0, 6.3, n)[:, None, None]; kr = R.normal(0, 0.14, n)[:, None, None]
-    x = b * w * L * np.cos(falt) + kr * u * u * L; y = u * L * (1 - 0.12 * durch * u); z = np.abs(b) * w * L * np.sin(falt) - durch * u * u * L * 0.45 + 0.045 * L * np.sin(u * 9 + well) * np.abs(b)
-    x, y, z = np.broadcast_arrays(x, y, z); v = P[:, None, None] + S[:, None, None] * x[..., None] + D[:, None, None] * y[..., None] + N[:, None, None] * z[..., None]; i = np.arange(NL * NB).reshape(NL, NB); q = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 4); f = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])[None] + np.arange(n)[:, None, None] * NL * NB
-    uv = np.broadcast_to(np.stack(np.broadcast_arrays(b[0] * 0.5 + 0.5, u[0]), -1)[None], (n, NL, NB, 2)); c = hsl(hue + R.normal(0, 6, n), R.uniform(0.24, 0.37, n), hell * R.uniform(0.78, 1.25, n)); al = R.random(n); c[al < 0.012] = hsl(58, 0.36, 0.3); c[(al > 0.012) & (al < 0.017)] = hsl(36, 0.34, 0.25)
-    dazu(v.reshape(-1, 3), f.reshape(-1, 3), np.repeat(c, NL * NB, 0), uv.reshape(-1, 2)); st = P - D * (len_ * 0.17)[:, None]
+def blaetter(P, D, len_, breit, hue, hell, form='ei', satt=(0.24, 0.37)):
+    """gewölbte Blätter mit Mittelrippe, welligem Rand und Durchhang; P Ansatz, D Richtung; form eiche = gebuchtet"""
+    NL_ = 27 if form == 'eiche' else NL; n = len(P); N = nrm(np.stack([R.normal(0, 0.42, n), R.normal(0, 0.42, n), np.ones(n)], -1)); S = nrm(np.cross(D, N)); N = np.cross(S, D); u = np.linspace(0, 1, NL_)[None, :, None]; b = np.linspace(-1, 1, NB)[None, None, :]
+    if form == 'eiche': bucht = np.abs(np.sin((u * 4.7 + 0.12 + 0.13 * np.sign(b)) * math.pi)) ** 0.75; prof = np.sin(np.clip(u, 0, 1) ** 1.3 * math.pi) ** 0.7 * (0.56 + 0.44 * bucht) + 0.05 * (1 - u); vor = 0.07 * np.abs(b) ** 1.5 * bucht * np.sin(u * math.pi)
+    else: prof = np.sin(np.clip(u, 0, 1) ** 0.72 * math.pi) ** 0.82 * (1 + 0.05 * np.sin(u * 60)); vor = 0
+    w = prof * breit; L = len_[:, None, None]; durch = R.uniform(0.1, 0.55, n)[:, None, None]; falt = R.uniform(0.1, 0.5, n)[:, None, None]; well = R.uniform(0, 6.3, n)[:, None, None]; kr = R.normal(0, 0.14, n)[:, None, None]
+    x = b * w * L * np.cos(falt) + kr * u * u * L; y = (u + vor) * L * (1 - 0.12 * durch * u); z = np.abs(b) * w * L * np.sin(falt) - durch * u * u * L * 0.45 + 0.045 * L * np.sin(u * 9 + well) * np.abs(b)
+    x, y, z = np.broadcast_arrays(x, y, z); v = P[:, None, None] + S[:, None, None] * x[..., None] + D[:, None, None] * y[..., None] + N[:, None, None] * z[..., None]; i = np.arange(NL_ * NB).reshape(NL_, NB); q = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 4); f = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])[None] + np.arange(n)[:, None, None] * NL_ * NB
+    uv = np.broadcast_to(np.stack(np.broadcast_arrays(b[0] * 0.5 + 0.5, u[0]), -1)[None], (n, NL_, NB, 2)); c = hsl(hue + R.normal(0, 6, n), R.uniform(*satt, n), hell * R.uniform(0.78, 1.25, n)); al = R.random(n); c[al < 0.006] = hsl(56, 0.4, 0.3); c[(al > 0.006) & (al < 0.009)] = hsl(34, 0.36, 0.23)
+    if form == 'eiche': rueck = (al > 0.93); c[rueck] = hsl(hue + 4, 0.2, hell * 1.55)   # Blattunterseite: heller und grauer
+    dazu(v.reshape(-1, 3), f.reshape(-1, 3), np.repeat(c, NL_ * NB, 0), uv.reshape(-1, 2)); st = P - D * (len_ * 0.17)[:, None]
     for a, e in zip(st, P): holz(np.stack([a, e]), 0.0011 * SK, 0.0009 * SK, np.array([0.38, 0.4, 0.18]), 4)
-def laubzweig(cx, y0, S, hue, bl, breit, dicht, hell):
-    st = bahn((cx, y0 + S * 0.008, 0), (R.normal(0, 0.05), 1, 0), S * 0.86, 12, 0.06); holz(st, S * 0.0085, S * 0.002, HOLZ); B = [(st, 0.22, 22)]
-    for i in range(12):
-        t = 0.12 + i / 12 * 0.82; s = 1 if i % 2 else -1; L = S * 0.44 * math.sin(min(1, (1 - t) * 1.25 + 0.12) * math.pi / 2) * R.uniform(0.75, 1.1); a = R.uniform(0.72, 1.02); L = min(L, S * 0.43 / math.sin(a)); p, _ = an(st, np.array(t)); z = bahn(p, (s * math.sin(a), math.cos(a), R.normal(0, 0.25)), L, 8, 0.09, (0, 0.03, 0)); holz(z, S * 0.0045, S * 0.0016, HOLZ); B.append((z, 0.14, 13))
-        if L > S * 0.2:
-            for u in (0.3, 0.5, 0.7): q, _ = an(z, np.array(u)); b = s * R.uniform(0.1, 1.5); y = bahn(q, (math.sin(b), math.cos(b), R.normal(0, 0.45)), L * 0.42, 5, 0.12); holz(y, S * 0.003, S * 0.0012, HOLZ); B.append((y, 0.1, 8))
+def laubzweig(cx, y0, S, hue, bl, breit, dicht, hell, form='ei', satt=(0.34, 0.5)):
+    """Zweig mit drei Ordnungen: das alte Holz ist kahl, Blätter sitzen wechselständig an den jungen Trieben und gehäuft an deren Enden"""
+    st = bahn((cx, y0 + S * 0.006, 0), (R.normal(0, 0.06), 1, 0), S * 0.84, 14, 0.075); holz(st, S * 0.0075, S * 0.0017, HOLZ); B = [(st, 0.55)]; n1 = int(13 * dicht)
+    for i in range(n1):
+        t = 0.09 + i / n1 * 0.88 + R.normal(0, 0.015); s = 1 if i % 2 else -1; a = R.uniform(0.62, 1.02) - 0.25 * t; L = min(S * 0.46 * min(1, (1 - t) * 1.35 + 0.15) ** 0.8 * R.uniform(0.62, 1.12), S * 0.42 / math.sin(a)); p, _ = an(st, np.array(t)); z = bahn(p, (s * math.sin(a), math.cos(a), R.normal(0, 0.32)), L, 9, 0.11, (0, 0.035, 0)); holz(z, S * 0.0038, S * 0.0013, HOLZ); B.append((z, 0.34)); m = int(L / (S * 0.066) * dicht)
+        for k in range(1, m + 1):
+            u = np.clip(k / (m + 1) + R.normal(0, 0.03), 0.08, 0.96); q, _ = an(z, np.array(u)); b = a * s + (1 if k % 2 else -1) * R.uniform(0.55, 1.1); l2 = max(S * 0.05, L * 0.4 * (1 - u * 0.5) * R.uniform(0.6, 1.25)); y = bahn(q, (math.sin(b), math.cos(b), R.normal(0, 0.55)), l2, 5, 0.13); holz(y, S * 0.0022, S * 0.001, JUNG); B.append((y, 0.22))
     P, D, Ln = [], [], []
-    for z, ab, n in B:
-        n = int(n * dicht); t = ab + (1 - ab) * np.arange(n + 1) / n; p, d = an(z, t); s = np.where(np.arange(n + 1) % 2, 1, -1); w = s * R.uniform(0.6, 1.25, n + 1); w[-1] = 0; q = np.stack([d[:, 0] * np.cos(w) + d[:, 1] * np.sin(w), -d[:, 0] * np.sin(w) + d[:, 1] * np.cos(w), R.normal(0.12, 0.3, n + 1)], -1); D.append(nrm(q)); l = S * bl * R.uniform(0.68, 1.3, n + 1); P.append(p + nrm(q) * (l * 0.17)[:, None]); Ln.append(l)
-    P, D, Ln = np.concatenate(P), np.concatenate(D), np.concatenate(Ln); e = P + D * Ln[:, None]; m = S * 0.006; gut = (np.abs(e[:, 0] - cx) < S / 2 - m) & (e[:, 1] < y0 + S - m) & (e[:, 1] > y0 + m) & (np.abs(P[:, 0] - cx) < S / 2 - m - Ln * breit * 0.5); P, D, Ln = P[gut], D[gut], Ln[gut]; blaetter(P, D, Ln, breit, hue, hell)
+    for z, ab in B:
+        lang = np.linalg.norm(np.diff(z, axis=0), axis=1).sum(); n = max(2, int(lang * (1 - ab) / (S * 0.03) * dicht)); t = np.concatenate([ab + (1 - ab) * (np.arange(n) + 0.5) / n, np.full(3, 1.0)]); m = len(t); p, d = an(z, t); s = np.where(np.arange(m) % 2, 1, -1); w = s * R.uniform(0.55, 1.2, m); w[-3:] = [-0.7 + R.normal(0, .15), R.normal(0, .15), 0.7 + R.normal(0, .15)]
+        q = nrm(np.stack([d[:, 0] * np.cos(w) + d[:, 1] * np.sin(w), -d[:, 0] * np.sin(w) + d[:, 1] * np.cos(w), R.normal(0.1, 0.34, m)], -1)); l = S * bl * R.uniform(0.66, 1.25, m); D.append(q); P.append(p + q * (l * 0.17)[:, None]); Ln.append(l)
+    P, D, Ln = np.concatenate(P), np.concatenate(D), np.concatenate(Ln); e = P + D * Ln[:, None]; m = S * 0.006; gut = (np.abs(e[:, 0] - cx) < S / 2 - m - Ln * 0.1) & (e[:, 1] < y0 + S - m) & (e[:, 1] > y0 + m) & (np.abs(P[:, 0] - cx) < S / 2 - m - Ln * breit * 0.5); P, D, Ln = P[gut], D[gut], Ln[gut]; blaetter(P, D, Ln, breit, hue, hell, form, satt); print('Blätter', len(P))
 # ---- Wiese: acht Felder nebeneinander wie in src/world/grass.js (0-2 feines Gras, 3 hohe Halme mit Rispen, 4 trocken, 5 Kräuter, 6 Farn, 7 lichtes Gras mit Blüten)
 def halme(cx, n, h0, h1, gelb, b0=0.0042, b1=0.0088, weit=0.17, bieg=0.55, hell=1.0):
     """Grashalme: längs gefaltete, spitz zulaufende Bänder, im Bogen überhängend; unten bleich, einzelne vergilbt oder geknickt"""
@@ -109,8 +100,7 @@ def wiese():
 SK = 1.0
 if art == 'wiese': wiese(); BR, HO = 8.0, 1.0
 elif art == 'fichte':
-    ast(0.25, 1.0, 0.5); vorhang(0.5, 1.0, 0.5)
-    for k in range(4): fichtenzweig(1.25 + (k % 2) * 0.5, 0.5 if k < 2 else 0.0, 0.5, k == 3)
+    for k in range(8): fichtenzweig(0.25 + (k % 4) * 0.5, 0.5 if k < 4 else 0.0, 0.5, k > 5)
     BR, HO = 2.0, 1.0
 elif art == 'palme':   # Wedel (Basis unten): Mittelrippe, zwei Reihen längs gefalteter Fiedern, die Spitzen hängen; einzelne trocken und zerschlissen
     BR, HO = 0.25, 1.0; cx = 0.125; st = bahn((cx, 0.002, 0), (0, 1, 0), 0.985, 24, 0.004); holz(st, 0.0075, 0.0014, hsl(62, 0.34, 0.42), 8)
@@ -120,7 +110,7 @@ elif art == 'palme':   # Wedel (Basis unten): Mittelrippe, zwei Reihen längs ge
             T = nrm(np.gradient(z, axis=0)); s = nrm(np.cross(T, (0, 0, 1))); v = np.stack([z - s * w[:, None] + [0, 0, 0.0016], z, z + s * w[:, None] + [0, 0, 0.0016]], 1).reshape(-1, 3); g = np.arange(30).reshape(10, 3); f = np.concatenate([np.stack([g[:-1, k], g[:-1, k + 1], g[1:, k + 1]], -1) for k in (0, 1)] + [np.stack([g[:-1, k], g[1:, k + 1], g[1:, k]], -1) for k in (0, 1)]); tot = R.random() < 0.05
             c = hsl(42 if tot else 78 + R.normal(0, 6), 0.36, (0.36 if tot else 0.27) * R.uniform(0.85, 1.2)); e = np.linspace(0, 1, 10)[:, None] ** 5; cc = np.repeat(c * (1 - e * 0.7) + np.array([0.5, 0.42, 0.25]) * e * 0.7, 3, 0) * np.tile([[0.92], [1.14], [1.0]], (10, 1)); dazu(v, f, cc)
 else:
-    for k in range(4): laubzweig(0.25 + (k % 2) * 0.5, 0.5 if k < 2 else 0.0, 0.5, *((88, 0.078, 0.33, 1.25, 0.27) if art == 'laub' else (82, 0.06, 0.3, 1.6, 0.28)))
+    for k in range(4): laubzweig(0.25 + (k % 2) * 0.5, 0.5 if k < 2 else 0.0, 0.5, *((84, 0.074, 0.3, 1.0, 0.235, 'eiche') if art == 'laub' else (80, 0.062, 0.29, 1.12, 0.235)))
     BR, HO = 1.0, 1.0
 v, f, c, uv = np.concatenate(V), np.concatenate(F), np.concatenate(C), np.concatenate(U)
 bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; me = bpy.data.meshes.new('z'); me.vertices.add(len(v)); me.vertices.foreach_set('co', v.astype(np.float32).ravel()); me.loops.add(f.size); me.loops.foreach_set('vertex_index', f.astype(np.int32).ravel()); me.polygons.add(len(f)); me.polygons.foreach_set('loop_start', np.arange(len(f), dtype=np.int32) * 3); me.update(calc_edges=True); me.polygons.foreach_set('use_smooth', np.ones(len(f), bool))
@@ -140,4 +130,6 @@ sc.render.engine = 'CYCLES'; sc.render.resolution_x = W; sc.render.resolution_y 
 sc.cycles.device = 'CPU'; sc.render.threads_mode = 'FIXED'; sc.render.threads = 5   # nie auf der Grafikeinheit: das hat den Rechner zum Neustart gebracht (Bildausgabe blockiert)
 for normal in (False, True):
     me.materials.clear(); me.materials.append(stoff(normal)); sc.cycles.samples = 24 if normal else 96; sc.cycles.use_denoising = False; sc.view_settings.view_transform = 'Raw' if normal else 'Standard'; w.node_tree.nodes['Background'].inputs[1].default_value = 0.0 if normal else {'fichte': 1.95, 'laub': 1.75, 'busch': 1.45, 'palme': 1.2, 'wiese': 1.5}[art]; sc.render.filepath = os.path.join(ziel, art + ('_n' if normal else '_f') + '.png'); bpy.ops.render.render(write_still=True)
+for k in ('_f', '_n'):   # als WebP für assets/pflanzen
+    im = bpy.data.images.load(os.path.join(ziel, art + k + '.png')); im.colorspace_settings.name = 'Non-Color' if k == '_n' else 'sRGB'; sc.view_settings.view_transform = 'Raw' if k == '_n' else 'Standard'; sc.render.image_settings.file_format = 'WEBP'; sc.render.image_settings.quality = 86; im.save_render(os.path.join(ziel, art + k + '.webp'), scene=sc)
 print('fertig', art, len(v), 'Punkte', len(f), 'Dreiecke')

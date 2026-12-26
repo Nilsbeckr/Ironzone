@@ -1,6 +1,7 @@
 import { schornsteinring, laternenhaus } from '../anlagen.js';
 import { createWorld, scatter, sandbagFort, addWater, distToSeg, makeRng, makeNoise, MAT } from './common.js';
 import { smoothstep, clamp } from '../../core/utils.js';
+import { turmdach, schallfenster, landeplatz } from './gross.js';
 
 /** Insel „Sturmhaken" (800 × 800 m Gelände, Insel ca. 680 m): eigens für Battle Royale gebaut.
  *  Stadt, Kaserne, Flugfeld, Hafen, Dorf, Fabrik, drei Höfe, Tankstelle, Sägewerk, Funkberg, Burgruine, Leuchtturm, Waldsee;
@@ -179,8 +180,7 @@ export function buildIsland(seed = 91) {
     if (h.o.church) {   // Kirchturm mit Spitzdach
       const c = Math.cos(h.yaw), s = Math.sin(h.yaw), tx = h.x + (-h.d / 2 - 2.3) * s, tz = h.z + (-h.d / 2 - 2.3) * c, y = gy(tx, tz) - 0.2;
       b.box(tx, y, tz, 4.4, 15, 4.4, h.yaw, 0xe6dfcf, MAT.brick);
-      b.cyl(tx, y + 15, tz, 3.4, 5.2, 0x5c5048, 4, MAT.wood, { rTop: 0.05, yaw: h.yaw + Math.PI / 4, collide: false });
-      b.box(tx, y + 11.2, tz, 4.5, 1.6, 1.4, h.yaw, 0x2a2a2a, MAT.wood, { collide: false });
+      turmdach(b, tx, y + 15, tz, h.yaw, 5.0, 5.4, 0x6e4a3a); schallfenster(b, tx, y + 11.4, tz, h.yaw, 2.2);
     }
   }
   // ---------------------------------------------------------------- Neustadt: Markt, Fahrzeuge, Deckung
@@ -207,16 +207,13 @@ export function buildIsland(seed = 91) {
     for (let i = 0; i < 14; i++) b.crate(cx + rng.range(-48, 48), cz + rng.range(-38, 38), rng.range(0.9, 1.3), rng() * 3);
     for (let i = 0; i < 8; i++) b.barrel(cx + rng.range(-48, 48), cz + rng.range(-38, 38), rng.pick([0x4f5a3a, 0x8a3d3d, 0x3d6a8a]));
     // Landeplatz mit H
-    b.box(-195, y + 0.02, -62, 13, 0.06, 13, 0, 0x5a5a56, MAT.concrete, { collide: false, shadow: false });
-    for (const dx of [-1.6, 1.6]) b.box(-195 + dx, y + 0.07, -62, 0.8, 0.04, 6.5, 0, 0xe8e4d0, MAT.concrete, { collide: false, shadow: false });
-    b.box(-195, y + 0.07, -62, 3.2, 0.04, 0.8, 0, 0xe8e4d0, MAT.concrete, { collide: false, shadow: false });
+    landeplatz(b, -195, -62, 0);
     b.fahnenmast(-146, -74, 9, 1.7, 1.1, 0x4f5a3a, 0.3);
   }
   // ---------------------------------------------------------------- Flugfeld: Markierungen, Hallen, Kontrollturm, Tanklager
   { const y = rw.h;
-    for (let i = -8; i <= 8; i++) { const [x, z] = RW(0, i * 13); b.box(x, y + 0.015, z, 0.5, 0.04, 6.5, RY, 0xe2e0d4, MAT.concrete, { collide: false, shadow: false }); }
-    for (const e of [-1, 1]) for (let k = -3; k <= 3; k++) { const [x, z] = RW(k * 2.2, e * 108); b.box(x, y + 0.015, z, 1.1, 0.04, 9, RY, 0xe2e0d4, MAT.concrete, { collide: false, shadow: false }); }
-    for (const sd of [-1, 1]) for (let i = -5; i <= 5; i++) { const [x, z] = RW(sd * 8.2, i * 21); b.box(x, y + 0.015, z, 0.3, 0.04, 16, RY, 0xe2e0d4, MAT.concrete, { collide: false, shadow: false }); }
+    const MK = (u, v, w, d) => b.markierung(...RW(u, v - d / 2), ...RW(u, v + d / 2), w, 0xcfccbe, null, 0.018);
+    for (let i = -8; i <= 8; i++) MK(0, i * 13, 0.5, 6.5); for (const e of [-1, 1]) for (let k = -3; k <= 3; k++) MK(k * 2.2, e * 108, 1.1, 9); for (const sd of [-1, 1]) for (let i = -5; i <= 5; i++) MK(sd * 8.2, i * 21, 0.3, 16);
     const HG = (lx, lz, w, d, o) => { const [x, z] = RW(lx, lz); b.house(x, z, w, d, RY + Math.PI / 2, o); };
     HG(-44, -22, 24, 18, { flat: true, h: 7, color: 0x8a9aa0, roof: 0x6d7b80, mat: MAT.sheet, doors: ['front', 'back'], doorW: 9, doorH: 5.2, noWindows: true, inner: false });
     HG(-44, 12, 20, 16, { flat: true, h: 6.4, color: 0x93a39a, roof: 0x74827a, mat: MAT.sheet, doors: ['front'], doorW: 8, doorH: 4.8, noWindows: true, inner: false });
@@ -374,7 +371,7 @@ export function buildIsland(seed = 91) {
     bounds: { minX: -H + 26, maxX: H - 26, minZ: -H + 26, maxZ: H - 26 },
     zoneR: 385, zoneTime: 1.9, big: true,
     conceal: (x, z) => smoothstep(0.02, 0.2, noise.fbm(x / 140 + 11, z / 140 + 3, 3)) * (Math.hypot(x - 120, z - 30) < 96 ? 0.1 : 1),   // 0 = offen, 1 = dichter Wald
-    env: { sky: 0x7fb4e6, horizon: 0xd9e8f2, fog: 0xc4d6e4, fogNear: 70, fogFar: 470, sun: 0xfff1da, sunI: 2.5, hemiSky: 0xcfe3ff, hemiGround: 0x625f48, hemiI: 1.15, sunDir: [0.565, 0.698, 0.439], skyImg: 'sunflowers', skyU: 0.6016, mountains: 6, mountainH: 0.4, mountainD: 1.3 },
+    env: { sky: 0x7fb4e6, sicht: 7000, sonne: 33, horizon: 0xd9e8f2, fog: 0xc4d6e4, fogNear: 70, fogFar: 470, sun: 0xfff1da, sunI: 2.5, hemiSky: 0xcfe3ff, hemiGround: 0x625f48, hemiI: 1.15, sunDir: [0.565, 0.698, 0.439], mountains: 6, mountainH: 0.4, mountainD: 1.3 },
     wind: { x: rng.range(-5, 5), z: rng.range(-4, 4) },
   };
 }

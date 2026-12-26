@@ -2,6 +2,7 @@
 // Aufruf in der Konsole:  const A = await import('/tools/aufsatzstudio.js'); A.shot('sturmgewehr', { optic: 'holo' }, 'f34')
 // focus: 'att' = alle Teile, die fitAttachments baut (Optik, Laser …), 'sight' = Visierlinie hinten bis vorn, oder [x, y, z, r].
 import * as THREE from 'three';
+import { platzhalter } from '../src/core/schatten.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildGunModel } from '../src/combat/guns/index.js';
 import { WEAPONS } from '../src/combat/weapons.js';
@@ -18,7 +19,7 @@ const VIEWS = { f34: [0.75, 0.35, -0.75], r34: [-0.6, 0.35, 0.8], side: [1, 0.04
 
 export function render(id, att = null, view = 'f34', focus = 'att', W = 1100, H = 760, zoomK = 1) {
   if (!R2) {
-    R2 = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R2.setPixelRatio(1); R2.toneMapping = THREE.NeutralToneMapping;
+    R2 = platzhalter(new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })); R2.setPixelRatio(1); R2.toneMapping = THREE.NeutralToneMapping;
     const pm = new THREE.PMREMGenerator(R2); ENV = pm.fromScene(new RoomEnvironment(), 0.04).texture;
   }
   R2.setSize(W, H, false); R2.setClearColor(0xaeb5bd, 1);

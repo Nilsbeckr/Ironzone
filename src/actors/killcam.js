@@ -22,7 +22,7 @@ export class Killcam {
     if (!ENV && G.renderer) { const pm = new THREE.PMREMGenerator(G.renderer); ENV = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose(); }
     this.scene.environment = ENV; this.scene.environmentIntensity = 0.55;
     this.scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x4a4436, 0.15));
-    const sun = new THREE.DirectionalLight(0xfff1dc, 3.2); sun.position.set(0.6, 1, 0.4); this.scene.add(sun);
+    const sun = new THREE.DirectionalLight(0xfff1dc, 2.3); sun.position.set(0.6, 1, 0.4); this.scene.add(sun);
     this.root = new THREE.Group(); this.scene.add(this.root);
     this.active = false; this.el = document.getElementById('killcam');
   }
@@ -75,7 +75,7 @@ export class Killcam {
   }
 
   _arms(g, k) {
-    const ud = g.userData, camo = camoTexture(k.look ?? k.team, false, 3, true).clone(); camo.repeat.set(1, 1); camo.needsUpdate = true;
+    const ud = g.userData, camo = camoTexture(k.look ?? k.team, false, true);
     const sleeve = aermelstoff(camo);
     if (!this.gloveM) this.gloveM = gloveMaterials();
     const model = ud.model;
@@ -94,7 +94,7 @@ export class Killcam {
   /** pro Bild: Kamera in die Augen des Schützen, Blick auf den Einschlag/Gefallenen; danach normal weiter */
   update() {
     if (!this.active) return;
-    if (G.atmo && this.scene.environment !== G.atmo.envMap) { this.scene.environment = G.atmo.envMap; this.scene.environmentIntensity = 1; }
+    if (G.atmo && this.scene.environment !== G.atmo.envMap) { this.scene.environment = G.atmo.envMap; this.scene.environmentIntensity = 0.8; }
     const t = (performance.now() - this.t0) / 1000, k = this.killer, cam = G.camera;
     if (t > SLOW) G.timeScale = Math.min(1, 0.25 + (t - SLOW) * 1.5);
     if (t > DUR) { this.stop(); return; }

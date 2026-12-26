@@ -71,10 +71,12 @@ export class PhysicsWorld {
     const x0 = Math.max(0, Math.floor((c.minX - this.minX) / this.cs)), x1 = Math.min(this.nx - 1, Math.floor((c.maxX - this.minX) / this.cs));
     const z0 = Math.max(0, Math.floor((c.minZ - this.minZ) / this.cs)), z1 = Math.min(this.nz - 1, Math.floor((c.maxZ - this.minZ) / this.cs));
     for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) this.cells[j * this.nx + i].push(c);
+    if (this.melden) this.melden(c);   // indirektes Licht (core/indirekt.js): hier hat sich etwas geändert
     return c;
   }
 
-  /** Konvexes Prisma. pts: [[x,z],...] beliebige Umlaufrichtung. top: Zahl (flach) oder {a,b,c} mit y=a*x+b*z+c */
+  /** Konvexes Prisma. pts: [[x,z],...] beliebige Umlaufrichtung. top: Zahl (flach) oder {a,b,c} mit y=a*x+b*z+c.
+   *  opts.licht: lässt Licht durch (Lichtplatten im Hallendach); opts.dicke: nur eine Platte dieser Stärke (senkrecht gemessen) unter der Oberseite, darunter ist frei – für Dächer, in deren Dachraum man hineinsieht */
   addPrism(pts, ymin, top, mat = MAT.concrete, opts = {}) {
     // Umlaufrichtung auf CCW (in x/z, y-up gesehen) normieren
     let area = 0;
@@ -98,12 +100,12 @@ export class PhysicsWorld {
       en[i * 3] = nx; en[i * 3 + 1] = nz; en[i * 3 + 2] = nx * ax + nz * az;
     }
     const t = typeof top === 'number' ? { a: 0, b: 0, c: top } : top;
-    let ymax = -Infinity;
-    for (let i = 0; i < n; i++) ymax = Math.max(ymax, t.a * poly[i * 2] + t.b * poly[i * 2 + 1] + t.c);
+    let ymax = -Infinity, tief = Infinity; const di = opts.dicke || 0;
+    for (let i = 0; i < n; i++) { const y = t.a * poly[i * 2] + t.b * poly[i * 2 + 1] + t.c; ymax = Math.max(ymax, y); tief = Math.min(tief, y); }
     const tl = Math.hypot(t.a, 1, t.b);
     return this._insert({
-      type: 0, n, poly, en, ymin, ta: t.a, tb: t.b, tc: t.c, tl, flat: t.a === 0 && t.b === 0,
-      minX, maxX, minZ, maxZ, minY: ymin, maxY: ymax, mat,
+      type: 0, n, poly, en, ymin, di, ta: t.a, tb: t.b, tc: t.c, tl, flat: t.a === 0 && t.b === 0,
+      minX, maxX, minZ, maxZ, minY: di ? Math.max(ymin, tief - di) : ymin, maxY: ymax, mat, licht: !!opts.licht,
       solid: opts.solid !== false, sight: opts.sight !== false, bullet: opts.bullet !== false, tag: opts.tag || null, leaf: !!opts.leaf,
     });
   }
@@ -115,7 +117,8 @@ export class PhysicsWorld {
     return this.addPrism(pts, y0, y0 + sy, mat, opts);
   }
 
-  /** Rampe: rechteckiger Grundriss, Oberseite steigt entlang lokaler +z von hLow auf hHigh. */
+  /** Rampe: rechteckiger Grundriss, Oberseite steigt entlang lokaler +z von hLow auf hHigh.
+   *  opts.tritt = { n, vor, ab }: sichtbar ist eine Treppe mit n Stufen (vor: Stufe am unteren Ende in Stufenlängen, ab: Tritt gegenüber i/n der Höhe) – die Füße stehen auf den Stufen (fussHoehe), gelaufen wird auf der Rampe */
   addRamp(cx, y0, cz, sx, sz, yaw, hLow, hHigh, mat = MAT.concrete, opts = {}) {
     const c = Math.cos(yaw), s = Math.sin(yaw), hx = sx / 2, hz = sz / 2;
     const pts = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([x, z]) => [cx + x * c + z * s, cz - x * s + z * c]);
@@ -123,7 +126,8 @@ export class PhysicsWorld {
     const slope = (hHigh - hLow) / sz;
     const a = slope * s, b = slope * c;
     const cc = y0 + (hLow + hHigh) / 2 - a * cx - b * cz;
-    return this.addPrism(pts, y0, { a, b, c: cc }, mat, opts);
+    const col = this.addPrism(pts, y0, { a, b, c: cc }, mat, opts); if (opts.tritt) { const { n, vor, ab } = opts.tritt; col.tritt = { a: s / sz * n, b: c / sz * n, c: (0.5 - (cx * s + cz * c) / sz) * n + vor, n, y: y0 + ab, h: hHigh / n }; }
+    return col;
   }
 
   addCyl(x, y0, z, r, h, mat = MAT.wood, opts = {}) {
@@ -158,10 +162,13 @@ export class PhysicsWorld {
     const x0 = Math.max(0, Math.floor((c.minX - this.minX) / this.cs)), x1 = Math.min(this.nx - 1, Math.floor((c.maxX - this.minX) / this.cs));
     const z0 = Math.max(0, Math.floor((c.minZ - this.minZ) / this.cs)), z1 = Math.min(this.nz - 1, Math.floor((c.maxZ - this.minZ) / this.cs));
     for (let a = x0; a <= x1; a++) for (let b = z0; b <= z1; b++) { const cell = this.cells[b * this.nx + a], k = cell.indexOf(c); if (k >= 0) cell.splice(k, 1); }
+    if (this.melden) this.melden(c);
   }
 
   // ---------------------------------------------------------------- Abfragen
   topAt(c, x, z) { return c.type === 1 ? c.ymax : c.ta * x + c.tb * z + c.tc; }
+  /** Unterseite: bei Platten (dicke) folgt sie der Oberseite */
+  untenAt(c, x, z) { return c.di ? Math.max(c.ymin, c.ta * x + c.tb * z + c.tc - c.di) : c.minY; }
 
   _cellsAABB(x0, z0, x1, z1, fn) {
     const i0 = Math.max(0, Math.floor((x0 - this.minX) / this.cs)), i1 = Math.min(this.nx - 1, Math.floor((x1 - this.minX) / this.cs));
@@ -199,13 +206,25 @@ export class PhysicsWorld {
     return g;
   }
 
+  /** Boden unter einem Fuß: wie groundHeight, aber ohne Rand um die Kanten und mit den sichtbaren Stufen von Treppen */
+  fussHoehe(x, z, maxY) {
+    let g = this.heightAt(x, z);
+    this.stamp++;
+    this._cellsAABB(x, z, x, z, (c) => {
+      if (!c.solid || !this.insideFoot(c, x, z, 0.004)) return;
+      let t = this.topAt(c, x, z); const q = c.tritt; if (q) { const i = Math.floor(x * q.a + z * q.b + q.c); if (i < 1) return; t = q.y + Math.min(i, q.n) * q.h; }
+      if (t <= maxY && t > g) g = t;
+    });
+    return g;
+  }
+
   /** Unterkante des niedrigsten Hindernisses über y an (x,z) (für Kopf-Kollision) */
   ceilingAt(x, z, y, r = 0.25) {
     let ceil = Infinity;
     this.stamp++;
     this._cellsAABB(x - r, z - r, x + r, z + r, (c) => {
-      if (!c.solid || c.minY <= y) return;
-      if (this.insideFoot(c, x, z, r * 0.5) && c.minY < ceil) ceil = c.minY;
+      if (!c.solid) return; const u = this.untenAt(c, x, z); if (u <= y) return;
+      if (u < ceil && this.insideFoot(c, x, z, r * 0.5)) ceil = u;
     });
     return ceil;
   }
@@ -218,7 +237,7 @@ export class PhysicsWorld {
       this.stamp++;
       this._cellsAABB(pos.x - r, pos.z - r, pos.x + r, pos.z + r, (c) => {
         if (!c.solid) return;
-        if (c.minY >= pos.y + height - 0.05) return;
+        if (this.untenAt(c, pos.x, pos.z) >= pos.y + height - 0.05) return;
         if (this.topAt(c, pos.x, pos.z) <= pos.y + stepH && c.flat) return;
         if (c.type === 1) {
           if (c.ymax <= pos.y + stepH) return;
@@ -290,6 +309,8 @@ export class PhysicsWorld {
       // Boden: -y <= -ymin
       { const num = -c.ymin + oy, den = -dy;
         if (den === 0) { if (num < 0) return false; } else { const t = num / den; if (den < 0) { if (t > tE) { tE = t; nx = 0; ny = -1; nz = 0; } } else if (t < tX) tX = t; } }
+      if (c.di) { const num = c.di - c.tc + oy - c.ta * ox - c.tb * oz, den = c.ta * dx - dy + c.tb * dz;   // Unterseite der Platte: y >= a x + b z + c - dicke
+        if (den === 0) { if (num < 0) return false; } else { const t = num / den; if (den < 0) { if (t > tE) { tE = t; nx = c.ta / c.tl; ny = -1 / c.tl; nz = c.tb / c.tl; } } else if (t < tX) tX = t; } }
       // Dach: y - a x - b z <= c
       { const Nx = -c.ta, Nz = -c.tb, num = c.tc - (Nx * ox + oy + Nz * oz), den = Nx * dx + dy + Nz * dz;
         if (den === 0) { if (num < 0) return false; } else { const t = num / den; if (den < 0) { if (t > tE) { tE = t; nx = Nx / c.tl; ny = 1 / c.tl; nz = Nz / c.tl; } } else if (t < tX) tX = t; } }
@@ -439,6 +460,9 @@ export class PhysicsWorld {
     if (L < 1e-4) return true;
     return !this.raycast(ax, ay, az, dx / L, dy / L, dz / L, L - 0.05, filter);
   }
+
+  /** Weg frei für den Schall? Rechnet mit eigenem Ergebnis: der Ton fragt oft mitten in einer Trefferrechnung, die this.hit noch braucht */
+  schallFrei(ax, ay, az, bx, by, bz) { const h = this.hit; this.hit = this._hitS ||= {}; const f = this.lineClear(ax, ay, az, bx, by, bz, 'bullet'); this.hit = h; return f; }
 
   /** Gitterzellen entlang eines 2D-Segments (Amanatides & Woo) */
   _walk(x0, z0, x1, z1, fn) {

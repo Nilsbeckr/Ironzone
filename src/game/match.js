@@ -482,9 +482,9 @@ export class Match {
       // Flaggenhöhe & Farbe
       const f = p.flag;
       const col = teamStoff(p.owner);
-      f.cloth.material.color.setHex(col); f.ring.material.color.setHex(col);
+      f.cloth.material.color.setHex(col); f.cloth.visible = Math.abs(p.progress) > 0.02;   // umkämpft oder niemandes Punkt: das Tuch ist eingeholt
       f.cloth.position.y = 1.4 + Math.abs(p.progress) * 6;
-      f.cloth.rotation.y = Math.sin(G.time * 2 + p.x) * 0.15 + Math.atan2(G.wind.z, -G.wind.x) * 0.0;
+      f.cloth.parent.rotation.y = Math.atan2(-(G.wind.z || 0.01), G.wind.x || 0.01) + Math.sin(G.time * 0.7 + p.x) * 0.12;   // das Tuch steht in Windrichtung
     }
     // Ticketverlust durch Punkt-Mehrheit
     const half = M.points.length / 2;

@@ -3,7 +3,7 @@ import { Input } from '../core/input.js';
 import { WEAPONS, PRIMARIES, SECONDARIES, HEAVIES } from '../combat/weapons.js';
 import { AMMO, ballisticTable, tableLookup } from '../combat/ballistics.js';
 import { RANGE } from '../ai/bot.js';
-import { ICONS, attIcon, iconFor } from './icons.js';
+import { attIcon, iconFor } from './icons.js';
 import { ATT, FITS, SLOTS, SLOT_NAMES, effDef, normAtt, hasAtt } from '../combat/attachments.js';
 
 const $ = (id) => document.getElementById(id);
@@ -35,10 +35,10 @@ function bars(st) {
 function card(id, on, small = false, att = null) {
   if (WEAPONS[id].launcher) {
     const d = WEAPONS[id], src = iconFor(id);
-    return `<div class="wcard ${on ? 'on' : ''} small" data-id="${id}"><div class="wimg">${src ? `<img src="${src}" alt="${d.name}">` : ''}</div>
+    return `<div class="wcard ${on ? 'on' : ''} small" data-id="${id}"><div class="wimg"><img src="${src}" alt="${d.name}"></div>
       <div class="winfo"><b>${d.name}</b><small>${AMMO[d.ammo].name} · ${d.mag + d.reserve} ${d.mag + d.reserve > 1 ? 'Raketen' : 'Rakete'} · ${d.mass} kg</small><small>${d.desc || ''}</small></div></div>`;
   }
-  const d = effDef(WEAPONS[id], att), st = weaponStats(id, att), src = iconFor(id, att), img = src ? `<img src="${src}" alt="${d.name}">` : '<div class="noimg"></div>';
+  const d = effDef(WEAPONS[id], att), st = weaponStats(id, att), img = `<img src="${iconFor(id, att)}" alt="${d.name}">`;
   const fit = hasAtt(d.att) ? `<em class="wfit">${SLOTS.filter((x) => d.att[x]).map((x) => ATT[x][d.att[x]].short).join(' · ')}</em>` : '';
   return `<div class="wcard ${on ? 'on' : ''} ${small ? 'small' : ''}" data-id="${id}">
     <div class="wimg">${img}${fit}</div>
@@ -60,13 +60,13 @@ function attEditor(id, state) {
 
 /** Ausrüstungsauswahl im Einsatz-Bildschirm (Primär, Sekundär, Ausrüstung) mit Bildern */
 export function renderLoadout(el, state, onChange) {
-  const eq = (id, n) => `<div class="eq"><img src="${ICONS[id] || ''}" alt=""><span>${n}× ${id === 'frag' ? 'Handgranate' : 'Rauchgranate'}</span></div>`;
+  const eq = (id, n) => `<div class="eq"><img src="${iconFor(id)}" alt=""><span>${n}× ${id === 'frag' ? 'Handgranate' : 'Rauchgranate'}</span></div>`;
   const A = (id) => (state.att ? state.att[id] : null);
   el.innerHTML = `<h3 class="lo-h">Primärwaffe</h3><div class="wgrid">${PRIMARIES.map((id) => card(id, id === state.loadout, false, A(id))).join('')}</div>
     <h3 class="lo-h">Aufsätze</h3><div class="atts">${attEditor(state.loadout, state)}${attEditor(state.secondary, state)}</div>
     <h3 class="lo-h">Sekundärwaffe</h3><div class="wgrid two">${SECONDARIES.map((id) => card(id, id === state.secondary, true, A(id))).join('')}</div>
     <h3 class="lo-h">Raketenwerfer und Minigun</h3><div class="wgrid three">${HEAVIES.map((id) => card(id, id === state.heavy, true, null)).join('')}<button class="wcard none ${state.heavy ? '' : 'on'}" data-id="">ohne schwere Waffe<small>leichter, schneller</small></button></div>
-    <h3 class="lo-h">Ausrüstung</h3><div class="eqrow">${eq('frag', 2)}${eq('smoke', 1)}<div class="eq"><img src="${ICONS.messer || ''}" alt=""><span>Kampfmesser <small>Taste ${Input.label('w4')}</small></span></div></div>`;
+    <h3 class="lo-h">Ausrüstung</h3><div class="eqrow">${eq('frag', 2)}${eq('smoke', 1)}<div class="eq"><img src="${iconFor('messer')}" alt=""><span>Kampfmesser <small>Taste ${Input.label('w4')}</small></span></div></div>`;
   el.querySelectorAll('.wcard').forEach((c) => {
     c.onclick = () => {
       const id = c.dataset.id;
@@ -101,8 +101,8 @@ export class Hotbar {
       if (!w) { html += `<div class="slot empty"><em>${i + 1}</em></div>`; return; }
       html += `<div class="slot ${i === s.wi ? 'on' : ''}"><em>${i + 1}</em><img src="${iconFor(w.id, w.att)}" alt=""></div>`;
     });
-    if (!(G.match && G.match.mode === 'br')) { html += `<div class="slot nade"><em>G</em><img src="${ICONS.frag || ''}" alt=""><span>${s.grenades.frag}</span></div>`;
-    html += `<div class="slot nade"><em>H</em><img src="${ICONS.smoke || ''}" alt=""><span>${s.grenades.smoke}</span></div>`; }   // Battle Royale: keine Granaten, also auch keine Plätze dafür
+    if (!(G.match && G.match.mode === 'br')) { html += `<div class="slot nade"><em>G</em><img src="${iconFor('frag')}" alt=""><span>${s.grenades.frag}</span></div>`;
+    html += `<div class="slot nade"><em>H</em><img src="${iconFor('smoke')}" alt=""><span>${s.grenades.smoke}</span></div>`; }   // Battle Royale: keine Granaten, also auch keine Plätze dafür
     this.el.innerHTML = html;
   }
 }
@@ -130,8 +130,8 @@ export class InventoryScreen {
         <div class="bars">${bars(st)}</div></div>`;
     });
     if (!(G.match && G.match.mode === 'br')) html += `<div class="inv-item eqbox"><div class="inv-slot">Ausrüstung</div>
-      <div class="eqrow"><div class="eq"><img src="${ICONS.frag || ''}" alt=""><span>${s.grenades.frag}× Handgranate <small>Taste ${Input.label('frag')}</small></span></div>
-      <div class="eq"><img src="${ICONS.smoke || ''}" alt=""><span>${s.grenades.smoke}× Rauchgranate <small>Taste ${Input.label('smoke')}</small></span></div></div>
+      <div class="eqrow"><div class="eq"><img src="${iconFor('frag')}" alt=""><span>${s.grenades.frag}× Handgranate <small>Taste ${Input.label('frag')}</small></span></div>
+      <div class="eq"><img src="${iconFor('smoke')}" alt=""><span>${s.grenades.smoke}× Rauchgranate <small>Taste ${Input.label('smoke')}</small></span></div></div>
       <p class="hint">Splittergranate: ~70 Splitter, Wirkradius ca. 7 m · Rauch blockiert die Sicht der Bots</p></div>`;
     if (s.tasche && s.tasche.length) html += `<div class="inv-item eqbox"><div class="inv-slot">Eingesteckte Aufsätze</div><div class="ats">${s.tasche.map((e, i) => `<div class="at"><kbd>${i + 5}</kbd><i><img src="${attIcon(e.slot, e.id)}" alt=""></i><b>${ATT[e.slot][e.id].name}</b></div>`).join('')}</div><p class="hint">Tasten 5–9: anbringen oder tauschen</p></div>`;
     html += '</div><p class="hint">I schließen · 1/2 Waffe wechseln</p>';

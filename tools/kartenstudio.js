@@ -5,6 +5,7 @@
 //   await K.figuren('figur.jpg', [[look, band, tone, brille], …], Ansicht)   – Soldaten im Studiolicht
 // Die Bilder gehen an einen Empfänger auf 127.0.0.1:8799 (siehe waffenstudio.js).
 import * as THREE from 'three';
+import { platzhalter } from '../src/core/schatten.js';
 import { to } from './waffenstudio.js';
 const G = window.G;
 const canvas = () => [...document.querySelectorAll('canvas')].sort((a, b) => b.width * b.height - a.width * a.height)[0];
@@ -26,7 +27,7 @@ export const rund = (x, z, r, h, n = 4, hz = 1, a0 = 0.6, f) => Array.from({ len
 let R = null, ENV = null;
 /** Eine Szene (Group) im Studiolicht. view = Blickrichtung zur Mitte, box = [Mitte x,y,z, halbe Höhe] */
 export function studio(obj, view, box, W = 700, H = 1000) {
-  if (!R) { R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R.setPixelRatio(1); R.toneMapping = THREE.AgXToneMapping; R.toneMappingExposure = 1.25; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; ENV = new THREE.PMREMGenerator(R).fromEquirectangular(himmel()).texture; }
+  if (!R) { R = platzhalter(new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })); R.setPixelRatio(1); R.toneMapping = THREE.AgXToneMapping; R.toneMappingExposure = 1.25; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; ENV = new THREE.PMREMGenerator(R).fromEquirectangular(himmel()).texture; }
   R.setSize(W, H, false); R.setClearColor(0x8a8d90, 1);
   const s = new THREE.Scene(); s.environment = ENV; s.environmentIntensity = 0.75; s.add(obj);
   const l = new THREE.DirectionalLight(0xfff3e0, 3.2); l.position.set(box[0] - 2.2, box[1] + 3.4, box[2] - 2.6); l.target.position.set(box[0], box[1], box[2]); l.castShadow = true; l.shadow.mapSize.set(2048, 2048); const e = box[3] * 1.8; Object.assign(l.shadow.camera, { left: -e, right: e, top: e, bottom: -e, near: 0.1, far: 14 }); l.shadow.bias = -0.0004; l.shadow.normalBias = 0.004; s.add(l, l.target);

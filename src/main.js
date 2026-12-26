@@ -2,6 +2,7 @@ import { gitterBauen } from './combat/halt.js';
 import * as THREE from 'three';
 import { G, FARBE, istEigen, teamFarbe } from './core/context.js';
 import './core/shaderopt.js';
+import './core/geteilt.js';
 import { lichtLaden, lichtAn, raumSpiegel } from './world/lichtraum.js';   // globale Shader-Abkürzungen (vor dem ersten Kompilieren)
 import { Input, ACTIONS } from './core/input.js';
 import { Audio } from './core/audio.js';
@@ -16,8 +17,8 @@ import { Destructibles } from './world/destructibles.js';
 import { Bewegt } from './world/bewegt.js';
 import { Gas } from './world/gas.js';
 import { WEAPONS, PRIMARIES, SECONDARIES, HEAVIES, Weapon, buildGun } from './combat/weapons.js';
-import { botPresets } from './combat/attachments.js';
-import { buildGunLOD } from './combat/guns/index.js';
+import { attKey } from './combat/attachments.js';
+import { waffenBereit, waffenEtappe } from './combat/guns/index.js';
 import { Ragdolls } from './actors/ragdoll.js';
 import { Player } from './actors/player.js';
 import { RADIUS } from './actors/soldier.js';
@@ -26,19 +27,25 @@ import { Match } from './game/match.js';
 import { MISSIONEN, missionVon } from './game/missionen.js';
 import { zeitText } from './game/einsatzgut.js';
 import { build as buildVision } from './ai/vision.js';
-import { BR_LOOKS } from './core/camo.js';
 import { HUD } from './ui/hud.js';
 import { MAPS } from './world/maps/index.js';
-import { renderIcons, iconFor } from './ui/icons.js';
+import { iconFor } from './ui/icons.js';
 import { Showcase } from './ui/showcase.js';
-import { Post, QUALITY_NAMES } from './core/post.js';
-import { Grass } from './world/grass.js';
+import { Bild, QUALITY_NAMES, gerechnet, uebersetzt, vorab } from './core/bild.js';
+import { Schatten } from './core/schatten.js';
+import { Indirekt } from './core/indirekt.js';
+import { Dunst } from './core/dunst.js';
 import { Streu } from './world/streu.js';
 import { umland } from './world/umland.js';
 import { blickfeld } from './world/sicht.js';
-import { Atmosphere } from './world/sky.js';
-import { preloadSurfaceImages, setGroundMap, setMoos, setWeathering } from './world/surface.js';
-import { preloadSkies } from './world/sky.js';
+import { Atmosphere, ladeHimmel } from './world/sky.js';
+import { ladeFlaechen, setGroundMap, setMoos, setWeathering } from './world/surface.js';
+import { ladeAusruestung } from './actors/ausruestung.js';
+import { eile, luft, gezeichnet } from './core/laden.js';
+import { BR_LOOKS, ladeStoffe } from './core/camo.js';
+import { ladePflanzen } from './world/flora.js';
+import { Grass, ladeGras } from './world/grass.js';
+import { gesichterFertig } from './actors/gesicht.js';
 import { ladeFeuer } from './combat/feuer.js';
 import { ladeBlut } from './combat/blood.js';
 import { setLod } from './actors/body.js';
@@ -50,11 +57,12 @@ import { nightEnv, Flashlight, setLensGlow } from './game/night.js';
 import { Absprung } from './game/absprung.js';
 
 const $ = (id) => document.getElementById(id);
-const surfacesReady = Promise.all([preloadSurfaceImages(), preloadSkies(), ladeFeuer(), ladeBlut()]);
 const params = new URLSearchParams(location.search);
 window.G = G; // zum Debuggen in der Konsole
 window.__errors = [];
+{ const alt = console.error; console.error = (...a) => { const s = String(a[0]); if (s.includes('Shader Error')) window.__errors.push(s.replace(/[\s\S]*?(ERROR: )/, 'Shader: $1').slice(0, 500)); alt.apply(console, a); }; }   // Shaderfehler wirft three.js nicht, es schreibt sie nur in die Konsole
 addEventListener('error', (e) => { window.__errors.push(String((e.error && e.error.stack) || e.message).slice(0, 500)); });
+addEventListener('unhandledrejection', (e) => { window.__errors.push(String((e.reason && e.reason.stack) || e.reason).slice(0, 500)); });
 
 // ---------------------------------------------------------------- Einstellungen
 try { Object.assign(G.settings, JSON.parse(localStorage.getItem('stahlregen-settings') || '{}')); } catch (e) { /* egal */ }
@@ -62,28 +70,29 @@ const saveSettings = () => { try { localStorage.setItem('stahlregen-settings', J
 Input.setBinds(G.settings.binds);
 
 // ---------------------------------------------------------------- Renderer
-// Kantenglättung der Leinwand selbst nur ohne Nachbearbeitung („Niedrig“); sonst glättet die Nachbearbeitung (post.js)
+// Kantenglättung der Leinwand selbst nur ohne Nachbearbeitung („Niedrig“); sonst glättet die Bildkette (core/bild.js)
 const renderer = new THREE.WebGLRenderer({ antialias: G.settings.quality === 0, powerPreference: 'high-performance' });
+renderer.debug.checkShaderErrors = params.has('test');   // sonst wartet der Prozessor bei jedem Shader auf den Treiber
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.autoClear = false;
 renderer.toneMapping = THREE.NeutralToneMapping;   // Menü/Waffenbilder; im Spiel filmische Abbildung (siehe render)
 renderer.toneMappingExposure = 1.0;
 $('app').prepend(renderer.domElement);
-const post = G.post = new Post(renderer);
+const post = G.post = new Bild(renderer), schatten = G.schatten = post.schatten = new Schatten(renderer), indirekt = G.indirekt = post.indirekt = new Indirekt(renderer, schatten), dunst = G.dunst = post.dunst = new Dunst(renderer, schatten, indirekt);
+dunst.lampe = () => { const F = G.flashlight, L = F && F.light; return L ? { k: L.intensity, cos: Math.cos(L.angle), pos: F.pos, dir: F.dir, farbe: L.color } : null; };
 G.renderer = renderer;
-const camera = G.camera = new THREE.PerspectiveCamera(G.settings.fov, innerWidth / innerHeight, 0.05, 1500);
-// Interne Auflösung je Qualitätsstufe begrenzen (Retina-Displays: 4x Pixel kosten sonst sehr viel)
-const DPR_CAP = [1, 1.25, 1.5, 2];
+const camera = G.camera = new THREE.PerspectiveCamera(G.settings.fov, innerWidth / innerHeight, 0.05, 3000);
+// Interne Auflösung je Qualitätsstufe. Ausgegeben wird immer in voller Bildschirmauflösung: die zeitliche Hochskalierung (bild.js) sammelt die fehlenden Punkte über mehrere Bilder ein
+const DPR_CAP = [1, 1, 1.25, 1.5];
 G.slowK = 1;
 // Obergrenze: bei genug Reserve bis zur vollen Bildschirmauflösung (Retina), auch über die Grenze der Qualitätsstufe hinaus
 const kMax = () => Math.max(1, Math.min(1.4, devicePixelRatio / (DPR_CAP[G.settings.quality] ?? 1.5)));
 const dyn = G.dyn = { k: Math.max(0.8, Math.min(kMax(), +G.settings.dynK || 1)),   // gespeicherter Wert nie unter 0,8: ein einmal gedrosselter Lauf (Hintergrund, Stromsparen) soll nicht dauerhaft unscharf machen
   t: [], sum: 0, cool: 0, calm: 0, block: 0, from: 0, fails: 0, tries: 0, ups: 0, stuck: false };   // automatische Auflösung (siehe dynRes)
+let winzig = false;   // beim Vorwärmen: Bild von wenigen Punkten (einzeln)
 function resize() {
-  // Szene intern in der (automatisch geregelten) Auflösung, Ausgabe immer in voller Bildschirmschärfe: der letzte Nachbearbeitungsschritt skaliert hoch (post.js)
-  // (eigene Hochskalierung nur bei deutlichem Abstand: bis 80 % ist die Skalierung des Browsers gleich gut und kostet nichts extra)
-  const ipr = Math.min(devicePixelRatio, DPR_CAP[G.settings.quality] ?? 1.5) * G.settings.rscale * (G.settings.dynres !== false ? dyn.k : 1), nat = Math.min(devicePixelRatio, 2), out = G.settings.quality > 0 && ipr < nat * 0.8 ? nat : ipr;
+  const ipr = Math.min(devicePixelRatio, DPR_CAP[G.settings.quality] ?? 1.5) * G.settings.rscale * (G.settings.dynres !== false ? dyn.k : 1), out = winzig ? 0.1 : G.settings.quality > 0 ? Math.min(devicePixelRatio, 2) : ipr;
   post.ipr = Math.min(ipr, out); renderer.setPixelRatio(out);
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
@@ -104,6 +113,8 @@ if (!PRIMARIES.includes(menuState.loadout)) menuState.loadout = 'sturmgewehr';
 if (!SECONDARIES.includes(menuState.secondary)) menuState.secondary = 'pistole';
 const saveMenu = () => { if (!params.has('test')) try { localStorage.setItem(MENU_KEY, JSON.stringify(menuState)); } catch (e) { /* egal */ } };
 let showcase = null;
+/** Drehteller der Waffenkammer: entsteht erst, wenn man sie öffnet */
+function schau() { if (!showcase) try { showcase = new Showcase(renderer); showcase.onChange = showcaseInfo; } catch (e) { console.warn('Waffenschau nicht verfügbar', e); } if (showcase) showcase.show(menuState.loadout, menuState.att && menuState.att[menuState.loadout]); }
 function showcaseInfo(c) {
   const d = c.def, bar = (v) => `<i style="--v:${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%"></i>`;
   $('showcase-info').innerHTML = `<small>${d.cls}</small><b>${d.name}</b><p>${d.desc}${d.desc.includes(c.ammo) ? '' : ' · ' + c.ammo}</p>` +
@@ -135,7 +146,7 @@ function renderArms() {
 }
 menu = new StartMenu({
   click: () => { G.audio.init(); G.audio.ui(); },
-  page: (p) => { if (p === 'arms') { renderArms(); if (showcase) showcase.show(menuState.loadout, menuState.att && menuState.att[menuState.loadout]); } else if (p === 'play') { gefecht.render(); menu.setPic(menuState.map); } else if (p === 'home') startseite(); else if (p === 'kampagne') feldzug.oeffne(); },
+  page: (p) => { if (p === 'arms') { renderArms(); schau(); } else if (p === 'play') { gefecht.render(); menu.setPic(menuState.map); } else if (p === 'home') startseite(); else if (p === 'kampagne') feldzug.oeffne(); },
   tab: (d) => { G.audio.ui(); gefecht.weiter(d); },
 });
 
@@ -143,17 +154,18 @@ menu = new StartMenu({
 function syncSettingsUI() {
   const s = G.settings;
   $('sens').value = s.sens; $('sens-val').textContent = s.sens.toFixed(2);
-  $('fov').value = s.fov; $('fov-val').textContent = s.fov + '°';
+  $('fov').value = s.fov; $('fov-val').textContent = s.fov + '°'; $('kamera').value = String(s.kamera ?? 2);
   $('vol').value = s.vol; $('vol-val').textContent = Math.round(s.vol * 100) + '%';
   $('schuss').value = s.schuss || 'echt'; $('quality').value = s.quality; $('rscale').value = s.rscale; $('invert').checked = s.invert; $('aimassist').checked = s.aimAssist !== false; $('dynres').checked = s.dynres !== false;
   $('fpst').value = String(s.fps || 60); $('showfps').checked = !!s.showFps; $('fpsbox').classList.toggle('hidden', !s.showFps);
 }
 $('sens').oninput = (e) => { G.settings.sens = +e.target.value; syncSettingsUI(); saveSettings(); };
 $('fov').oninput = (e) => { G.settings.fov = +e.target.value; syncSettingsUI(); saveSettings(); };
+$('kamera').onchange = (e) => { G.settings.kamera = +e.target.value; bildLook(); saveSettings(); };
 $('vol').oninput = (e) => { G.settings.vol = +e.target.value; G.audio.setVolume(G.settings.vol); syncSettingsUI(); saveSettings(); };
 $('schuss').onchange = (e) => { G.settings.schuss = e.target.value; saveSettings(); };
 $('schuss-probe').onclick = (e) => { e.preventDefault(); G.audio.init(); const w = G.player && G.player.weapon, d = w && w.def && !w.def.melee ? w.def : WEAPONS.sturmgewehr; for (let i = 0; i < 4; i++) setTimeout(() => G.audio.shot(d.sound, 0, 0, 0, true, d), i < 3 ? i * 95 : 1000); };   // kurzer Feuerstoß, dann ein Einzelschuss
-$('quality').onchange = (e) => { G.settings.quality = +e.target.value; autoQ.manual = true; dyn.stuck = false; dyn.block = dyn.ups = dyn.from = 0; resize(); applyShadows(); setupPost(); saveSettings(); };
+$('quality').onchange = (e) => { G.settings.quality = +e.target.value; autoQ.manual = true; dyn.stuck = false; dyn.block = dyn.ups = dyn.from = 0; resize(); applyShadows(); applyIndirekt(); setupPost(); saveSettings(); };
 $('rscale').onchange = (e) => { G.settings.rscale = +e.target.value; resize(); saveSettings(); };
 $('invert').onchange = (e) => { G.settings.invert = e.target.checked; saveSettings(); };
 $('dynres').onchange = (e) => { G.settings.dynres = e.target.checked; dyn.k = 1; dyn.stuck = false; dyn.block = dyn.from = dyn.fails = dyn.ups = 0; resize(); saveSettings(); };
@@ -207,117 +219,134 @@ renderer.domElement.addEventListener('click', () => {
 
 // ---------------------------------------------------------------- Umgebung
 let sun = null, atmo = null, grass = null;
-function setupEnv(env, map) {
+function setupEnv(env, map, himmel) {
   const scene = G.scene, T = G.terrain;
   // Land hinter dem Kartenrand: Ebene in der mittleren Geländefarbe (auf der Insel liegt sie unter dem Meer)
   const avg = new THREE.Color(0, 0, 0), c = new THREE.Color();
   if (T) { for (let i = 0; i < 60; i++) { const x = (Math.random() - 0.5) * T.size * 0.8, z = (Math.random() - 0.5) * T.size * 0.8; c.set(T.colorFn(x, z, T.heightAt(x, z), 0.05)); avg.add(c); } avg.multiplyScalar(1 / 60); }
-  atmo = G.atmo = new Atmosphere(scene, renderer, env, { mountains: !map?.innen, bergY: (map && map.waterLevel !== undefined ? map.waterLevel : (T ? T.minH : 0)) + 6, plainY: map && map.waterLevel !== undefined ? map.waterLevel - 40 : (T ? T.minH - 0.6 : -2), plainColor: T ? avg : undefined });
+  atmo = G.atmo = new Atmosphere(scene, renderer, env, { ...himmel, bergY: (map && map.waterLevel !== undefined ? map.waterLevel : (T ? T.minH : 0)) + 6, plainY: map && map.waterLevel !== undefined ? map.waterLevel - 40 : (T ? T.minH - 0.6 : -2), plainColor: T ? avg : undefined });
   sun = atmo.sun;
   G.exposure = env.exposure ?? 0.62; setGroundMap(T, map); setMoos(map?.id === 'desert' || map?.wueste ? 0 : 1); setWeathering(map?.innen ? 0 : 1);
   applyShadows();
 }
 function applyShadows() {
-  if (!sun) return;
-  const q = G.settings.quality;
-  renderer.shadowMap.enabled = q > 0;
-  sun.castShadow = q > 0 && !G.night;   // nachts wirft nur die Waffenlampe Schatten
-  const size = q >= 3 ? 4096 : q === 2 ? 3072 : 2048, ext = q >= 3 ? 72 : q === 2 ? 64 : 58;
-  if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-  sun.shadow.mapSize.set(size, size);
-  const sc = sun.shadow.camera; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix();
-  G.scene && G.scene.traverse((o) => { if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) m.needsUpdate = true; } });
+  if (!sun) return; const q = G.settings.quality, env = G.map.env, innen = !!G.map.innen;
+  renderer.shadowMap.enabled = q > 0; sun.castShadow = false;   // die Sonne hat ihr eigenes Schattensystem (schatten.js); three.js zeichnet nur noch den Schatten der Lampe
+  sun.position.copy(sun.userData.dir).multiplyScalar(300); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();   // beim Richtungslicht zählt nur die Richtung
+  schatten.einrichten(G.scene, G.night ? null : sun.userData.dir, q, innen || G.night ? 0 : env.wolkenSchatten ?? 0.7, env.wolkenAnteil ?? 0.57);
+}
+const L_FIG = [], WAFFENMITTE = new THREE.Vector3(0.02, -0.16, -0.42);   // Figuren für die Bewegungstabelle; Mitte des Raums, in dem Waffe und Arme liegen
+/** Indirektes Licht und Lichtschächte ab Stufe „Hoch“; Innenkarten bringen ihr eigenes indirektes Licht mit (lichtraum.js) */
+function applyIndirekt() {
+  if (!G.scene || !atmo) return; const env = G.map.env; dunst.einrichten({ atmo, q: G.settings.quality, staub: G.night ? [0.009, 0.009] : env.dunst || [0.0008, 0.014], innen: !!G.map.innen, boden: G.terrain ? G.terrain.minH : 0 }); if (post.an) dunst.groesse(post.W, post.H);
+  if (G.settings.quality < 2 || G.map.innen || G.night) return indirekt.aus();
+  if (!indirekt.an || indirekt.scene !== G.scene) indirekt.einrichten({ scene: G.scene, welt: G.world, gelaende: G.terrain, atmo, wasser: G.map.waterLevel }); indirekt.menge = G.settings.quality > 2 ? 2048 : 1024;
 }
 function updateEnv(dt) {
   const p = camera.position;
   if (atmo) atmo.update(p, G.time, G.wind);
-  if (sun) {
-    // Schattenkamera folgt dem Spieler, auf Texel-Raster eingerastet (kein Flimmern)
-    const ext = sun.shadow.camera.right, texel = ext * 2 / sun.shadow.mapSize.x;
-    const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
-    const cx = Math.round((p.x + fwd.x * ext * 0.4) / texel) * texel, cz = Math.round((p.z + fwd.z * ext * 0.4) / texel) * texel;
-    sun.target.position.set(cx, 0, cz);
-    sun.position.copy(sun.target.position).addScaledVector(sun.userData.dir, 300);
-    blickfeld(camera, G.night ? null : sun.userData.dir);
-  }
+  if (sun) { indirekt.folge(camera); schatten.folge(camera, G.time, G.wind, zielWeite()); blickfeld(camera, G.night ? null : sun.userData.dir); }
+  const P = G.player, KC = G.killcam && G.killcam.active, da = P && P.s.alive && G.running && !KC; schatten.leib = da ? P.s.root : null; L_FIG.length = 0; for (const s of G.soldiers) if (s.alive && s.root.visible) L_FIG.push(s); post.figuren = L_FIG;
+  if (da && P.vmRoot.visible && !G.night) schatten.waffe(P.vmScene, P.vm.sun.position, WAFFENMITTE); else schatten.egoAn = false;
+}
+/** Blick durchs Zielfernrohr: Entfernung des Ziels, dorthin wandern die scharfen Schattenstufen */
+const _zd = new THREE.Vector3(); let zielM = 0;
+function zielWeite() {
+  if (camera.fov > 34 || !G.world) return (zielM = 0); if (G.frame % 6 && zielM) return zielM;
+  camera.getWorldDirection(_zd); const p = camera.position, h = G.world.raycast(p.x, p.y, p.z, _zd.x, _zd.y, _zd.z, 400, 'sight'); return (zielM = h ? h.t : 250);
 }
 
 // ---------------------------------------------------------------- Spielstart
+/** Bilder und Oberflächen, die jedes Gefecht braucht: laden schon im Menü nebenher, ein Gefecht wartet nur noch auf den Rest */
+const vorladen = () => Promise.all([ladeFlaechen(G.settings.quality >= 2), ladeStoffe(), ladeAusruestung(), ladeFeuer(), ladeBlut(), ladePflanzen(['oak', 'bush', 'pine']), ladeGras()]);
+/** altes Gefecht wegräumen: danach ist alles wie nach dem Programmstart, damit beim Laden nie zwei Karten im Speicher liegen */
 function disposeScene() {
-  if (!G.scene) return;
-  G.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
-  G.scene = null;
+  if (!G.scene) return; if (G.mission) G.mission._weg(); if (G.absprung) G.absprung.ende(); if (G.killcam) G.killcam.stop();
+  indirekt.aus(); dunst.weg(); G.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  for (const k of ['scene', 'mission', 'absprung', 'killcam', 'beute', 'zone', 'water', 'horde', 'worldChunks', 'map', 'world', 'terrain', 'nav', 'match', 'player', 'flora', 'grass', 'streu', 'req', 'effects', 'ballistics', 'grenades', 'gas', 'rockets', 'pickups', 'ragdolls', 'destruct', 'bewegt', 'flashlight', 'atmo']) G[k] = null; G.soldiers = []; G.targets = []; G.smokes = []; sun = atmo = grass = null;
 }
 
+/** Ladebildschirm: was gerade geschieht und wie weit es ist (0…1); danach hat der Browser einmal Zeit zum Zeichnen */
+const schritt = (text, k) => { $('load-text').textContent = text; $('load-k').style.transform = `scaleX(${k})`; return gezeichnet(); };
 /** Gefecht starten; mis = Mission der Kampagne (sonst gelten die Einstellungen aus dem Menü) */
-function startMatch(test = false, mis = null) {
+async function startMatch(test = false, mis = null) {
+  if (G.laedt) return; G.laedt = true;   // solange gebaut wird, zeichnet frame() nichts
   $('menu').classList.add('hidden');
-  const mode = mis ? 'kampagne' : menuState.mode, karte = MAPS.find((x) => x.id === (mis ? mis.map : menuState.map)) || MAPS[0];
+  const mode = mis ? 'kampagne' : menuState.mode, karte = MAPS.find((x) => x.id === (mis ? mis.map : menuState.map)) || MAPS[0], nacht = mode === 'monster' || !!(mis && mis.nacht);   // Monster-Modus: immer Nacht, Licht nur aus der Waffenlampe
   { const q = MODES.find((x) => x.id === mode); menu.loading(karte, q && q.n, mis); }
-  $('loading').classList.remove('hidden'); $('load-text').textContent = 'Karte wird aufgebaut…';
-  // Foto-Texturen müssen geladen sein, bevor die Karte ihre Materialien baut
-  Promise.all([surfacesReady, karte.innen ? lichtLaden(karte.id) : null]).then(([, lichtraum]) => setTimeout(() => {
-    disposeScene();
-    G.scene = new THREE.Scene();
-    G.soldiers = []; G.targets = []; G.time = 0; G.smokes = []; G.water = null;
-    G.beute = null; G.zone = null; if (G.mission) { G.mission._weg(); G.mission = null; } if (G.absprung) G.absprung.ende(); G.absprung = null; roam = false; endInfo = null; $('victory').classList.add('hidden');
-    if (G.killcam) { G.killcam.stop(); G.killcam = null; } G.timeScale = 1; G.slowOn = false; G.slowK = 1;
-    const def = karte; G.eigen = !mis && (mode === 'conquest' || mode === 'tdm') ? menuState.team || 0 : 0;
-    G.destruct = new Destructibles(); G.bewegt = new Bewegt();
-    const map = def.build();
-    G.map = map;
-    G.wind = map.wind || { x: 0, z: 0 };
-    G.night = mode === 'monster' || !!(mis && mis.nacht);   // Monster-Modus: immer Nacht, Licht nur aus der Waffenlampe
-    if (mis) { if (mis.env) map.env = { ...map.env, ...mis.env }; if (mis.nacht) map.viewDist = Math.min(map.viewDist, 55); if (mis.bau) mis.bau(map.builder, map); }
-    setupEnv(G.night ? nightEnv(map.env, map) : map.env, map);
-    G.flashlight = G.night ? new Flashlight(G.scene, G.settings.quality) : null; G.horde = null;
-    lichtAn(G.scene, map, lichtraum); G.audio.setEnvironment(map.id);
-    if (!map.innen) umland(G.scene, G.terrain, map, map.builder.flora, [0.5, 0.75, 1, 1][G.settings.quality] ?? 1);
-    const chunks = map.builder.finish(G.scene, map.env.fogFar * 1.3);
-    // große Karten: weit entfernte Kacheln (im Nebel) gar nicht erst zeichnen; Kleinkram ohne Schatten früher ausblenden
-    G.worldChunks = map.big ? chunks.map((m) => { m.geometry.computeBoundingSphere(); const bs = m.geometry.boundingSphere; return { m, c: bs.center, r: bs.radius, far: m.castShadow ? map.env.fogFar * 1.3 : 240 }; }) : null;
-    G.destruct.finish(G.scene); if (G.req) G.req.innen(map.cover);
-    G.nav = new NavGrid(G.world, map.bounds, 1, map.waterLevel ?? -99);
-    G.nav.budget = 99;
-    G.effects = new Effects(G.scene);
-    G.ballistics = new Ballistics(G.scene);
-    G.grenades = new Grenades(G.scene); G.gas = new Gas(G.scene);
-    G.rockets = new Rockets(G.scene);
-    G.pickups = new Pickups(G.scene);
-    G.ragdolls = new Ragdolls();
-    // Waffenmodelle der 3. Person (alle Bot-Ausstattungen) jetzt bauen, damit im Spiel beim Erscheinen nichts ruckelt
-    for (const id of Object.keys(WEAPONS)) { buildGun(id); for (const a of botPresets(id)) buildGunLOD(WEAPONS[id].mesh || WEAPONS[id].model, a); }
-    if (mode === 'ffa' && params.has('bots')) menuState.ffaPlayers = +params.get('bots');
-    const A = advOpts(menuState, mode);
-    G.match = new Match({ mode, mission: mis, brPlayers: menuState.brPlayers, ffaPlayers: menuState.ffaPlayers ?? 10, botsPerTeam: menuState.bots, difficulty: menuState.diff, playerTeam: menuState.team, ...A,
-      lives: menuState.monLives ?? 3, waves: menuState.monWaves ?? 10, big: menuState.monBig || 'normal' });
-    G.match.onRunde = () => { inventory.close(); deploy(G.match.spawnOptions(G.player.s.team)[0]); };
-    G.match.setup(); if (G.mission) G.mission.onEnde = missionEnde; G.absprung = mode === 'br' ? new Absprung(G.scene) : null;
-    if (map.setupMode) map.setupMode(G.match);
-    const player = G.player = mode === 'br' || mode === 'ffa' ? new Player(0, 2 + Math.floor(Math.random() * BR_LOOKS)) : new Player(mode === 'monster' || mis ? 0 : menuState.team);
-    player.camera = camera;
-    G.soldiers.push(player.s);
-    if (mode === 'range') G.ballistics.onShotData = (b) => { if (b.owner === player.s && map.schuss) map.schuss(b); };
-    G.hud.buildMapImage();
-    setupPost();
-    grass = G.grass = new Grass(G.scene, G.terrain, G.world, map, G.settings.quality); G.streu = new Streu(G.scene, map, G.settings.quality);
-    buildVision();   // Sicht der Gegner: Laub und Gras der Karte
-    G.hud.onEnd = endMatch;
-    resize();
-    // Kamera initial über die Karte
-    const cb = map.bases ? map.bases[menuState.team] : { x: 0, z: 0 };
-    camera.position.set(cb.x, 30, cb.z);
-    camera.lookAt(0, 0, 0);
-    G.running = true; G.paused = true;
-    if (map.innen && G.lichtBacken !== true) raumSpiegel(renderer, G.scene, atmo, map.innen.auge);
-    try { prewarm(); } catch (e) { console.warn('Vorwärmen der Shader fehlgeschlagen', e); }
-    $('loading').classList.add('hidden');
-    G.hud.show(true);
-    const solo = G.match.solo;
-    G.hud.el.topbar.classList.toggle('hidden', solo); G.hud.el.alive.classList.toggle('hidden', !solo); G.hud.el.hud.classList.toggle('br', solo);
-    if (test || mode === 'range' || mis) { deploy(G.match.spawnOptions(player.s.team)[0]); if (test) { G.paused = false; G.testMode = true; } }
-    else openDeploy(false);
-  }, 30));
+  $('loading').classList.remove('hidden'); eile(true); await schritt('Oberflächen werden geladen…', 0.04);
+  // Bilder und Oberflächen müssen da sein, bevor die Karte ihre Materialien baut
+  const [himmel, lichtraum] = await Promise.all([ladeHimmel(karte, nacht), karte.innen ? lichtLaden(karte.id) : null, vorladen()]); performance.mark('iz:dateien');
+  await schritt('Karte wird gebaut…', 0.16);
+  disposeScene(); if (showcase) showcase.ruhe();
+  G.scene = new THREE.Scene(); G.time = 0; roam = false; endInfo = null; $('victory').classList.add('hidden'); G.timeScale = 1; G.slowOn = false; G.slowK = 1;
+  G.eigen = !mis && (mode === 'conquest' || mode === 'tdm') ? menuState.team || 0 : 0;
+  G.destruct = new Destructibles(); G.bewegt = new Bewegt();
+  const map = G.map = karte.build(); performance.mark('iz:bau');
+  await schritt('Himmel und Licht…', 0.36);
+  G.wind = map.wind || { x: 0, z: 0 }; G.night = nacht;
+  if (mis) { if (mis.env) map.env = { ...map.env, ...mis.env }; if (mis.nacht) map.viewDist = Math.min(map.viewDist, 55); if (mis.bau) mis.bau(map.builder, map); }
+  setupEnv(G.night ? nightEnv(map.env, map) : map.env, map, himmel);
+  G.flashlight = G.night ? new Flashlight(G.scene, G.settings.quality) : null;
+  lichtAn(G.scene, map, lichtraum); G.audio.setEnvironment(map.id); performance.mark('iz:umgebung');
+  await schritt('Bäume und Häuser…', 0.42);
+  if (!map.innen) umland(G.scene, G.terrain, map, map.builder.flora, [0.5, 0.75, 1, 1.15][G.settings.quality] ?? 1, G.night);
+  await ladePflanzen(map.builder.flora.arten()); performance.mark('iz:umland');
+  const chunks = map.builder.finish(G.scene, map.env.fogFar * 1.3); performance.mark('iz:netze');
+  // große Karten: weit entfernte Kacheln (im Nebel) gar nicht erst zeichnen; Kleinkram ohne Schatten früher ausblenden
+  G.worldChunks = map.big ? chunks.map((m) => { m.geometry.computeBoundingSphere(); const bs = m.geometry.boundingSphere; return { m, c: bs.center, r: bs.radius, far: m.castShadow ? map.env.fogFar * 1.3 : 240 }; }) : null;
+  await schritt('Wege und Deckungen…', 0.55);
+  G.destruct.finish(G.scene); if (G.req) G.req.innen(map.cover);
+  G.nav = new NavGrid(G.world, map.bounds, 1, map.waterLevel ?? -99);
+  G.nav.budget = 99;
+  performance.mark('iz:wege'); G.effects = new Effects(G.scene);
+  G.ballistics = new Ballistics(G.scene);
+  G.grenades = new Grenades(G.scene); G.gas = new Gas(G.scene);
+  G.rockets = new Rockets(G.scene);
+  G.pickups = new Pickups(G.scene);
+  G.ragdolls = new Ragdolls();
+  setupPost(); renderer.toneMapping = THREE.AgXToneMapping; vorab(renderer, G.scene, camera, !post.an);   // Shader der Karte übersetzt der Treiber nebenher, während hier Figuren und Gras entstehen
+  performance.mark('iz:wirkung');
+  await schritt('Soldaten rüsten sich aus…', 0.62);
+  if (mode === 'ffa' && params.has('bots')) menuState.ffaPlayers = +params.get('bots');
+  const A = advOpts(menuState, mode);
+  G.match = new Match({ mode, mission: mis, brPlayers: menuState.brPlayers, ffaPlayers: menuState.ffaPlayers ?? 10, botsPerTeam: menuState.bots, difficulty: menuState.diff, playerTeam: menuState.team, ...A,
+    lives: menuState.monLives ?? 3, waves: menuState.monWaves ?? 10, big: menuState.monBig || 'normal' });
+  G.match.onRunde = () => { inventory.close(); deploy(G.match.spawnOptions(G.player.s.team)[0]); };
+  G.match.setup(); if (G.mission) G.mission.onEnde = missionEnde; G.absprung = mode === 'br' ? new Absprung(G.scene) : null;
+  if (map.setupMode) map.setupMode(G.match);
+  const player = G.player = mode === 'br' || mode === 'ffa' ? new Player(0, 2 + Math.floor(Math.random() * BR_LOOKS)) : new Player(mode === 'monster' || mis ? 0 : menuState.team);
+  player.camera = camera;
+  G.soldiers.push(player.s);
+  if (mode === 'range') G.ballistics.onShotData = (b) => { if (b.owner === player.s && map.schuss) map.schuss(b); };
+  performance.mark('iz:figuren');
+  await schritt('Waffen werden geladen…', 0.74);
+  // Waffenmodelle der 3. Person jetzt bauen, damit im Spiel beim Erscheinen nichts ruckelt – aber nur die, die in diesem Gefecht vorkommen (im Battle Royale: was zuerst herumliegt)
+  { const L = new Map(), dazu = (id, a) => L.set(id + ':' + attKey(a), [WEAPONS[id].mesh || WEAPONS[id].model, a]); for (const s of G.soldiers) for (const [id, a] of s.ausruestung) dazu(id, a); for (const p of G.pickups.list) if (L.size < 40) dazu(p.w.id, p.w.att); waffenBereit([...L.values()], G.settings.quality > 0); }
+  performance.mark('iz:waffen');
+  await schritt('Gras wächst…', 0.8);
+  G.hud.buildMapImage();
+  grass = G.grass = new Grass(G.scene, G.terrain, G.world, map, G.settings.quality); G.streu = new Streu(G.scene, map, G.settings.quality);
+  performance.mark('iz:gras'); buildVision();   // Sicht der Gegner: Laub und Gras der Karte
+  G.hud.onEnd = endMatch;
+  resize();
+  // Kamera initial über die Karte
+  const cb = map.bases ? map.bases[menuState.team] : { x: 0, z: 0 };
+  camera.position.set(cb.x, 30, cb.z);
+  camera.lookAt(0, 0, 0); applyIndirekt(); await gesichterFertig();
+  performance.mark('iz:licht');
+  await schritt('Letzte Vorbereitungen…', 0.9);
+  G.running = true; G.paused = true;
+  if (map.innen && G.lichtBacken !== true) raumSpiegel(renderer, G.scene, atmo, map.innen.auge);
+  try { await prewarm(); } catch (e) { console.warn('Vorwärmen der Shader fehlgeschlagen', e); }
+  performance.mark('iz:vorwaermen');
+  eile(false); G.laedt = false; clock.getDelta();
+  $('loading').classList.add('hidden');
+  G.hud.show(true);
+  const solo = G.match.solo;
+  G.hud.el.topbar.classList.toggle('hidden', solo); G.hud.el.alive.classList.toggle('hidden', !solo); G.hud.el.hud.classList.toggle('br', solo);
+  if (test || mode === 'range' || mis) { deploy(G.match.spawnOptions(player.s.team)[0]); if (test) { G.paused = false; G.testMode = true; } }
+  else openDeploy(false);
 }
 
 
@@ -401,7 +430,7 @@ function deploy(opt) {
   else if (G.mission) G.mission.ausruesten(P.s, menuState);
   else { P.s.loadout = menuState.loadout; P.s.secondary = menuState.secondary; P.s.att = menuState.att || {}; P.s.heavy = HEAVIES.includes(menuState.heavy) ? menuState.heavy : null; }
   G.match.spawnSoldier(P.s, opt);
-  P.spawn(P.s.pos.x, P.s.pos.z, P.s.yaw);
+  P.spawn(P.s.pos.x, P.s.pos.z, P.s.yaw); grass.sofort(P.s.pos.x, P.s.pos.z); if (indirekt.an) { const p = camera.position.clone(); camera.position.copy(P.s.pos).add({ x: 0, y: 1.6, z: 0 }); indirekt.sofort(camera); camera.position.copy(p); }   // Licht rund um den Einsatzort fertig haben, bevor man ihn sieht
   if (G.match.mode === 'br') { G.match.brKit(P.s); P.buildViewModel(); if (G.absprung && (!params.has('test') || params.has('sprung'))) G.absprung.start(P); }
   if (G.mission) G.mission.einsatz(P);
   $('deploy').classList.add('hidden');
@@ -475,9 +504,26 @@ function separate() {
   }
 }
 
+/** Beim ersten Zeichnen baut der Treiber aus jedem Shader das fertige Programm für die Grafikkarte, eins nach dem anderen (M3: je rund 60 ms, beim allerersten Start zusammen einige Sekunden).
+ *  Deshalb kommt jeder Stoff einmal einzeln ins Bild, in kleinen Gruppen mit Pausen: Der Fortschritt bleibt sichtbar, und im Spiel stockt nichts, wenn etwas zum ersten Mal zu sehen ist. */
+async function einzeln(melde) {
+  const alle = [], L = new Map(), an = (o) => { while (o && o.visible) o = o.parent; return !o; };
+  for (const sc of [G.scene, G.player.vmScene]) if (sc) sc.traverse((o) => {
+    if (!o.material || !o.geometry) return; alle.push([o, o.layers.mask]); if (o.userData.nurTreffer || o.count === 0) return;
+    const M = [].concat(o.material), k = M.map((m) => m.id).join() + (o.isSkinnedMesh ? 's' : o.isBatchedMesh ? 'b' : o.isInstancedMesh ? 'i' : '') + !!o.instanceColor, da = L.get(k); if (!da || (!da.an && an(o))) L.set(k, { o, an: an(o), p: renderer.properties.get(M[0]).currentProgram?.id ?? 0 }); });
+  const R = [...L.values()].sort((a, b) => a.p - b.p); for (const [o] of alle) o.layers.mask = 0; winzig = true; resize();   // sehr kleines Bild: Es zählt nur, dass gezeichnet wird
+  for (let i = 0, n = 0; i < R.length || !n;) {
+    const teil = R.slice(i, i + n), zurueck = []; for (const { o } of teil) { o.layers.mask = 1; zurueck.push([o, o.frustumCulled]); o.frustumCulled = false; for (let q = o; q; q = q.parent) if (!q.visible) { q.visible = true; zurueck.push([q]); } }
+    const t0 = performance.now(); render(0.016); await gerechnet(renderer); const ms = performance.now() - t0; (window.__einzeln = window.__einzeln || []).push([Math.round(ms), teil.length]);
+    for (const [o, f] of zurueck) if (f === undefined) o.visible = false; else { o.frustumCulled = f; o.layers.mask = 0; }
+    i += n; n = !n ? 4 : ms < 70 ? n * 2 : ms > 250 ? Math.max(1, n >> 1) : n; melde(Math.min(1, i / R.length));
+  }
+  for (const [o, m] of alle) o.layers.mask = m; winzig = false; resize();
+}
+
 /** Alles, was erst im Gefecht auftaucht (Blut, Wunden, Ragdoll, Explosion, Detailstufen), einmal hinter dem Ladebildschirm zeichnen.
  *  Sonst übersetzt die Grafikkarte die Shader beim ersten Treffer – das Bild steht dann über eine halbe Sekunde. */
-function prewarm() {
+async function prewarm() {
   gitterBauen();   // Oberflächen für Einschusslöcher und Blut (halt.js)
   const fl0 = new Set(G.effects.brand.flamme.list), gf0 = new Set(G.gas.fl);   // brannte schon vorher (Lagerfeuer)
   const E = G.effects, B = E.gore, V3 = THREE.Vector3, pos0 = camera.position.clone(), q0 = camera.quaternion.clone(), s = G.soldiers.find((x) => x !== G.player.s) || G.player.s;
@@ -492,7 +538,10 @@ function prewarm() {
   for (const am of Object.keys(CAL)) E.casing(new V3(x, y + 1, z), new V3(), am); E.chunk(x, y + 1, z, 0, 0, 0, 0x888888, 0.05, 0.05, 0.05); E.decal(x, y + 0.5, z, 0, 0, 1, 0.1, 0x444444); E.muzzle(new V3(x, y + 1.2, z), d, 1, true);
   const vmc = G.player.vmScene ? Object.keys(CAL).map((am, i) => { const m = caseMesh(am); m.position.set(-0.1 + i * 0.03, 0, -0.5); G.player.vmScene.add(m); return m; }) : [];   // Hülsen der Ego-Ansicht (eigene Shader ohne Instanzen)
   E.update(0.016); r.sync(); r.body.update(0.016); s.root.updateMatrixWorld(true);
-  const f = G.frame; G.frame = 0; render(0.016); for (const l of [1, 2, 0]) { r.bb.setLod(l); s.lodM && setLod([...s.lodM, ...r.lodM], l); if (s.bb) s.bb.setLod(l); render(0.016); }
+  vorab(renderer, G.scene, camera, !post.an); if (G.player.vmScene) vorab(renderer, G.player.vmScene, G.player.vmCam, !post.an);
+  await uebersetzt(renderer, (k) => { $('load-k').style.transform = `scaleX(${0.9 + 0.1 * k})`; });   // beim ersten Start übersetzt der Treiber einige Sekunden; gezeichnet wird erst danach, sonst stünde die Seite still
+  performance.mark('iz:uebersetzt');
+  const f = G.frame; G.frame = 0; await einzeln((k) => { $('load-k').style.transform = `scaleX(${0.9 + 0.1 * k})`; }); performance.mark('iz:einzeln'); render(0.016); for (const l of [1, 2, 0]) { r.bb.setLod(l); s.lodM && setLod([...s.lodM, ...r.lodM], l); if (s.bb) s.bb.setLod(l); render(0.016); }
   if (s.bb) { s.wounds.binden(); render(0.016); s.wounds.clear(); }   // Stoffe verwundeter Figuren ebenfalls vorwärmen
   G.frame = f;
   for (const m of vmc) m.removeFromParent();
@@ -544,7 +593,7 @@ function autoQuality(raw) {
   const fps = autoQ.n / autoQ.acc, stall = autoQ.maxDt > 0.2; // Hintergrund-Drosselung nicht mitzählen
   autoQ.acc = autoQ.n = autoQ.maxDt = 0;
   if (stall) return;
-  const set = (q) => { G.settings.quality = q; dyn.from = 0; if (!dyn.stuck) dyn.block = dyn.ups = 0; resize(); applyShadows(); setupPost(); };
+  const set = (q) => { G.settings.quality = q; dyn.from = 0; if (!dyn.stuck) dyn.block = dyn.ups = 0; resize(); applyShadows(); applyIndirekt(); setupPost(); };
   if (autoQ.from) {
     const gain = fps / autoQ.from; autoQ.from = 0;
     if (gain < 1.08) { autoQ.done = 2; set(G.settings.quality + 1); return; }
@@ -554,19 +603,27 @@ function autoQuality(raw) {
   autoQ.low = fps < 38 ? autoQ.low + 1 : 0;
   if (autoQ.low >= 4) { autoQ.low = 0; autoQ.done++; autoQ.from = fps; autoQ.wait = 2; set(G.settings.quality - 1); }
 }
-G.debugSetQuality = (q) => { G.settings.quality = q; resize(); applyShadows(); setupPost(); };
+G.debugSetQuality = (q) => { G.settings.quality = q; resize(); applyShadows(); applyIndirekt(); setupPost(); };
 
 const fpsM = { n: 0, t: 0 };   // Bildratenanzeige
+/** Spielzeit = Echtzeit, auch wenn die Grafik langsam ist: ein langes Bild wird in mehrere Rechenschritte geteilt (früher lief das Spiel unter 20 Bildern je Sekunde in Zeitlupe).
+ *  Dauert schon das Rechnen lange, bleibt es bei weniger Schritten, sonst schaukelt es sich hoch. Erst unter etwa 7 Bildern je Sekunde wird die Zeit gedehnt. */
+let rechenzeit = 0;
+function schritte(raw, tempo) {
+  const roh = Math.min(raw, 0.15), n = Math.max(1, Math.min(roh > 0.036 ? Math.ceil(roh * 30) : 1, rechenzeit > 0 ? Math.floor(roh * 550 / rechenzeit) : 1)), dt = Math.min(roh / n, 0.05) * tempo, t0 = performance.now();
+  for (let i = 0; i < n; i++) step(dt);
+  rechenzeit += ((performance.now() - t0) / n - rechenzeit) * 0.15; return dt * n;
+}
 function frame() {
   requestAnimationFrame(frame);
-  const raw = clock.getDelta();
+  const raw = clock.getDelta(); if (G.ruhe || G.laedt) return;   // Prüfwerkzeuge rechnen ihre Bilder selbst (die Grafikkarte bleibt kühl)
   // Zeitlupe: Taste Z (weicher Übergang, Sicht und Zielen bleiben in Echtzeit) bzw. Killcam
   if (G.running && !G.paused && Input.actHit('slow')) { G.slowOn = !G.slowOn; }
   G.slowK += ((G.slowOn && G.running ? 0.25 : 1) - G.slowK) * (1 - Math.exp(-Math.min(raw, 0.05) * 9)); if (G.slowK > 0.995) G.slowK = 1;
   $('slowmo').classList.toggle('hidden', !(G.slowOn && G.running));
-  const dt = Math.min(raw, 0.05) * Math.min(G.timeScale ?? 1, G.slowK);
-  step(dt);
+  const dt = schritte(raw, Math.min(G.timeScale ?? 1, G.slowK));
   render(dt);
+  if (G.running) waffenEtappe();
   dynRes(raw); autoQuality(raw);
   if (G.settings.showFps) {   // Anzeige: Bildrate, Bildzeit und interne Auflösung (Anteil der vollen Bildschirmschärfe)
     const f = fpsM; f.n++; f.t += raw;
@@ -637,23 +694,26 @@ function step(dt) {
 }
 function setupPost() {
   if (!G.scene) return;
-  post.setup(G.settings.quality, G.scene, camera, () => (G.killcam && G.killcam.active && G.running ? { scene: G.killcam.scene, cam: G.killcam.cam } : G.player && G.player.s.alive && G.player.vmRoot.visible && G.running ? { scene: G.player.vmScene, cam: G.player.vmCam } : null));
-  nightGrade();
+  post.setup(G.settings.quality, G.scene, camera, () => (G.killcam && G.killcam.active && G.running ? { scene: G.killcam.scene, cam: G.killcam.cam } : G.player && G.player.s.alive && G.player.vmRoot.visible && G.running ? { scene: G.player.vmScene, cam: G.player.vmCam, ego: true, halt: G.player.vm.gun } : null));
+  bildLook();
 }
-/** Nachtbild: kühler, weniger gesättigt, stärkere Vignette */
-function nightGrade() { if (post.gtao) post.gtao.enabled = !G.night;   // nachts keine Umgebungsverdeckung: sie dunkelte auch das Lampenlicht ab und kostet einen ganzen Szenendurchgang
-  const g = post.grade; if (!g) return; const u = g.material.uniforms; if (G.night) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34; u.uKurve.value.set(1.2, 1.16); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24; u.uKurve.value.set(1.65, 1.28); } }
+/** Kameralook (Einstellungen): 0 klares Bild, 1 dezent, 2 Körperkamera (Weitwinkel, blasse Farben, ausbrennende Lichter, dunkle Bildecken). Nachts kühler, weniger gesättigt, stärkere Vignette */
+const LOOK = [
+  { woelbung: 0, wisch: 0, leuchten: 0.055, kam: [0, 0, 0, 0], vig: 0, mitte: -1.68, lokal: [0.32, 0.2], kurve: [1.7, 1.3] },
+  { woelbung: 0.5, wisch: 1 / 130, leuchten: 0.065, kam: [0, 0.008, 0.004, 0.55], vig: 0.06, mitte: -1.55, lokal: [0.24, 0.14], kurve: [1.8, 1.4] },
+  { woelbung: 0.75, wisch: 1 / 75, leuchten: 0.08, kam: [1, 0.02, 0.0085, 1], vig: 0.12, mitte: -1.35, lokal: [0.16, 0.06], kurve: [1.95, 1.5] }];
+function bildLook() {
+  const g = post.grade; if (!g) return; const u = g.material.uniforms, L = LOOK[G.settings.kamera ?? 2] || LOOK[2], n = G.night; post.woelbung = L.woelbung; post.wisch = L.wisch; post.leuchten = L.leuchten; u.uKam.value.set(...L.kam); u.uMitte.value = L.mitte;
+  if (n) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34 + L.vig; u.uKurve.value.set(1.2, 1.16); u.uBlende.value.set(-1.0, 0.15); u.uLokal.value.set(0, 0, 0.9, 1.6); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24 + L.vig; u.uKurve.value.set(...L.kurve); u.uBlende.value.set(-1.8, 4.6); u.uLokal.value.set(L.lokal[0], L.lokal[1], 0.9, 1.6); }
+}
 function render(dt) {
   // Startbildschirm: 3D-Waffenschau hinter dem Menü
   if (!G.running && !$('menu').classList.contains('hidden')) { if (!showcase || menu.page !== 'arms') return;   // sonst zeigt das Menü Bilder, die Grafikkarte hat Pause
     renderer.shadowMap.autoUpdate = true; renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 1; showcase.render(dt); return; }
-  renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = (G.exposure ?? 0.62) * 2.37; post.sharp = Math.min(0.75, Math.max(0.3, 0.35 + (1 - post.pr / renderer.getPixelRatio()) * 0.9));   // je stärker hochskaliert wird, desto mehr nachschärfen
-  if (post.smaa) post.smaa.enabled = post.pr < 1.7;   // bei Retina-Pixeldichte ist Kantenglättung kaum sichtbar: die Zeit fließt lieber in Auflösung
-  // Performance: Schattenkarte nur jedes zweite Bild neu berechnen
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = G.night || G.frame % 2 === 0 || !G.running || G.paused;   // nachts jedes Bild: die Lampe bewegt sich mit dem Blick
-  if (G.scene && post.composer) {
-    updateEnv(dt);
+  renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = (G.exposure ?? 0.62) * 2.37; post.sharp = Math.min(0.9, 0.55 + (1 - post.pr / renderer.getPixelRatio()) * 0.7);   // je stärker hochskaliert wird, desto mehr nachschärfen
+  renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;   // nachts jedes Bild: die Lampe bewegt sich mit dem Blick (die Sonne regelt schatten.js)
+  if (G.scene && post.an) {
+    updateEnv(dt); post.sonne = sun && !G.night && !G.map.innen ? sun.userData.dir : null;
     if (grass) grass.update(); if (G.streu) G.streu.update(G.camera.position);
     if (G.flora) G.flora.update(camera.position, G.time);
     if (G.req) G.req.update(camera.position, camera.fov);
@@ -685,13 +745,10 @@ function render(dt) {
 
 // ---------------------------------------------------------------- Los geht's
 const hotbar = new Hotbar(), inventory = new InventoryScreen();
-$('load-text').textContent = 'Rendere Waffenbilder…';
-try { renderIcons(); } catch (e) { console.warn('Waffenbilder konnten nicht erzeugt werden', e); }
 $('loading').classList.add('hidden');
-try { showcase = new Showcase(renderer); showcase.onChange = showcaseInfo; showcaseInfo(showcase.current); } catch (e) { console.warn('Waffenschau nicht verfügbar', e); }
 renderMenu();
 syncSettingsUI();
-$('menu').classList.remove('hidden');
+$('menu').classList.remove('hidden'); if (window.__gestartet) window.__gestartet();
 if (params.has('test')) {
   if (params.get('map')) menuState.map = params.get('map');
   if (params.get('mode')) menuState.mode = params.get('mode');
@@ -701,5 +758,5 @@ if (params.has('test')) {
   if (params.has('heavy')) menuState.heavy = params.get('heavy') || null;
   if (params.get('att')) { menuState.att = menuState.att || {}; menuState.att[menuState.loadout] = Object.fromEntries(params.get('att').split(',').map((x) => x.split(':'))); }   // z. B. att=optic:holo,muzzle:sd
   startMatch(true, menuState.mode === 'kampagne' ? missionVon(params.get('mission')) : null);
-}
+} else luft().then(vorladen).then(() => ladeHimmel(MAPS.find((q) => q.id === menuState.map) || MAPS[0], menuState.mode === 'monster'));
 frame();

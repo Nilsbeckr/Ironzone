@@ -33,6 +33,8 @@ export function blickfeld(camera, dir) {
   for (let i = 0; i < 5; i++) { const p = _F.planes[i]; E[i * 4] = p.normal.x; E[i * 4 + 1] = p.normal.y; E[i * 4 + 2] = p.normal.z; E[i * 4 + 3] = p.constant; }
   _k.copy(dir).normalize(); D[0] = _k.x; D[1] = Math.max(0.12, _k.y); D[2] = _k.z; _k.setFromMatrixPosition(camera.matrixWorld); C[0] = _k.x; C[1] = _k.y; C[2] = _k.z;
 }
+/** für die fernste Schattenstufe: sie bleibt lange stehen, deshalb zählt die Blickrichtung nicht */
+let merk = false; export function alleZeigen(b) { if (b) { merk = an; an = false; } else an = merk; }
 /** Kann der Schatten einer Kugel ins Bild fallen? unten = tiefste Stelle, auf die er fallen kann. Der Schatten ist die Kugel, entlang der Sonnenrichtung nach unten gezogen */
 export function wirft(x, y, z, r, unten) {
   if (!an) return true; const L = Math.min(120, Math.max(0, y + r - unten) / D[1]);
@@ -41,31 +43,44 @@ export function wirft(x, y, z, r, unten) {
 }
 
 // ------------------------------------------------------------------ BatchedMesh
-const EIMER = [12, 28, 60, Infinity].map((d) => ({ d2: d * d, L: [] }));
-/** o.fern(id) = grobe Form zu einer Form-Nummer (für Schatten ab o.fernAb m); o.klein(i) = Schattenweite des Stücks i in m (Infinity = immer); o.boden(x, z) = Bodenhöhe */
+const EIMER = [12, 28, 60, Infinity].map((d) => ({ d2: d * d, L: [], F: [] })), ALLE = { L: [], F: [] };
+/** Früher bekam jedes Stück einen eigenen Zeichenbefehl (in einem Dorf 1800 und mehr je Bild, dazu die Schatten) – für Windows-Rechner viel Arbeit. Jetzt malt ein Befehl alle sichtbaren Stücke
+ *  gleicher Form: rund ein Zehntel der Befehle. Reihenfolge von vorn nach hinten bleibt in vier Entfernungsringen erhalten.
+ *  b.nurSchatten[i] = 1: Stück i wirft Schatten, ist selbst aber nicht zu sehen (ferne Bäume, die als Bild gezeichnet werden, world/fernbaum.js).
+ *  o.fern(id) = grobe Form zu einer Form-Nummer (für Schatten ab o.fernAb m); o.klein(i) = Schattenweite des Stücks i in m (Infinity = immer); o.boden(x, z) = Bodenhöhe */
 export function schnell(b, o = {}) {
-  const N = b.maxInstanceCount, S = new Float32Array(N * 5), info = b._instanceInfo, geo = b._geometryInfo;
+  const N = b.maxInstanceCount, nur = (b.nurSchatten = new Uint8Array(N)), S = new Float32Array(N * 5), info = b._instanceInfo, geo = b._geometryInfo;
   const kugel = (i) => { b.getMatrixAt(i, _M); b.getBoundingSphereAt(info[i].geometryIndex, _S).applyMatrix4(_M); S[i * 5] = _S.center.x; S[i * 5 + 1] = _S.center.y; S[i * 5 + 2] = _S.center.z; S[i * 5 + 3] = _S.radius; };
   const sm = b.setMatrixAt, sg = b.setGeometryIdAt; b.setMatrixAt = function (i, m) { sm.call(this, i, m); kugel(i); return this; }; b.setGeometryIdAt = function (i, g) { sg.call(this, i, g); kugel(i); return this; };
   for (let i = 0; i < info.length; i++) { kugel(i); S[i * 5 + 4] = (o.boden ? o.boden(S[i * 5], S[i * 5 + 2]) : S[i * 5 + 1] - S[i * 5 + 3]) - 7; }
   const ebenen = new Float32Array(24), fernAb = (o.fernAb ?? 9) ** 2;
+  // Liste für die Grafikkarte: vorn je Zeichenbefehl der Anfang seiner Stücke (kopf Plätze), dahinter die Nummern der Stücke
+  const kopf = Math.max(N, 1), breit = Math.ceil(Math.sqrt(kopf + N + 1)), zahl = new Int32Array(geo.length + 1), platz = new Int32Array(geo.length + 1), folge = new Int32Array(N + 1);
+  b._indirectTexture.dispose(); b._indirectTexture = new THREE.DataTexture(new Uint32Array(breit * breit), breit, breit, THREE.RedIntegerFormat, THREE.UnsignedIntType); const einzeln = new Int32Array(N + 1); let n = 0, p = 0;
+  const packe = (E, by) => {
+    const st = b._multiDrawStarts, ct = b._multiDrawCounts, ia = b._indirectTexture.image.data, L = E.L, F = E.F, m = L.length, von = n; if (!m) return;
+    if (!b._multiDrawInstances) { for (let j = 0; j < m; j++) { const g = geo[F[j]]; st[n] = g.start * by; ct[n] = g.count; ia[n++] = p; ia[p++] = L[j]; } return; }   // Browser ohne Mehrfachbefehle: jedes Stück einzeln
+    for (let j = 0; j < m; j++) if (!zahl[F[j]]++) folge[n++] = F[j];
+    for (let k = von; k < n; k++) { const f = folge[k], g = geo[f]; st[k] = g.start * by; ct[k] = g.count; einzeln[k] = zahl[f]; ia[k] = platz[f] = p; p += zahl[f]; zahl[f] = 0; }
+    for (let j = 0; j < m; j++) ia[platz[F[j]]++] = L[j];
+  };
   const lauf = (renderer, camera, geometry, schatten) => {
     _M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _F.setFromProjectionMatrix(_M, renderer.coordinateSystem);
     for (let i = 0; i < 6; i++) { const p = _F.planes[i]; ebenen[i * 4] = p.normal.x; ebenen[i * 4 + 1] = p.normal.y; ebenen[i * 4 + 2] = p.normal.z; ebenen[i * 4 + 3] = p.constant; }
-    const st = b._multiDrawStarts, ct = b._multiDrawCounts, ind = b._indirectTexture, ia = ind.image.data, by = geometry.index.array.BYTES_PER_ELEMENT, sonne = schatten && camera.isOrthographicCamera; let n = 0;
+    b._multiDrawInstances = renderer.extensions.has('WEBGL_multi_draw') ? einzeln : null; n = 0; p = kopf; const by = geometry.index.array.BYTES_PER_ELEMENT, sonne = schatten && camera.isOrthographicCamera, fein = sonne ? (camera.right - camera.left) / 2048 * 0.8 : 0;   // fein: was kleiner ist als ein Schattenpunkt, wirft keinen
     const kx = schatten ? C[0] : camera.matrixWorld.elements[12], ky = schatten ? C[1] : camera.matrixWorld.elements[13], kz = schatten ? C[2] : camera.matrixWorld.elements[14];
-    if (!schatten) for (const e of EIMER) e.L.length = 0;
+    if (schatten) ALLE.L.length = ALLE.F.length = 0; else for (const e of EIMER) e.L.length = e.F.length = 0;
     aussen: for (let i = 0, l = info.length; i < l; i++) {
-      const I = info[i]; if (!I.visible || !I.active) continue; const q = i * 5, x = S[q], y = S[q + 1], z = S[q + 2], r = S[q + 3];
+      const I = info[i]; if (!I.visible || !I.active || (!schatten && nur[i])) continue; const q = i * 5, x = S[q], y = S[q + 1], z = S[q + 2], r = S[q + 3];
       for (let e = 0; e < 24; e += 4) if (ebenen[e] * x + ebenen[e + 1] * y + ebenen[e + 2] * z + ebenen[e + 3] < -r) continue aussen;
       const dx = x - kx, dy = y - ky, dz = z - kz, d2 = dx * dx + dy * dy + dz * dz;
       if (schatten) {
-        if (o.klein) { const w = o.klein(i); if (d2 > w * w) continue; } if (sonne && !wirft(x, y, z, r, S[q + 4])) continue;
-        const g = geo[o.fern && d2 > fernAb ? o.fern(I.geometryIndex) : I.geometryIndex]; st[n] = g.start * by; ct[n] = g.count; ia[n++] = i;
-      } else { for (const e of EIMER) if (d2 < e.d2) { e.L.push(i); break; } }
+        if (r < fein) continue; if (o.klein) { const w = o.klein(i); if (d2 > w * w) continue; } if (sonne && !wirft(x, y, z, r, S[q + 4])) continue;
+        ALLE.L.push(i); ALLE.F.push(o.fern && d2 > fernAb ? o.fern(I.geometryIndex) : I.geometryIndex);
+      } else { for (const e of EIMER) if (d2 < e.d2) { e.L.push(i); e.F.push(I.geometryIndex); break; } }
     }
-    if (!schatten) for (const e of EIMER) for (const i of e.L) { const g = geo[info[i].geometryIndex]; st[n] = g.start * by; ct[n] = g.count; ia[n++] = i; }   // von vorn nach hinten: Verdecktes kostet dann kaum etwas
-    ind.needsUpdate = true; b._multiDrawCount = n; b._visibilityChanged = false;
+    if (schatten) packe(ALLE, by); else for (const e of EIMER) packe(e, by);   // von vorn nach hinten: Verdecktes kostet dann kaum etwas
+    b._indirectTexture.needsUpdate = true; b._multiDrawCount = n; b._visibilityChanged = false;
   };
   b.onBeforeRender = (renderer, scene, camera, geometry) => lauf(renderer, camera, geometry, false);
   b.onBeforeShadow = (renderer, object, camera, shadowCamera, geometry) => lauf(renderer, shadowCamera, geometry, true);

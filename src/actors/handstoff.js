@@ -83,7 +83,8 @@ float stichS(vec3 p) { float a = atan(p.x, p.z) * 0.040; return smoothstep(0.5, 
 float stoffH(vec3 p, vec3 w) { float n = nahtS(p.y); return koeper(p, w) * 0.075 * (1.0 - n) - n * 0.55 + n * stichS(p) * 0.45; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 bw = pow(abs(normalize(vBn)), vec3(5.0)); bw /= bw.x + bw.y + bw.z; float ko = koeper(vB, bw), gb = grobS(vB, bw), nh = nahtS(vB.y);
-        diffuseColor.rgb *= 0.85 + 0.22 * ko; diffuseColor.rgb *= 0.86 + 0.28 * gb;
+        diffuseColor.rgb *= 0.62; diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, 0.85);   // getragener, oft gewaschener Baumwollstoff schluckt mehr Licht als frisch bedruckter
+        diffuseColor.rgb *= 0.80 + 0.28 * ko; diffuseColor.rgb *= 0.80 + 0.40 * gb;
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.21, 0.18, 0.14), 0.05 + 0.17 * smoothstep(0.45, 0.72, gb));   // Staub
         diffuseColor.rgb *= 1.0 - 0.5 * nh * (1.0 - stichS(vB));`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
@@ -92,7 +93,7 @@ float stoffH(vec3 p, vec3 w) { float n = nahtS(p.y); return koeper(p, w) * 0.075
           normal = normalize(abs(det) * normal - gr * faceDirection);
           float fl = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0); diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.35 + 0.012, fl); }   // Flaum`);
   };
-  m.customProgramCacheKey = () => 'aermel2';
+  m.customProgramCacheKey = () => 'aermel3';
   return m;
 }
 /** Knöchelschutz und Klettriegel: mattes, fein genarbtes Gummi, an den Kanten abgegriffen */

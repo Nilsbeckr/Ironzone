@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { distToSeg, makeRng, makeNoise, MAT, sandbagFort } from './common.js';
 import { meshShape } from '../physics.js';
 import { SURF } from '../surface.js';
+import { turmhelm, schallladen } from '../haus.js';
 import { smoothstep, clamp } from '../../core/utils.js';
 
 // Werkzeug für die großen Karten (Battle Royale): Straßennetz mit weich trassierten Höhen, eingeebnete Bauplätze, Hausplanung,
@@ -72,11 +73,15 @@ export function landschaft({ size = 800, seed = 1, roh, nach = null }) {
   return L;
 }
 
+/** Spitzhelm mit Ziegeln auf einen Turm setzen: Kantenlänge w samt Überstand, Höhe h */
+export function turmdach(b, x, y, z, yaw, w, h, farbe) { b.requisite(turmhelm(`helm:${w}:${h}:${farbe}`, { b: w, h, farbe }), x, z, yaw, null, y); }
+/** Schallläden an allen vier Seiten eines Turms; r = halbe Kantenlänge */
+export function schallfenster(b, x, y, z, yaw, r, w = 1.25, h = 2.1) { const k = schallladen(`schall:${w}:${h}`, { b: w, h }); for (let i = 0; i < 4; i++) { const a = yaw + i * Math.PI / 2; b.requisite(k, x + Math.sin(a) * r, z + Math.cos(a) * r, a, null, y); } }
+
 /** Kirche: Langhaus mit Turm hinter dem Chor (Spitzhelm, Schallöffnungen, Kreuz) */
 export function kirche(b, x0, z0, w, d, yaw, o = {}) {
   b.house(x0, z0, w, d, yaw, o); const s = Math.sin(yaw), c0 = Math.cos(yaw), v = -d / 2 - 2.3, x = x0 + v * s, z = z0 + v * c0, y = b.ground(x, z) - 0.2, c = o.color ?? 0xe6dfcf, T = o.turm ?? 15, M = o.mat ?? MAT.brick;
-  b.box(x, y, z, 4.4, T, 4.4, yaw, c, M); b.box(x, y + T, z, 4.8, 0.35, 4.8, yaw, 0x8d897f, MAT.stone, { collide: false }); b.cyl(x, y + T + 0.35, z, 3.35, 6.4, o.roof ?? 0x5c5048, 4, MAT.wood, { rTop: 0.05, yaw: yaw + Math.PI / 4, collide: false });
-  for (const [q, a, e] of [[0, 4.5, 1.3], [0, 1.3, 4.5]]) b.box(x, y + T - 3.6, z, a, 2.1, e, yaw + q, 0x2a2622, MAT.wood, { collide: false }); b.belegt.push([x, z, 3.2]);
+  b.box(x, y, z, 4.4, T, 4.4, yaw, c, M); b.box(x, y + T, z, 4.8, 0.35, 4.8, yaw, 0x8d897f, MAT.stone, { collide: false }); turmdach(b, x, y + T + 0.35, z, yaw, 5.0, 6.4, o.roof ?? 0x5c5048); schallfenster(b, x, y + T - 3.4, z, yaw, 2.2); b.belegt.push([x, z, 3.2]);
   const kr = { collide: false }; b.box(x, y + T + 6.7, z, 0.08, 1.3, 0.08, yaw, 0x2b2b2c, MAT.metal, kr); b.box(x, y + T + 7.45, z, 0.7, 0.08, 0.08, yaw, 0x2b2b2c, MAT.metal, kr);
 }
 /** geplante Häuser bauen (o.kirche: Turm mit Spitzhelm dazu) */
@@ -174,6 +179,14 @@ export function tankstelle(b, x, z, yaw, farbe = 0x9c2c22, lehm = false) {
   { const [p, q] = f.p(-9.5, 11); b.cyl(p, y, q, 0.13, 6.8, 0xc4c6c6, 12, MAT.metal); b.box(p, y + 5.4, q, 2.3, 1.5, 0.24, yaw + 0.3, farbe, MAT.sheet, { collide: false }); b.box(p, y + 4.5, q, 1.9, 0.75, 0.2, yaw + 0.3, 0xe6e4da, MAT.sheet, { collide: false }); }
 }
 
+/** Landeplatz: 16 Betonplatten mit Fugen, darauf H und Kreis aufgemalt */
+export function landeplatz(b, x, z, yaw) {
+  const H = b.frame(x, z, yaw, b.ground(x, z)), W = 0xd6d2c2, T = [0x77746b, 0x6e6b63, 0x7d7a71, 0x726f68];
+  for (let i = 0; i < 16; i++) H.box((i % 4 - 1.5) * 3.2, -0.09, (Math.floor(i / 4) - 1.5) * 3.2, 3.17, 0.12, 3.17, T[(i * 7 + (i >> 2)) % 4], MAT.concrete, { collide: false, shadow: false });
+  for (const u of [-1.35, 1.35]) b.markierung(...H.p(u, -2.4), ...H.p(u, 2.4), 0.55, W, null, 0.036);
+  b.markierung(...H.p(-1.08, 0), ...H.p(1.08, 0), 0.55, W, null, 0.036); b.ring(x, z, 5.2, 0.32, W, 0.036); b.ring(x, z, 5.95, 0.14, 0xc8a23a, 0.036);
+}
+
 /** Militärlager: Schutzkörbe als Ringmauer mit zwei Toren, Zelte, Container, Wachtürme, Fahrzeuge, Landeplatz. w × d in m */
 export function lager(b, L, x, z, yaw, w, d, { tuch = null, farbe = 0x4f5a3a, haeuser = true } = {}) {
   const f = L.rahmen(x, z, yaw), R = L.rng, W = w / 2, D = d / 2, reihe = (x0, z0, x1, z1) => { const n = Math.floor(Math.hypot(x1 - x0, z1 - z0) / 1.14), a = Math.atan2(-(z1 - z0), x1 - x0); for (let i = 0; i <= n; i++) { const [p, q] = f(x0 + (x1 - x0) * i / n, z0 + (z1 - z0) * i / n); b.ding('korb', p, q, yaw + a, 0xffffff, { mat: MAT.dirt, deckung: i % 3 === 1, sicht: true, neigen: false, schutz: false }); } };
@@ -183,14 +196,14 @@ export function lager(b, L, x, z, yaw, w, d, { tuch = null, farbe = 0x4f5a3a, ha
   if (haeuser) { b.house(...f(W - 13, -D + 9), 14, 7, yaw, { flat: true, h: 3.1, color: 0xa8a48e, roof: 0x8a8772, mat: MAT.concrete, doors: ['front', 'left'], raum: ['wache', 'buero'] }); b.house(...f(-W + 12, D - 10), 12, 8, yaw + Math.PI, { flat: true, h: 3.0, color: 0x9c9a86, roof: 0x7f7d6a, mat: MAT.concrete, doors: ['front', 'back'], raum: ['wache', 'wache'] }); }
   for (const [u, v, a, c, s] of [[W - 6, 9, 0, farbe, 1], [W - 6, 16, 0, 0x6b6652, 2], [W - 18, 1.5, Math.PI / 2, 0x5a5f4a, 1]]) if (Math.abs(v) < D - 5) b.container(...f(u, v), yaw + a, c, s);
   for (const [u, v, a] of [[3, -5, 0.1], [6.4, -5, 0.04], [9.8, -5, -0.05], [-W + 8, 3, 1.4]]) b.car(...f(u, v), yaw + a, farbe, 'gelaende'); b.car(...f(-W + 9, 9), yaw + 1.5, farbe, 'transporter');
-  { const [p, q] = f(-6, D - 13 > 6 ? 9 : 4), y = b.ground(p, q); b.box(p, y - 0.05, q, 12, 0.08, 12, yaw, 0x6a675f, MAT.concrete, { collide: false, shadow: false }); const H = b.frame(p, q, yaw, y); for (const u of [-1.6, 1.6]) H.box(u, 0.03, 0, 0.7, 0.02, 6, 0xe8e4d0, MAT.concrete, { collide: false, shadow: false }); H.box(0, 0.03, 0, 2.6, 0.02, 0.7, 0xe8e4d0, MAT.concrete, { collide: false, shadow: false }); b.heli(p, q, yaw + 0.5, new THREE.Color(farbe).multiplyScalar(0.62).getHex()); }
+  { const [p, q] = f(-6, D - 13 > 6 ? 9 : 4), y = b.ground(p, q); landeplatz(b, p, q, yaw); b.heli(p, q, yaw + 0.5, new THREE.Color(farbe).multiplyScalar(0.62).getHex()); }
   sandbagFort(b, ...f(0, D + 8), 3.8, -yaw, 1); b.sandbags(...f(W + 7, 0), 4, yaw + Math.PI / 2, 1); b.schranke(...f(-3.8, D), 7.4, yaw); b.fahnenmast(...f(6, D - 5), 9, 1.7, 1.1, farbe, 0.3); b.gasgestell(...f(W - 13, -D + 15), yaw);
   for (let i = 0; i < 12; i++) b.crate(...f(R.range(-W + 5, W - 5), R.range(-D + 5, D - 5)), R.range(0.9, 1.25), R() * 3); for (let i = 0; i < 7; i++) b.barrel(...f(R.range(-W + 5, W - 5), R.range(-D + 5, D - 5)), R.pick([0x4f5a3a, 0x8a3d3d, 0x3d6a8a])); for (const [u, v] of [[-2, -D + 8], [-2, -D + 16], [W - 22, 6]]) for (let k = 0; k < 3; k++) b.ding('munikiste', ...f(u + k * 0.9, v + (k % 2) * 0.5), yaw + R(), 0xffffff, { mat: MAT.wood, fest: false });
 }
 
 /** Rollbahn mit Markierung, Hallen, Kontrollturm und Vorfeld auf ebenem Platz; Bahn längs der lokalen z-Achse, Vorfeld bei −x. l: halbe Länge */
 export function flugplatz(b, L, x, z, yaw, l, { halle = 0x8a9aa0 } = {}) {
-  const f = L.rahmen(x, z, yaw), y = b.ground(x, z), R = L.rng, M = (u, v, w, d) => b.box(...((q) => [q[0], y + 0.015, q[1]])(f(u, v)), w, 0.03, d, yaw, 0xe2e0d4, MAT.concrete, { collide: false, shadow: false, surf: SURF.paint });
+  const f = L.rahmen(x, z, yaw), y = b.ground(x, z), R = L.rng, M = (u, v, w, d) => b.markierung(...f(u, v - d / 2), ...f(u, v + d / 2), w, 0xcfccbe, null, 0.018);
   for (let v = -l + 26; v <= l - 26; v += 13) M(0, v, 0.5, 6.5); for (const e of [-1, 1]) for (let k = -3; k <= 3; k++) if (k) M(k * 2.1, e * (l - 9), 1.1, 9); for (const s of [-1, 1]) for (let v = -l + 12; v <= l - 12; v += 19) M(s * 8.3, v, 0.28, 15);
   const HA = (u, v, w, d, o, q = Math.PI / 2) => b.house(...f(u, v), w, d, yaw + q, o); HA(-46, -26, 26, 19, { flat: true, h: 7.2, color: halle, roof: 0x6d7b80, mat: MAT.sheet, doors: ['front', 'back'], doorW: 10, doorH: 5.4, noWindows: true, inner: false }); HA(-45, 6, 21, 17, { flat: true, h: 6.4, color: 0x98a096, roof: 0x74827a, mat: MAT.sheet, doors: ['front'], doorW: 8, doorH: 4.8, noWindows: true, inner: false }); HA(-43, 32, 12, 8, { flat: true, h: 3.2, color: 0xd0c6ae, roof: 0xa8a294, mat: MAT.concrete, doors: ['front', 'left'], raum: ['buero', 'wache'] });
   { const T = b.frame(...f(-27, 44), yaw, y); T.box(0, -0.2, 0, 5, 11, 5, 0xc4bca8, MAT.concrete); T.box(0, 10.8, 0, 7, 0.35, 7, 0x8a8878, MAT.concrete); T.box(0, 11.15, 0, 5.9, 0.8, 5.9, 0xb9b2a0, MAT.concrete, { collide: false }); T.box(0, 11.95, 0, 5.7, 1.5, 5.7, 0x2c4450, MAT.sheet, { collide: false }); for (const s of [-1, 1]) for (const t of [-1, 0, 1]) { T.box(s * 2.88, 11.95, t * 2.8, 0.14, 1.5, 0.14, 0xe0dccc, MAT.metal, { collide: false }); T.box(t * 2.8, 11.95, s * 2.88, 0.14, 1.5, 0.14, 0xe0dccc, MAT.metal, { collide: false }); } T.box(0, 13.45, 0, 6.9, 0.3, 6.9, 0x8a8878, MAT.concrete, { collide: false }); const [p, q] = f(-27, 44); b.cyl(p, y + 13.7, q, 0.05, 4, 0xcccccc, 8, MAT.metal, { collide: false }); for (const [u, v, h] of [[-2.6, 0, 1.0], [2.6, 0, 1.0], [0, 2.6, 1.0], [0, -2.6, 1.0]]) T.box(u * 1.3, 11.15 + h, v * 1.3, u ? 0.05 : 6.8, 0.05, v ? 0.05 : 6.8, 0x9aa0a2, MAT.metal, { collide: false }); b.belegt.push([p, q, 4.5]); }

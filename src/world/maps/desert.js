@@ -107,9 +107,9 @@ export function buildDesert(seed = 47) {
 
   b.beleben({ frei: [...points.map((p) => [p.x, p.z, p.r * 0.45]), ...bases.map((q) => [q.x, q.z, 13])], gruppen: [['segel', 7, [-68, -68, 68, 68]], ['karren', 9, [-72, -72, 72, 72]], ['sperre', 5, [-85, -85, 85, 85]], ['korb', 6], ['faesser', 6, [-80, -80, 80, 80]], ['muell', 4, [-65, -65, 65, 65]], ['reifen', 5, [-80, -80, 80, 80]], ['paletten', 5, [-75, -75, 75, 75]], ['baustelle', 2, [-70, -70, 70, 70]]] });
   return {
-    id: 'desert', name: 'Wüstenstadt', umland: { baeume: 46, hoch: 22 }, size, points, bases, cover: b.coverSpots, builder: b, wege, viewDist: 190,
+    id: 'desert', name: 'Wüstenstadt', umland: { baeume: 46, hoch: 22, wald: 0, vorberge: 46 }, size, points, bases, cover: b.coverSpots, builder: b, wege, viewDist: 190,
     bounds: { minX: -H + 4, maxX: H - 4, minZ: -H + 4, maxZ: H - 4 },
-    env: { sky: 0x7fb3e0, horizon: 0xf0dfc0, fog: 0xe8d6b4, fogNear: 70, fogFar: 380, sun: 0xfff0d0, sunI: 2.9, hemiSky: 0xdce9f5, hemiGround: 0x9a7a52, hemiI: 1.15, sunDir: [0.610, 0.681, 0.406], skyImg: 'kloofendal_43d_clear', skyU: 0.5996, nass: 0, berge: 'wueste', snow: 0, skySpread: 0.25, skyGain: 1.25 },
+    env: { sky: 0x7fb3e0, sicht: 5000, sonne: 34, horizon: 0xf0dfc0, fog: 0xe8d6b4, fogNear: 70, fogFar: 380, sun: 0xfff0d0, sunI: 2.9, hemiSky: 0xdce9f5, hemiGround: 0x9a7a52, hemiI: 1.15, sunDir: [0.610, 0.681, 0.406], nass: 0, snow: 0, skySpread: 0.25, skyGain: 1.25 },
     wind: { x: rng.range(-5, 5), z: rng.range(-5, 5) },
   };
 }

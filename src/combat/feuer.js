@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
+import { textur } from '../core/laden.js';
 
 // Feuer, Explosion und Staub als Bildfolgen aus einer echten Strömungssimulation (tools/blender/feuer.py, feuerpack.py).
 // Jeder Atlas hat 8×8 Bilder: R = Licht von oben, G = Licht von links, B = Glut (Wurzel), A = Deckung. Ein Körper ist EIN Bild statt Dutzender weicher Kleckse:
 // er wallt, reißt auf und verrußt wirklich, wird von der Sonne beleuchtet und kostet weniger Füllrate als vorher.
 const BILDER = {};
-/** einmal je Programmstart laden (main.js wartet beim Kartenaufbau darauf, damit das erste Feuer nicht stockt) */
-const lade = (n) => BILDER[n] || (BILDER[n] = new Promise((ok) => { const t = new THREE.TextureLoader().load(new URL(`../../assets/feuer/${n}.webp`, import.meta.url).href, () => ok(t), undefined, () => { console.warn('Bildfolge fehlt:', n); ok(t); }); t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4; t.minFilter = THREE.LinearMipmapLinearFilter; BILDER['_' + n] = t; }));
-export const ladeFeuer = () => Promise.all(['ball', 'flamme', 'staub', 'luft'].map(lade));
+/** einmal je Programmstart laden (main.js wartet vor dem Kartenaufbau darauf) */
+export const ladeFeuer = () => Promise.all(['ball', 'flamme', 'staub', 'luft'].map(async (n) => { BILDER[n] = await textur(`feuer/${n}.webp`); }));
 
 const VERT = `
 attribute vec3 iPos; attribute vec4 iForm, iBild; attribute vec3 iTon;
@@ -40,7 +40,7 @@ void main() {
   // Glut: dunkelrot über orange nach gelbweiß, wie ein glühender Körper
   float h = t.b * t.b * vBild.y * mix(1.0, 0.30 + 0.95 * t.r, 1.0 - uLauf) * (1.0 - 0.22 * smoothstep(0.55, 1.0, t.g)), q = clamp(h, 0.0, 1.0); vec3 feuer = mix(vec3(0.85, 0.10, 0.012), mix(vec3(1.0, 0.24, 0.018), vec3(1.0, 0.50, 0.10), smoothstep(0.35, 1.0, q)), smoothstep(0.02, 0.36, q)) * (0.20 * smoothstep(0.004, 0.10, h) + 0.42 * smoothstep(0.08, 0.5, h) + 0.75 * h * h) * uGlut * fuss * smoothstep(0.0, 0.25, A);
   if (uLauf < 0.5 && vBild.y > 0.01) A *= mix(smoothstep(0.02, 0.30, h), 1.0, smoothstep(uRuss, uRuss * 2.25, f));
-  float a = A * vBild.z * smoothstep(0.25, 1.6, vTiefe), fk = fogNear * vTiefe, n = 1.0 - exp(-fk * fk);
+  float a = A * vBild.z * smoothstep(0.25, 1.6, vTiefe), fk = abs(fogNear) * vTiefe, n = 1.0 - exp(fogNear > 0.0 ? -fk * fk : -fk);
   gl_FragColor = vec4(mix(c, fogCol, n) * a + feuer * vBild.z * (1.0 - n * 0.7) * smoothstep(0.25, 1.6, vTiefe), a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -50,7 +50,7 @@ export class Bildfolge {
   constructor(scene, name, cap, { auf = 0.6, glut = 1, lauf = false, ordnung = 2, riss = 0, russ = 12 } = {}) {
     this.cap = cap; this.list = []; this.lauf = lauf; const g = this.geo = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1); g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv);
     const A = (n, k) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * k), k).setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); return a; }; this.aP = A('iPos', 3); this.aF = A('iForm', 4); this.aB = A('iBild', 4); this.aT = A('iTon', 3); g.instanceCount = 0;
-    this.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: (lade(name), BILDER['_' + name]) }, fogCol: { value: new THREE.Color() }, fogNear: { value: 0 }, uSonneV: { value: new THREE.Vector3(0, 1, 0) }, uSonne: { value: new THREE.Color(1, 1, 1) }, uHimmel: { value: new THREE.Color(0.5, 0.55, 0.62) }, uGlut: { value: glut }, uLauf: { value: lauf ? 1 : 0 }, uRiss: { value: riss }, uRuss: { value: russ },   /* ab diesem Bild ist auch Rauch ohne Glut zu sehen */
+    this.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: BILDER[name] }, fogCol: { value: new THREE.Color() }, fogNear: { value: 0 }, uSonneV: { value: new THREE.Vector3(0, 1, 0) }, uSonne: { value: new THREE.Color(1, 1, 1) }, uHimmel: { value: new THREE.Color(0.5, 0.55, 0.62) }, uGlut: { value: glut }, uLauf: { value: lauf ? 1 : 0 }, uRiss: { value: riss }, uRuss: { value: russ },   /* ab diesem Bild ist auch Rauch ohne Glut zu sehen */
        uAuf: { value: auf } },
       vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = ordnung; this.mesh.userData.noAO = true; scene.add(this.mesh);

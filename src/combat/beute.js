@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { buildAttachmentLOD, buildGunLOD, buildGrenadeModel } from './guns/index.js';
-import { mergeToVertexColors, vertexGunMaterial } from './guns/kit.js';
+import { waffenNetz, vertexGunMaterial } from './guns/kit.js';
 import { WF } from '../world/modelle.js';
 import { FF } from '../actors/body.js';
+import { AUSR } from '../actors/ausruestung.js';
 import { SURF, applySurface } from '../world/surface.js';
 
 // Modelle der offen herumliegenden Beute (Battle Royale): Waffen, einzelne Aufsätze, Verbandtasche, Schutzweste, Granate, Patronen.
@@ -30,9 +31,8 @@ const S = SURF, dreh = (x, y, z) => new THREE.Matrix4().makeRotationFromEuler(ne
 const BAU = {
   verband: () => { const T = [[WF, 'beute', 'tasche', 0x3c5a3a, S.cloth], [WF, 'beute', 'taschenband', 0x20251f, S.cloth], [WF, 'beute', 'schlaufe', 0x20251f, S.cloth], [WF, 'beute', 'flicken', 0x1f6b3c, S.cloth], [WF, 'beute', 'kreuz', 0xe9e8e0, S.cloth]]; return [mitte([form(T), form(T, null, true)]), stoff()]; },
   munition: () => { const T = [[WF, 'beute', 'schachtel', 0x9a8460, S.plastic], [WF, 'beute', 'huelsen', 0xa67d32, S.steel], [WF, 'beute', 'kugeln', 0x9a5a34, S.steel]]; return [mitte([form(T), form(T, null, true)]), stoff()]; },
-  weste: () => { const M = new THREE.Matrix4().makeScale(1.06, 0.56, 1).multiply(dreh(Math.PI / 2, 0, 0)), T =   // Vorderseite oben, flach zusammengefallen
-    [[FF, 'rumpf', 'weste', 0x6e6248, S.cloth], [FF, 'rumpf', 'taschen', 0x5f553e, S.cloth], [FF, 'rumpf', 'magazine', 0x2b2c2b, S.plastic], [FF, 'rumpf', 'gurte', 0x4b4534, S.cloth], [FF, 'rumpf', 'schnallen', 0x1c1d1b, S.plastic]]; return [mitte([form(T, M), form(T, M, true)]), stoff()]; },
-  granate: () => { const mk = (d) => { const g = buildGrenadeModel('frag', d); g.rotation.z = 1.35; const p = new THREE.Group(); p.add(g); return mergeToVertexColors(p, d ? 0 : 0.6); }; return [mitte([mk(true), mk(false)]), VMAT || (VMAT = vertexGunMaterial())]; },
+  weste: () => { const M = new THREE.Matrix4().makeScale(1.06, 0.56, 1).multiply(dreh(Math.PI / 2, 0, 0)), mk = (fern) => { const g = FF.geo('ausr', 'weste', fern).applyMatrix4(M); g.deleteAttribute('wear'); return g; }; return [mitte([mk(false), mk(true)]), AUSR(1)]; },   // Vorderseite oben, flach zusammengefallen
+  granate: () => { const mk = (d) => { const g = buildGrenadeModel('frag', d); g.rotation.z = 1.35; const p = new THREE.Group(); p.add(g); return waffenNetz(p, d ? 0 : 0.6); }; return [mitte([mk(true), mk(false)]), VMAT || (VMAT = vertexGunMaterial())]; },
 };
 const WEIT = { verband: 7, munition: 6, weste: 9, granate: 5 };
 /** Modell eines Stücks Beute: { art: 'waffe', w } | { art: 'aufsatz', slot, id } | { art: 'verband' | 'weste' | 'granate' | 'munition' } */

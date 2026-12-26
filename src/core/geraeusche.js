@@ -52,11 +52,12 @@ export function mitAufnahmen(A) {
   neu('ricochet', function (x, y, z, kind = 1, b = null) {
     if (!this.bank.da) return false; if (Math.random() > (kind === 0 ? 0.22 : 0.5)) return true; const sp = ort(this, x, y, z, 110); if (!sp) return true;
     const w = this._auf('schnurren', sp, 0.045 * zf(0.7, 1.15), { r: zf(0.86, 1.16), t: 0.006 }), v = b && b.vel, t = this.ctx.currentTime + sp.delay;
-    if (w && v && w._weg[3].pan) { const l = v.length() || 1, e = this._spatial(x + v.x / l * 45, y + v.y / l * 45, z + v.z / l * 45, 500); if (e) { const p = w._weg[3].pan; p.setValueAtTime(sp.pan, t); p.linearRampToValueAtTime(e.pan, t + 0.35); } } return true;
+    if (w && v && w._weg[3].positionX) { const l = v.length() || 1, p = w._weg[3]; for (const [a, o, q] of [[p.positionX, x, v.x], [p.positionY, y, v.y], [p.positionZ, z, v.z]]) { a.setValueAtTime(o, t); a.linearRampToValueAtTime(o + q / l * 45, t + 0.35); } }
+    else if (w && v && w._weg[3].pan) { const l = v.length() || 1, e = this._spatial(x + v.x / l * 45, y + v.y / l * 45, z + v.z / l * 45, 500); if (e) { const p = w._weg[3].pan; p.setValueAtTime(sp.pan, t); p.linearRampToValueAtTime(e.pan, t + 0.35); } } return true;
   });
   /** Geschoss zieht knapp vorbei: Überschall knallt hart wie eine Peitsche, langsamere zischen, taumelnde schnurren. dist = geringster Abstand zum Kopf (m) */
   neu('whiz', function (schnell, dist, pos, b = null) {
-    if (!this.bank.da) return false; if (!this._ok(0.4)) return true; const s = this._spatial(pos.x, pos.y, pos.z, 60) || { pan: 0 }, nah = 1 / (1 + dist * 0.42), sp = { g: 1, pan: s.pan * Math.min(1, 0.35 + dist * 0.4), delay: Math.min(0.03, dist / 343), lp: 19000 - Math.min(9000, dist * 1100) }, m = b && b.ammo ? Math.min(1.35, 0.72 + b.ammo.mass * 40) : 1;
+    if (!this.bank.da) return false; if (!this._ok(0.4)) return true; const s = this._spatial(pos.x, pos.y, pos.z, 60) || { pan: 0 }, nah = 1 / (1 + dist * 0.42), sp = { g: 1, pan: s.pan * Math.min(1, 0.35 + dist * 0.4), delay: Math.min(0.03, dist / 343), lp: 19000 - Math.min(9000, dist * 1100), ...(dist > 0.7 && s.d > 0.4 ? { x: s.x, y: s.y, z: s.z, d: s.d } : null) }, m = b && b.ammo ? Math.min(1.35, 0.72 + b.ammo.mass * 40) : 1;
     if (b && (b.tumble || b.frag)) this._auf('schnurren', sp, 0.075 * nah, { r: zf(1.05, 1.4) }); else if (schnell) { this._auf('vorbei.knall', sp, 0.17 * nah * m, { r: b && b.ammo && b.ammo.mass > 0.02 ? 0.78 : 1 }); if (dist < 2.5) this._auf('vorbei.zisch', sp, 0.05 * nah, { r: 1.5 }); } else this._auf('vorbei.zisch', sp, 0.06 * nah * m); return true;
   });
   neu('fleshHit', function (x, y, z, eigen) { if (!this.bank.da) return false; if (eigen) { const w = this._out(null); this._tone(w, this.ctx.currentTime, 1600, 900, 0.07, 0.05, 'square'); } this.impact('flesh', x, y, z, 1500); return true; });

@@ -72,12 +72,14 @@ function gunSurface(mat, metal, key) {
   mat.customProgramCacheKey = () => 'gunsurf6' + (metal ? 'M' : 'P');
 }
 
-const cache = new Map();
+const cache = new Map(), _abgedunkelt = new THREE.Color();
+/** schwarze Oberflächen: brüniert, eloxiert oder Kunststoff. Im Tageslicht sind sie fast so dunkel wie ihr eigener Schatten */
+const SCHWARZ = new Set(['blk', 'gun', 'dark', 'anod', 'nitride', 'polym', 'polstip', 'stip', 'check', 'park', 'grey', 'rubber', 'rubber2', 'ribs', 'pflaume', 'pflstip', 'leder2', 'schaum']);
 /** Material nach Schlüssel. detailed = PBR (Ego-Ansicht), sonst Lambert (3. Person, günstig) */
 export function gmat(key, detailed, smooth) {
   const id = key + (detailed ? 'D' : 'L') + (smooth ? 'S' : 'F');
   if (cache.has(id)) return cache.get(id);
-  const [c, r, m] = DEF[key] || DEF.blk;
+  const [c0, r, m] = DEF[key] || DEF.blk, c = _abgedunkelt.set(c0); if (SCHWARZ.has(key)) c.multiplyScalar(0.6);
   let mat;
   if (detailed) {
     mat = new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, flatShading: !smooth });
@@ -600,46 +602,69 @@ export class Kit {
   muzzle(x, y, z) { const o = new THREE.Object3D(); o.position.set(x, y, z); this.root.add(o); this.root.userData.muzzle = o; }
 }
 
-/** Fasst ein ganzes Modell zu EINER Geometrie mit Vertexfarben zusammen (1 Draw-Call pro Waffe) */
-/** Ganzes Modell in EIN Mesh mit Farbe, Rauheit/Metall (Attribut rm) und gebackener Verdeckung je Eckpunkt zusammenfassen
- *  (Soldaten, liegende Waffen: ein Draw-Call). smooth: Normalen mit Knickwinkel glätten (grobe Stufe ohne Facettenlook). */
-export function mergeToVertexColors(group, smooth = 0) {
+/** Ganzes Modell in EIN Netz mit Farbe, Rauheit/Metall/Abrieb (rm) und gebackener Verdeckung je Ecke zusammenfassen (Soldaten, liegende Waffen: ein Zeichenbefehl).
+ *  Gepackt auf 24 Byte je Ecke: Ort 12, Normale 4, Farbe 4 (als Wurzel, damit dunkle Töne fein genug bleiben), rm 4. Gleiche Ecken werden dabei zusammengelegt.
+ *  smooth: Normalen mit Knickwinkel glätten (grobe Stufe ohne Facettenlook). */
+export function waffenNetz(group, smooth = 0) {
   group.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert(), list = [], c = new THREE.Color();
+  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert(), L = [], A = new THREE.Matrix4(), N = new THREE.Matrix3(); let nE = 0, nI = 0;
   group.traverse((o) => {
     if (!o.isMesh || !o.visible) return;
     const M = o.material, glass = M.transparent && M.opacity < 0.5;
     if ((glass && M.isMeshBasicMaterial) || (M.transparent && M.map) || M.userData.key === 'mark') return;   // klare Scheiben (Rotpunkt, Holo) und Leuchtpunkte weglassen: man sieht hindurch
-    let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
-    const ao = g.attributes.ao;
-    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
-    g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld));
-    if (smooth) g = toCreasedNormals(g, smooth);
-    else if (!g.attributes.normal) g.computeVertexNormals();
-    c.copy(M.color || c.set(0x888888));
-    const n = g.attributes.position.count, col = new Float32Array(n * 3), rm = new Float32Array(n * 2);
-    const rough = M.roughness ?? 0.6, metal = M.metalness ?? 0;
-    for (let i = 0; i < n; i++) {
-      const a = ao && i < ao.count ? 0.25 + 0.75 * ao.getX(i) : 1;
-      col[i * 3] = c.r * a; col[i * 3 + 1] = c.g * a; col[i * 3 + 2] = c.b * a;
-      rm[i * 2] = Math.min(1, rough + (1 - a) * 0.3); rm[i * 2 + 1] = metal;
+    let g = o.geometry; const ab = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    if (smooth || !g.attributes.normal) {
+      const v = g; g = v.index ? v.toNonIndexed() : v.clone(); const { ao, wear } = g.attributes; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+      g.applyMatrix4(ab); ab.identity(); if (smooth) g = toCreasedNormals(g, smooth); else g.computeVertexNormals(); if (ao) g.setAttribute('ao', ao); if (wear) g.setAttribute('wear', wear);
     }
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('rm', new THREE.BufferAttribute(rm, 2));
-    list.push(g);
+    L.push([g, ab, M]); nE += g.attributes.position.count; nI += g.index ? g.index.count : g.attributes.position.count;
   });
-  return mergeGeometries(list);
+  const F = new Float32Array(nE * 6), W = new Int32Array(F.buffer), I = new Uint32Array(nI), rund = (v) => (v < 0 ? 0 : v > 1 ? 255 : (v * 255 + 0.5) | 0); let e = 0, k = 0;
+  for (const [g, ab, M] of L) {
+    const P = g.attributes.position, Q = g.attributes.normal, ao = g.attributes.ao, wear = g.attributes.wear, n = P.count, m = ab.elements, q = N.getNormalMatrix(ab).elements, r = M.color ? M.color.r : 0.246, gr = M.color ? M.color.g : 0.246, b = M.color ? M.color.b : 0.246, rough = M.roughness ?? 0.6, metal = rund(M.metalness ?? 0) << 8, kippt = ab.determinant() < 0;
+    if (g.index) { const J = g.index.array; for (let i = 0; i < J.length; i++) I[k + i] = e + J[i]; if (kippt) for (let i = 0; i < J.length; i += 3) { const t = I[k + i]; I[k + i] = I[k + i + 1]; I[k + i + 1] = t; } k += J.length; } else for (let i = 0; i < n; i++) I[k++] = e + i;
+    for (let i = 0; i < n; i++, e++) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i), o = e * 6;
+      F[o] = Math.round((m[0] * x + m[4] * y + m[8] * z + m[12]) * 32768) / 32768 + 0; F[o + 1] = Math.round((m[1] * x + m[5] * y + m[9] * z + m[13]) * 32768) / 32768 + 0; F[o + 2] = Math.round((m[2] * x + m[6] * y + m[10] * z + m[14]) * 32768) / 32768 + 0;   // 0,03 mm
+      const u = Q.getX(i), v = Q.getY(i), w = Q.getZ(i); let a = q[0] * u + q[3] * v + q[6] * w, c = q[1] * u + q[4] * v + q[7] * w, d = q[2] * u + q[5] * v + q[8] * w; const l = 127 / (Math.sqrt(a * a + c * c + d * d) || 1);
+      W[o + 3] = (Math.round(a * l) & 255) | (Math.round(c * l) & 255) << 8 | (Math.round(d * l) & 255) << 16;
+      const h = ao && i < ao.count ? 0.25 + 0.75 * ao.getX(i) : 1; W[o + 4] = rund(Math.sqrt(r * h)) | rund(Math.sqrt(gr * h)) << 8 | rund(Math.sqrt(b * h)) << 16;
+      W[o + 5] = rund(rough + (1 - h) * 0.3) | metal | rund(wear && i < wear.count ? wear.getX(i) : 0) << 16;
+    }
+  }
+  // Gleiche Ecken zusammenlegen (offene Streutabelle über die sechs Wörter je Ecke), flache Dreiecke weglassen
+  let cap = 16; while (cap < nE * 2) cap <<= 1; const T = new Int32Array(cap).fill(-1), zu = new Uint32Array(nE); let u = 0;
+  for (let i = 0; i < nE; i++) {
+    const o = i * 6, w0 = W[o], w1 = W[o + 1], w2 = W[o + 2], w3 = W[o + 3], w4 = W[o + 4], w5 = W[o + 5]; let h = Math.imul(w0, 0x9e3779b1); h = Math.imul(h ^ (h >>> 15) ^ w1, 0x85ebca77); h = Math.imul(h ^ (h >>> 13) ^ w2, 0xc2b2ae3d); h = Math.imul(h ^ (h >>> 16) ^ w3, 0x27d4eb2f); h = Math.imul(h ^ (h >>> 15) ^ w4, 0x165667b1); h = Math.imul(h ^ (h >>> 13) ^ w5, 0x9e3779b1);
+    for (let p = (h ^ (h >>> 16)) & (cap - 1); ; p = (p + 1) & (cap - 1)) {
+      const j = T[p]; if (j < 0) { T[p] = zu[i] = u; const z = u++ * 6; W[z] = w0; W[z + 1] = w1; W[z + 2] = w2; W[z + 3] = w3; W[z + 4] = w4; W[z + 5] = w5; break; }
+      const z = j * 6; if (W[z] === w0 && W[z + 1] === w1 && W[z + 2] === w2 && W[z + 3] === w3 && W[z + 4] === w4 && W[z + 5] === w5) { zu[i] = j; break; }
+    }
+  }
+  let t = 0; for (let i = 0; i < k; i += 3) { const a = zu[I[i]], b = zu[I[i + 1]], c = zu[I[i + 2]]; if (a === b || b === c || a === c) continue; I[t++] = a; I[t++] = b; I[t++] = c; }
+  const P = new Float32Array(u * 3), Q = new Int32Array(u), C = new Int32Array(u * 2), g = new THREE.BufferGeometry();
+  for (let i = 0; i < u; i++) { const o = i * 6; P[i * 3] = F[o]; P[i * 3 + 1] = F[o + 1]; P[i * 3 + 2] = F[o + 2]; Q[i] = W[o + 3]; C[i * 2] = W[o + 4]; C[i * 2 + 1] = W[o + 5]; }
+  const q4 = new THREE.InterleavedBuffer(new Int8Array(Q.buffer), 4), c8 = new THREE.InterleavedBuffer(new Uint8Array(C.buffer), 8);
+  g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.InterleavedBufferAttribute(q4, 3, 0, true)); g.setAttribute('color', new THREE.InterleavedBufferAttribute(c8, 3, 0, true)); g.setAttribute('rm', new THREE.InterleavedBufferAttribute(c8, 3, 4, true));
+  g.setIndex(new THREE.BufferAttribute(u < 65536 ? new Uint16Array(I.subarray(0, t)) : I.slice(0, t), 1)); return g;
 }
-/** Material dazu: Rauheit und Metallanteil kommen je Eckpunkt aus dem Attribut rm */
+/** Material dazu: Rauheit, Metallanteil und Kantenabrieb kommen je Eckpunkt aus dem Attribut rm; Korn, Kratzer, Handschweiß und Staub wie in der Ego-Ansicht (gunSurface), nur einfacher */
 export function vertexGunMaterial() {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1 });
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = 'attribute vec2 rm; varying vec2 vRM;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vRM = rm;');
-    sh.fragmentShader = 'varying vec2 vRM;\n' + sh.fragmentShader
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vRM.x;')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vRM.y;');
+    sh.uniforms.gunNoise = { value: gunNoiseTexture() };
+    sh.vertexShader = 'attribute vec3 rm; varying vec3 vRM, vGP, vGN;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vRM = rm; vGP = position; vGN = normal;').replace('#include <color_vertex>', '#include <color_vertex>\n vColor *= vColor;');   // Farbe liegt als Wurzel im Netz (waffenNetz)
+    sh.fragmentShader = 'uniform sampler2D gunNoise; varying vec3 vRM, vGP, vGN;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec2 gU = vec2(vGP.z, vGP.y + vGP.x * 0.8); vec4 g0 = texture2D(gunNoise, gU * 1.7 + 0.21), g1 = texture2D(gunNoise, gU * 6.0), g2 = texture2D(gunNoise, gU * 33.0 + 0.37); float gM = step(0.3, vRM.y);
+        float gWear = clamp(smoothstep(0.5, 0.8, vRM.z * (0.42 + 0.5 * g1.a + 0.38 * g2.g)) * mix(0.6, 0.85, gM) + (smoothstep(0.5, 0.95, g1.b) * smoothstep(0.5, 0.7, g2.a)) * mix(0.14, 0.22, gM), 0.0, 1.0);
+        gWear = max(gWear, smoothstep(0.30, 0.62, vRM.z * (0.35 + 0.9 * g1.a)) * smoothstep(0.35, 0.75, g0.r) * mix(0.3, 0.55, gM));
+        diffuseColor.rgb *= (0.80 + 0.32 * g0.g) * (0.92 + 0.16 * g1.r); diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * 1.7 + 0.03, min(vec3(0.46, 0.465, 0.475), diffuseColor.rgb * 3.0 + 0.12), gM), gWear);
+        float gStaub = smoothstep(0.2, 0.95, normalize(vGN).y) * smoothstep(0.36, 0.72, g0.a * 0.6 + g1.r * 0.4) * (1.0 - gWear) * 0.22; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.145, 0.11), gStaub);`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(clamp(vRM.x * (0.84 + 0.34 * g0.b) * (0.92 + 0.16 * g1.r) + (g2.g - 0.5) * 0.12, 0.05, 1.0), mix(vRM.x * 0.85, 0.3, gM), gWear);')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix(vRM.y, 0.95, gWear * gM);');
   };
-  m.customProgramCacheKey = () => 'gunvtx1';
+  m.customProgramCacheKey = () => 'gunvtx3';
   return m;
 }
 
