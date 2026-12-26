@@ -266,7 +266,7 @@ function disposeScene() {
 }
 
 /** Ladebildschirm: was gerade geschieht und wie weit es ist (0…1); danach hat der Browser einmal Zeit zum Zeichnen */
-const schritt = (text, k) => { $('load-text').textContent = text; $('load-k').style.transform = `scaleX(${k})`; const t0 = performance.now(); return gezeichnet().then(() => { (window.__schritte = window.__schritte || []).push([text, Math.round(performance.now() - t0)]); }); };
+const schritt = (text, k) => { $('load-text').textContent = text; $('load-k').style.transform = `scaleX(${k})`; return gezeichnet(); };
 /** Gefecht starten; mis = Mission der Kampagne (sonst gelten die Einstellungen aus dem Menü) */
 async function startMatch(test = false, mis = null) {
   if (G.laedt) return; G.laedt = true;   // solange gebaut wird, zeichnet frame() nichts
