@@ -58,8 +58,10 @@ def main():
     stand = [time.time()]
 
     class Pruefer(start.Handler):
-        def antwort(self, daten, art='application/json', code=200):
+        def antwort(self, daten, art='application/json', code=200, dazu=()):
             self.send_response(code)
+            for k, v in dazu:
+                self.send_header(k, v)
             self.send_header('Content-Type', art)
             self.send_header('Content-Length', str(len(daten)))
             self.end_headers()
@@ -72,8 +74,11 @@ def main():
                     s = f.read()
                 g = re.search(r'guete=(\d)', frage)
                 vorab = SAAT + (f"<script>try{{localStorage.setItem('stahlregen-settings',JSON.stringify({{quality:{g.group(1)},dynres:false,vol:0}}))}}catch(e){{}}</script>" if g else '')
+                if 'ladeprobe' in frage:
+                    vorab += '<script src="tools/ladeprobe.js"></script>'
                 s = s.replace('<head>', '<head>' + vorab, 1).replace('</body>', '<script type="module" src="tools/pruefung.js"></script></body>')
-                return self.antwort(s.encode(), 'text/html; charset=utf-8')
+                # abgeschottete Seite: nur dann verrät der Browser, wie viel Speicher sie wirklich belegt
+                return self.antwort(s.encode(), 'text/html; charset=utf-8', dazu=[('Cross-Origin-Opener-Policy', 'same-origin'), ('Cross-Origin-Embedder-Policy', 'credentialless'), ('Document-Policy', 'js-profiling')] if 'ladeprobe' in frage else ())
             return super().do_GET()
 
         def do_POST(self):

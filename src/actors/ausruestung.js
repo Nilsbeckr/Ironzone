@@ -1,35 +1,27 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
-import { Texturwerk, KOPF } from '../core/textur.js';
+import { werk } from '../core/textur.js';
+import { bild } from '../core/laden.js';
 import { cordura } from '../core/camo.js';
 import { woundify, PLUS } from './wounds.js';
 
 // Ausrüstung der Soldaten: Weste, Taschen, Rucksack, Koppel, Helm, Schützer. Hochaufgelöst gebaut (tools/blender/ausruestung.py: gerechneter Stoff, Nähte, Schnallen),
 // dann in EINEN gemeinsamen Satz Karten gebacken (tools/blender/backen.py). Alle Teile einer Uniform teilen sich dieses Material.
 //  ausr_f  Farbe, dort wo die Uniformfarbe gilt nur ein neutraler Faktor · ausr_n  Normale x | y · ausr_m  Verdeckung | Rauheit mit Kennung „eingefärbt“
-const BASIS = new URL('../../assets/figur/', import.meta.url);
-const lade = (n) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => { console.error('Ausrüstung fehlt:', n); ok(null); }; i.src = new URL(n + '.webp', BASIS); });
-const BILDER = await Promise.all(['ausr_f', 'ausr_n', 'ausr_m'].map(lade));
-export const DA = BILDER.every(Boolean);
-
 /** Uniformfarbe der Ausrüstung je Muster (camo.js TONES): Ranger-Grün, Coyote, dazu passende Töne für Battle Royale */
 export const AUSRFARBE = [0x474a3b, 0x6a5a43, 0x43462f, 0x78674e, 0x46484a, 0x5b5640, 0x26282a, 0x474b34];
 
-let KARTEN = null;
+let KARTEN = null, LAUF = null;
 const GEWEBE_JE_KARTE = 60;   // so oft passt eine Kachel Cordura (40 mm) in die Breite der Karte (2,4 m)
-/** Karten auf der Grafikkarte zusammensetzen und packen (BC7 Farbe + Kennung, BC5 Normalen, BC5 Verdeckung + Rauheit) */
-function karten() {
-  if (KARTEN) return KARTEN; const W = new Texturwerk(G.renderer).auf(), [f, n, m] = BILDER.map((b) => W.bild(b, { mips: false })), N = f.w, fertig = (art, frag, werte) => {
-    const z = W.leer(N, N, 'RGBA8', 0); W.rechne('ausr' + art + Object.keys(werte).join(), KOPF + `uniform sampler2D uF, uN, uM; layout( location = 0 ) out vec4 aus; void main() { ivec2 p = ivec2( gl_FragCoord.xy ), q = p + ivec2( textureSize( uF, 0 ).x, 0 ); ${frag} }`, z, { uF: f, uN: n, uM: m }); W.mips(z); const S = W.stapel(art, N, N, 1); W.fuelle(S, 0, z); return W.fertig(S, { flach: true, aniso: 8, wickeln: false }); };
-  try {
-    // der Übersetzer entfernt unbenutzte Textur-Variablen; uF wird überall für die Breite gebraucht
-    KARTEN = [fertig('farbe', 'float c = texelFetch( uM, q, 0 ).r; aus = vec4( texelFetch( uF, p, 0 ).rgb, step( 0.5, c ) );', { a: 0 }), fertig('normale', 'aus = vec4( texelFetch( uN, p, 0 ).r, texelFetch( uN, q, 0 ).r, 0.0, 1.0 );', { b: 0 }), fertig('normale', 'float c = texelFetch( uM, q, 0 ).r; aus = vec4( texelFetch( uM, p, 0 ).r, c > 0.5 ? clamp( ( c - 0.58 ) / 0.42, 0.0, 1.0 ) : clamp( c / 0.42, 0.0, 1.0 ), 0.0, 1.0 );', { c: 0 })];
-  } finally { W.ende(); W.zu(); }
-  return KARTEN;
-}
+/** Karten auf der Grafikkarte zusammensetzen und packen: Farbe + Kennung, Normalen, Verdeckung + Rauheit (die Quellbilder haben je zwei Hälften nebeneinander) */
+export const ladeAusruestung = () => LAUF || (LAUF = Promise.all(['ausr_f', 'ausr_n', 'ausr_m'].map((n) => bild(`figur/${n}.webp`))).then((B) => {
+  if (!B.every(Boolean)) return; const W = werk(G.renderer).auf(), [uF, uN, uM] = B.map((b) => W.bild(b, { stufen: 1 })), N = uF.w, mal = (name, art, frag, werte) => W.male('ausr' + name, `uniform sampler2D uF, uN, uM; layout( location = 0 ) out vec4 aus; void main() { ivec2 p = ivec2( gl_FragCoord.xy ), q = p + ivec2( ${N}, 0 ); ${frag} }`, werte, N, N, { art, aniso: 8, wickeln: false });
+  KARTEN = [mal('f', 'farbe', 'aus = vec4( texelFetch( uF, p, 0 ).rgb, step( 0.5, texelFetch( uM, q, 0 ).r ) );', { uF, uM }), mal('n', 'normale', 'aus = vec4( texelFetch( uN, p, 0 ).r, texelFetch( uN, q, 0 ).r, 0.0, 1.0 );', { uN }), mal('r', 'normale', 'float c = texelFetch( uM, q, 0 ).r; aus = vec4( texelFetch( uM, p, 0 ).r, c > 0.5 ? clamp( ( c - 0.58 ) / 0.42, 0.0, 1.0 ) : clamp( c / 0.42, 0.0, 1.0 ), 0.0, 1.0 );', { uM })];
+  W.loesche(uF, uN, uM); for (const b of B) b.close(); W.zu(); W.leeren();
+}));
 
 PLUS.ausr = {
-  uniforms: () => ({ tAR: { value: karten()[2] }, tWebe: { value: cordura() } }),
+  uniforms: () => ({ tAR: { value: KARTEN[2] }, tWebe: { value: cordura() } }),
   kopf: 'uniform sampler2D tAR, tWebe;\n',
   // Farbe: Faktor mal Uniformfarbe, Gewebe aus der Nähe, Staub und getrockneter Schlamm nach dem Ort am Körper (vWP = Bindehaltung)
   map: `vec4 auF = texture2D( map, vMapUv ); vec2 auR = texture2D( tAR, vMapUv ).rg; float auS = smoothstep( 0.4, 0.8, auF.a ) * smoothstep( 0.68, 0.82, auR.y ); vec3 auW = texture2D( tWebe, vMapUv * ${GEWEBE_JE_KARTE.toFixed(1)} ).rgb;
@@ -45,5 +37,5 @@ PLUS.ausr = {
 const cache = new Map();
 /** Material der gebackenen Ausrüstung für eine Uniform */
 export function AUSR(look) {
-  if (cache.has(look)) return cache.get(look); const K = karten(), m = new THREE.MeshStandardMaterial({ color: AUSRFARBE[look] ?? AUSRFARBE[0], map: K[0], normalMap: K[1], roughness: 1 }); m.userData.plus = 'ausr'; woundify(m, undefined, 'gear'); cache.set(look, m); return m;
+  if (cache.has(look)) return cache.get(look); const K = KARTEN, m = new THREE.MeshStandardMaterial({ color: AUSRFARBE[look] ?? AUSRFARBE[0], map: K[0], normalMap: K[1], roughness: 1 }); m.userData.plus = 'ausr'; woundify(m, undefined, 'gear'); cache.set(look, m); return m;
 }

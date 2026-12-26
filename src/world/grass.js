@@ -4,6 +4,8 @@ import { G } from '../core/context.js';
 import { boden, aufStrasse } from './bodenkarte.js';
 import { DURCHLICHT, DECKUNG } from '../core/geteilt.js';
 import { Halme } from './halme.js';
+import { werk, KOPF, LINEAR } from '../core/textur.js';
+import { bild, luft } from '../core/laden.js';
 
 // Gras: rund um die Kamera echte Halme (halme.js), weiter weg und für besondere Pflanzen (Rispen, Kräuter, Farn, Blüten)
 // Büschel aus drei gekreuzten, leicht nach außen gebogenen Flächen mit gezeichneten Halmen (Alpha-Test),
@@ -17,24 +19,14 @@ const fadeU = { value: 70 }, windU = { value: new THREE.Vector2(0.5, 0.3) };
 
 /** Pflanzenbilder, acht Felder nebeneinander: 0–2 feines Gras, 3 hohe Halme mit Rispen, 4 trockene Halme, 5 Kräuter, 6 Farn, 7 lichtes Gras mit kleinen Blüten.
  *  Hell gezeichnet – der Farbton kommt je Büschel aus dem Boden darunter. Verkleinerte Stufen behalten ihre Deckung. */
-let TEX = null; const MITTEL = [];   // mittlere Farbe je Feld (linear): die Farbe eines Büschels wird darauf bezogen
-const FELDER = 8;
-const WIESE = await createImageBitmap(await (await fetch(new URL('../../assets/pflanzen/wiese_f.webp', import.meta.url))).blob(), { colorSpaceConversion: 'none' });   // in Blender aus echten Halmen gerechnet (tools/blender/pflanzen.py)
-function grassTexture() {
-  if (TEX) return TEX;
-  const S = G.settings.quality >= 2 ? 512 : 256, W = S * FELDER, H = S, c = document.createElement('canvas'); c.width = W; c.height = H;
-  const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(WIESE, 0, 0, W, H);
-  const d = x.getImageData(0, 0, W, H).data, A = new Uint8Array(d.length);
-  for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 10) { A[i] = 118; A[i + 1] = 124; A[i + 2] = 84; } else { A[i] = d[i]; A[i + 1] = d[i + 1]; A[i + 2] = d[i + 2]; A[i + 3] = Math.min(255, d[i + 3] * 1.5); } }
-  const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; for (let f = 0; f < FELDER; f++) { let r = 0, g = 0, b = 0, s = 0; for (let y = 0; y < H; y += 3) for (let u = f * S; u < (f + 1) * S; u += 3) { const i = (y * W + u) * 4; if (A[i + 3] < 100) continue; r += lin(A[i]); g += lin(A[i + 1]); b += lin(A[i + 2]); s++; } MITTEL[f] = [r / s, g / s, b / s]; }
-  // Mipmaps selbst: Deckung je Stufe erhalten (sonst wird die Wiese in der Ferne licht)
-  const deck = (a, k) => { let n = 0; for (let i = 3; i < a.length; i += 4) if (a[i] * k > 97) n++; return n / (a.length / 4); }, ziel = deck(A, 1), M = [{ data: A, width: W, height: H }];
-  for (let w = W, h = H, a = A; w > 1 || h > 1;) { const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1), o = new Uint8Array(nw * nh * 4), dx = w > 1 ? 4 : 0, dy = h > 1 ? w * 4 : 0; for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) { const p = (j * (h > 1 ? 2 : 1) * w + i * (w > 1 ? 2 : 1)) * 4, t = (j * nw + i) * 4; let r0 = 0, g0 = 0, b0 = 0, s0 = 0, e = 0; for (const u of [p, p + dx, p + dy, p + dx + dy]) { const k = a[u + 3] + 1; r0 += a[u] * k; g0 += a[u + 1] * k; b0 += a[u + 2] * k; s0 += k; e += a[u + 3]; } o[t] = r0 / s0; o[t + 1] = g0 / s0; o[t + 2] = b0 / s0; o[t + 3] = e / 4; } M.push({ data: o, width: nw, height: nh }); a = o; w = nw; h = nh; }
-  if (G.settings.quality < 1) for (const m of M.slice(1)) { if (m.width * m.height < 64) continue; let lo = 0.6, hi = 3.5; for (let k = 0; k < 8; k++) { const f = (lo + hi) / 2; if (deck(m.data, f) < ziel) lo = f; else hi = f; } m.k = (lo + hi) / 2; } for (const m of M) if (m.k) for (let i = 3; i < m.data.length; i += 4) m.data[i] = Math.min(255, m.data[i] * m.k);
-  TEX = new THREE.DataTexture(A, W, H, THREE.RGBAFormat); TEX.mipmaps = M.map(({ data, width, height }) => ({ data, width, height })); TEX.generateMipmaps = false;
-  TEX.colorSpace = THREE.SRGBColorSpace; TEX.minFilter = THREE.LinearMipmapLinearFilter; TEX.magFilter = THREE.LinearFilter; TEX.anisotropy = 4; TEX.needsUpdate = true;
-  return TEX;
-}
+let TEX = null, LAUF = null; const MITTEL = [], FELDER = 8;   // MITTEL: mittlere Farbe je Feld (linear), die Farbe eines Büschels wird darauf bezogen
+/** Bild (in Blender aus echten Halmen gerechnet, tools/blender/pflanzen.py) laden und aufbereiten; auf Stufe „Niedrig“ wächst kein Gras */
+export const ladeGras = () => LAUF || (G.settings.quality < 1 ? null : (LAUF = bild('pflanzen/wiese_f.webp', { kippen: false }).then(async (b) => {
+  if (!b) throw new Error('Pflanzenbild fehlt: wiese'); await luft(); const W = werk(G.renderer).auf(), q = W.bild(b, { stufen: 1 }), z = W.leer(FELDER, 1, 'RGBA32F'); b.close();
+  TEX = W.male('wiese', 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { vec4 c = texelFetch( uQ, ivec2( gl_FragCoord.xy ), 0 ); c = c.a < 0.0392 ? vec4( 0.4627, 0.4863, 0.3294, 0.0 ) : vec4( c.rgb, min( 1.0, c.a * 1.5 ) ); float k = c.a + 0.0039216; aus = vec4( c.rgb * k, k ); }', { uQ: q }, q.w, q.h, { srgb: true, deckung: [1], wickeln: false });
+  const m = W.hol(W.rechne('wiesenton', KOPF + LINEAR + 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { int s = textureSize( uQ, 0 ).y, f = int( gl_FragCoord.x ); vec4 a = vec4( 0.0 ); for ( int j = 1; j < s; j += 4 ) for ( int i = 1; i < s; i += 4 ) { vec4 c = texelFetch( uQ, ivec2( f * s + i, j ), 0 ); if ( c.a * 1.5 > 0.39 ) a += vec4( linear( c.rgb ), 1.0 ); } aus = a / max( a.a, 1.0 ); }', z, { uQ: q }));
+  W.loesche(q, z); W.zu(); const M = await m; for (let f = 0; f < FELDER; f++) MITTEL[f] = [M[f * 4], M[f * 4 + 1], M[f * 4 + 2]];
+})));
 
 /** Büschel: 3 Flächen im Stern, je 2 Abschnitte; uv.x = Feldanteil + Nummer der Fläche (das Bildfeld bestimmt der Shader je Pflanze) */
 function tuftGeometry() {
@@ -76,7 +68,7 @@ export class Grass {
     if (!density) return;
     this.density = density * (wueste ? 0.12 * 0.5 : 1); const oase = (cx, cz) => [[0, 0], [-0.3, -0.3], [0.3, -0.3], [0.3, 0.3], [-0.3, 0.3]].some(([u, v]) => { const x = cx + u * CHUNK, z = cz + v * CHUNK; cG.set(terrain.colorFn(x, z, terrain.heightAt(x, z), 0)); return cG.g > cG.r * 1.08 && cG.g > cG.b * 1.2; });
     const geo = tuftGeometry();
-    const mat = new THREE.MeshStandardMaterial({ map: grassTexture(), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.78, metalness: 0 });
+    const mat = new THREE.MeshStandardMaterial({ map: TEX, alphaTest: 0.38, side: THREE.DoubleSide, roughness: 0.78, metalness: 0 });
     mat.defines = { ...mat.defines, LAUB: 1 }; if (G.settings.quality >= 1) mat.defines.WEICHE_DECKUNG = 1;
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = grassTime; sh.uniforms.uFade = fadeU; sh.uniforms.uWind = windU; sh.uniforms.uNah = nahU;
@@ -109,7 +101,6 @@ ${DURCHLICHT('vec3(1.2, 1.15, 0.45)', '0.5', '0.6', '0.5')}   // Gegenlicht sche
     mat.customProgramCacheKey = () => 'grass9';
     this.scene = scene; this.geo = geo; this.mat = mat;
     const T = terrain, rand = T.aussen && T.size <= 300 ? CHUNK : 0, half = T.size / 2 + rand, n = Math.ceil(half * 2 / CHUNK);   // rand: eine Kachelreihe Gras auch im Umland
-    this.lazy = T.size > 300;   // große Karten: nur Kacheln in Kameranähe halten
     const c = new THREE.Color(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), nq = new THREE.Quaternion(), nv = new THREE.Vector3();
     this._build = (ch) => {
       ch.built = true;
@@ -164,27 +155,25 @@ ${DURCHLICHT('vec3(1.2, 1.15, 0.45)', '0.5', '0.6', '0.5')}   // Gegenlicht sche
     for (let cj = 0; cj < n; cj++) for (let ci = 0; ci < n; ci++) {
       const ch = { im: null, built: false, n: 0, cx: -half + ci * CHUNK + CHUNK / 2, cz: -half + cj * CHUNK + CHUNK / 2 };
       this.chunks.push(ch);
-      if (!this.lazy) this._build(ch);
     }
   }
+  /** Wiese rund um einen Ort sofort wachsen lassen (Einsatz), der Rest folgt in den nächsten Bildern */
+  sofort(x, z, r = 34) { for (const ch of this.chunks) if (!ch.built && Math.hypot(ch.cx - x, ch.cz - z) < r) this._build(ch); }
   verbrannt(x, z, r) { this.halme.verbrannt(x, z, r); }
   update() {
     grassTime.value = G.time;
     const cam = G.camera; if (!cam) return;
     const w = G.wind || { x: 0, z: 0 }; windU.value.set(w.x * 0.06 + 0.1, w.z * 0.06 + 0.06); this.halme.update(cam);
-    const R = this.maxDist + CHUNK * 0.7;
-    let budget = 4;
+    const R = this.maxDist + CHUNK * 0.7; let neu = null, dn = R;   // gehalten werden nur Kacheln in Kameranähe; je Bild wächst höchstens eine, die nächste zuerst
     for (const ch of this.chunks) {
       const d = Math.hypot(ch.cx - cam.position.x, ch.cz - cam.position.z);
-      if (this.lazy) {
-        if (!ch.built && d < R && budget > 0) { this._build(ch); budget--; }
-        else if (ch.built && d > R * 2.2) { if (ch.im) { this.scene.remove(ch.im); ch.im.geometry.dispose(); ch.im.dispose(); ch.im = null; } ch.built = false; }
-      }
+      if (!ch.built) { if (d < dn) { dn = d; neu = ch; } } else if (d > R * 2.2) { if (ch.im) { this.scene.remove(ch.im); ch.im.geometry.dispose(); ch.im.dispose(); ch.im = null; } ch.built = false; }
       if (ch.im) {
         ch.im.visible = d < R;
         // mit der Entfernung ausdünnen (Instanzen liegen in zufälliger Reihenfolge)
         ch.im.count = Math.max(1, Math.round(ch.n * Math.min(1, Math.max(0.3, 1.25 - d / this.maxDist))));
       }
     }
+    if (neu) this._build(neu);
   }
 }

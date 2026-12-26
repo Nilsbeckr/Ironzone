@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TEIL, gib, stell, zeig, leere, tausch, S } from './geteilt.js';
-import { Schritt, ORT_GLSL } from './bild.js';
+import { Schritt, ORT_GLSL, vorab } from './bild.js';
 import { MAT } from '../world/physics.js';
 import { surfaceTint } from '../world/surface.js';
 
@@ -277,6 +277,7 @@ export class Indirekt {
     this.px = new Int32Array(MAX); this.py = new Int32Array(MAX); this.pz = new Int32Array(MAX); this.ps = new Uint8Array(MAX); this.nr = new Uint16Array(MAX); this.gen = new Uint16Array(MAX); this.belegt = new Uint8Array(MAX); this.sp = new Uint16Array(MAX); this.letzt = new Int32Array(MAX);
     for (const L of STUFEN) L.idx = new Uint32Array(128 * L.py * 128);
     for (const rt of [this.pool, this.werk, this.strahlen, this.ego, this.himmel]) this.r.initRenderTarget(rt);
+    for (const x of [this.sSpur, this.sSumme, this.sFlaechen, this.sEgo]) x.vorab(this.r); vorab(this.r, this.punkte, new THREE.Camera());
   }
 
   /** beim Kartenstart. welt: Kollisionswelt, gelaende: Höhenfeld, atmo: Himmel, sonne: Richtungslicht */

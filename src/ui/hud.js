@@ -28,21 +28,21 @@ export class HUD {
   /** Draufsicht der Karte für Minimap und Einsatzkarte vorberechnen */
   buildMapImage() {
     const N = G.terrain.size > 500 ? 1024 : 512, c = document.createElement('canvas'); c.width = c.height = N;
-    const ctx = c.getContext('2d'), img = ctx.createImageData(N, N);
+    const ctx = c.getContext('2d'), M = N / 2, klein = document.createElement('canvas'); klein.width = klein.height = M; const kx = klein.getContext('2d'), img = kx.createImageData(M, M);   // Gelände in halber Auflösung (weiche Farben), Gebäude darüber in voller
     const W = G.world, T = G.terrain, size = T.size, half = size / 2;
     const col = new THREE.Color();
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const x = -half + (i + 0.5) / N * size, z = -half + (j + 0.5) / N * size;
+    for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+      const x = -half + (i + 0.5) / M * size, z = -half + (j + 0.5) / M * size;
       const h = T.heightAt(x, z), n = T.normalAt(x, z);
       col.set(T.colorFn(x, z, h, 1 - n.y));
       const shade = 0.75 + 0.35 * (n.x * -0.5 + n.z * -0.5 + n.y * 0.7);
-      const k = (j * N + i) * 4;
+      const k = (j * M + i) * 4;
       let r = col.r * shade, g = col.g * shade, b = col.b * shade;
       const nass = h < wasserHoehe(x, z), l = (r * 0.3 + g * 0.59 + b * 0.11) * 0.85 + 0.03;   // entsättigt, damit die Zeichen darauf klar lesbar sind
       r = l + (r - l) * 0.16; g = l + (g - l) * 0.16; b = l + (b - l) * 0.16; if (nass) { r = 0.085; g = 0.11; b = 0.125; }
       img.data[k] = r * 255; img.data[k + 1] = g * 255; img.data[k + 2] = b * 255; img.data[k + 3] = 255;
     }
-    ctx.putImageData(img, 0, 0);
+    kx.putImageData(img, 0, 0); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(klein, 0, 0, N, N);
     const s = N / size;
     for (const cl of W.colliders) {
       if (!cl.solid || (cl.di ? !cl.umriss : cl.maxY - cl.minY < 0.6)) continue;

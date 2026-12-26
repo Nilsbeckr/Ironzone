@@ -17,8 +17,8 @@ import { Destructibles } from './world/destructibles.js';
 import { Bewegt } from './world/bewegt.js';
 import { Gas } from './world/gas.js';
 import { WEAPONS, PRIMARIES, SECONDARIES, HEAVIES, Weapon, buildGun } from './combat/weapons.js';
-import { botPresets } from './combat/attachments.js';
-import { buildGunLOD } from './combat/guns/index.js';
+import { attKey } from './combat/attachments.js';
+import { waffenBereit, waffenEtappe } from './combat/guns/index.js';
 import { Ragdolls } from './actors/ragdoll.js';
 import { Player } from './actors/player.js';
 import { RADIUS } from './actors/soldier.js';
@@ -27,22 +27,25 @@ import { Match } from './game/match.js';
 import { MISSIONEN, missionVon } from './game/missionen.js';
 import { zeitText } from './game/einsatzgut.js';
 import { build as buildVision } from './ai/vision.js';
-import { BR_LOOKS } from './core/camo.js';
 import { HUD } from './ui/hud.js';
 import { MAPS } from './world/maps/index.js';
-import { renderIcons, iconFor } from './ui/icons.js';
+import { iconFor } from './ui/icons.js';
 import { Showcase } from './ui/showcase.js';
-import { Bild, QUALITY_NAMES } from './core/bild.js';
+import { Bild, QUALITY_NAMES, vorab } from './core/bild.js';
 import { Schatten } from './core/schatten.js';
 import { Indirekt } from './core/indirekt.js';
 import { Dunst } from './core/dunst.js';
-import { Grass } from './world/grass.js';
 import { Streu } from './world/streu.js';
 import { umland } from './world/umland.js';
 import { blickfeld } from './world/sicht.js';
-import { Atmosphere } from './world/sky.js';
-import { preloadSurfaceImages, setGroundMap, setMoos, setWeathering } from './world/surface.js';
-import { preloadSkies } from './world/sky.js';
+import { Atmosphere, ladeHimmel } from './world/sky.js';
+import { ladeFlaechen, setGroundMap, setMoos, setWeathering } from './world/surface.js';
+import { ladeAusruestung } from './actors/ausruestung.js';
+import { eile, luft, gezeichnet } from './core/laden.js';
+import { BR_LOOKS, ladeStoffe } from './core/camo.js';
+import { ladePflanzen } from './world/flora.js';
+import { Grass, ladeGras } from './world/grass.js';
+import { gesichterFertig } from './actors/gesicht.js';
 import { ladeFeuer } from './combat/feuer.js';
 import { ladeBlut } from './combat/blood.js';
 import { setLod } from './actors/body.js';
@@ -54,12 +57,12 @@ import { nightEnv, Flashlight, setLensGlow } from './game/night.js';
 import { Absprung } from './game/absprung.js';
 
 const $ = (id) => document.getElementById(id);
-const surfacesReady = Promise.all([preloadSurfaceImages(), preloadSkies(), ladeFeuer(), ladeBlut()]);
 const params = new URLSearchParams(location.search);
 window.G = G; // zum Debuggen in der Konsole
 window.__errors = [];
 { const alt = console.error; console.error = (...a) => { const s = String(a[0]); if (s.includes('Shader Error')) window.__errors.push(s.replace(/[\s\S]*?(ERROR: )/, 'Shader: $1').slice(0, 500)); alt.apply(console, a); }; }   // Shaderfehler wirft three.js nicht, es schreibt sie nur in die Konsole
 addEventListener('error', (e) => { window.__errors.push(String((e.error && e.error.stack) || e.message).slice(0, 500)); });
+addEventListener('unhandledrejection', (e) => { window.__errors.push(String((e.reason && e.reason.stack) || e.reason).slice(0, 500)); });
 
 // ---------------------------------------------------------------- Einstellungen
 try { Object.assign(G.settings, JSON.parse(localStorage.getItem('stahlregen-settings') || '{}')); } catch (e) { /* egal */ }
@@ -69,6 +72,7 @@ Input.setBinds(G.settings.binds);
 // ---------------------------------------------------------------- Renderer
 // Kantenglättung der Leinwand selbst nur ohne Nachbearbeitung („Niedrig“); sonst glättet die Bildkette (core/bild.js)
 const renderer = new THREE.WebGLRenderer({ antialias: G.settings.quality === 0, powerPreference: 'high-performance' });
+renderer.debug.checkShaderErrors = params.has('test');   // sonst wartet der Prozessor bei jedem Shader auf den Treiber
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.autoClear = false;
@@ -108,6 +112,8 @@ if (!PRIMARIES.includes(menuState.loadout)) menuState.loadout = 'sturmgewehr';
 if (!SECONDARIES.includes(menuState.secondary)) menuState.secondary = 'pistole';
 const saveMenu = () => { if (!params.has('test')) try { localStorage.setItem(MENU_KEY, JSON.stringify(menuState)); } catch (e) { /* egal */ } };
 let showcase = null;
+/** Drehteller der Waffenkammer: entsteht erst, wenn man sie öffnet */
+function schau() { if (!showcase) try { showcase = new Showcase(renderer); showcase.onChange = showcaseInfo; } catch (e) { console.warn('Waffenschau nicht verfügbar', e); } if (showcase) showcase.show(menuState.loadout, menuState.att && menuState.att[menuState.loadout]); }
 function showcaseInfo(c) {
   const d = c.def, bar = (v) => `<i style="--v:${Math.round(Math.max(0.06, Math.min(1, v)) * 100)}%"></i>`;
   $('showcase-info').innerHTML = `<small>${d.cls}</small><b>${d.name}</b><p>${d.desc}${d.desc.includes(c.ammo) ? '' : ' · ' + c.ammo}</p>` +
@@ -139,7 +145,7 @@ function renderArms() {
 }
 menu = new StartMenu({
   click: () => { G.audio.init(); G.audio.ui(); },
-  page: (p) => { if (p === 'arms') { renderArms(); if (showcase) showcase.show(menuState.loadout, menuState.att && menuState.att[menuState.loadout]); } else if (p === 'play') { gefecht.render(); menu.setPic(menuState.map); } else if (p === 'home') startseite(); else if (p === 'kampagne') feldzug.oeffne(); },
+  page: (p) => { if (p === 'arms') { renderArms(); schau(); } else if (p === 'play') { gefecht.render(); menu.setPic(menuState.map); } else if (p === 'home') startseite(); else if (p === 'kampagne') feldzug.oeffne(); },
   tab: (d) => { G.audio.ui(); gefecht.weiter(d); },
 });
 
@@ -212,12 +218,12 @@ renderer.domElement.addEventListener('click', () => {
 
 // ---------------------------------------------------------------- Umgebung
 let sun = null, atmo = null, grass = null;
-function setupEnv(env, map) {
+function setupEnv(env, map, himmel) {
   const scene = G.scene, T = G.terrain;
   // Land hinter dem Kartenrand: Ebene in der mittleren Geländefarbe (auf der Insel liegt sie unter dem Meer)
   const avg = new THREE.Color(0, 0, 0), c = new THREE.Color();
   if (T) { for (let i = 0; i < 60; i++) { const x = (Math.random() - 0.5) * T.size * 0.8, z = (Math.random() - 0.5) * T.size * 0.8; c.set(T.colorFn(x, z, T.heightAt(x, z), 0.05)); avg.add(c); } avg.multiplyScalar(1 / 60); }
-  atmo = G.atmo = new Atmosphere(scene, renderer, env, { mountains: !map?.innen, bergY: (map && map.waterLevel !== undefined ? map.waterLevel : (T ? T.minH : 0)) + 6, plainY: map && map.waterLevel !== undefined ? map.waterLevel - 40 : (T ? T.minH - 0.6 : -2), plainColor: T ? avg : undefined });
+  atmo = G.atmo = new Atmosphere(scene, renderer, env, { ...himmel, bergY: (map && map.waterLevel !== undefined ? map.waterLevel : (T ? T.minH : 0)) + 6, plainY: map && map.waterLevel !== undefined ? map.waterLevel - 40 : (T ? T.minH - 0.6 : -2), plainColor: T ? avg : undefined });
   sun = atmo.sun;
   G.exposure = env.exposure ?? 0.62; setGroundMap(T, map); setMoos(map?.id === 'desert' || map?.wueste ? 0 : 1); setWeathering(map?.innen ? 0 : 1);
   applyShadows();
@@ -250,81 +256,96 @@ function zielWeite() {
 }
 
 // ---------------------------------------------------------------- Spielstart
+/** Bilder und Oberflächen, die jedes Gefecht braucht: laden schon im Menü nebenher, ein Gefecht wartet nur noch auf den Rest */
+const vorladen = () => Promise.all([ladeFlaechen(G.settings.quality >= 2), ladeStoffe(), ladeAusruestung(), ladeFeuer(), ladeBlut(), ladePflanzen(['oak', 'bush', 'pine']), ladeGras()]);
+/** altes Gefecht wegräumen: danach ist alles wie nach dem Programmstart, damit beim Laden nie zwei Karten im Speicher liegen */
 function disposeScene() {
-  if (!G.scene) return;
+  if (!G.scene) return; if (G.mission) G.mission._weg(); if (G.absprung) G.absprung.ende(); if (G.killcam) G.killcam.stop();
   indirekt.aus(); dunst.weg(); G.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
-  G.scene = null;
+  for (const k of ['scene', 'mission', 'absprung', 'killcam', 'beute', 'zone', 'water', 'horde', 'worldChunks', 'map', 'world', 'terrain', 'nav', 'match', 'player', 'flora', 'grass', 'streu', 'req', 'effects', 'ballistics', 'grenades', 'gas', 'rockets', 'pickups', 'ragdolls', 'destruct', 'bewegt', 'flashlight', 'atmo']) G[k] = null; G.soldiers = []; G.targets = []; G.smokes = []; sun = atmo = grass = null;
 }
 
+/** Ladebildschirm: was gerade geschieht und wie weit es ist (0…1); danach hat der Browser einmal Zeit zum Zeichnen */
+const schritt = (text, k) => { $('load-text').textContent = text; $('load-k').style.transform = `scaleX(${k})`; const t0 = performance.now(); return gezeichnet().then(() => { (window.__schritte = window.__schritte || []).push([text, Math.round(performance.now() - t0)]); }); };
 /** Gefecht starten; mis = Mission der Kampagne (sonst gelten die Einstellungen aus dem Menü) */
-function startMatch(test = false, mis = null) {
+async function startMatch(test = false, mis = null) {
+  if (G.laedt) return; G.laedt = true;   // solange gebaut wird, zeichnet frame() nichts
   $('menu').classList.add('hidden');
-  const mode = mis ? 'kampagne' : menuState.mode, karte = MAPS.find((x) => x.id === (mis ? mis.map : menuState.map)) || MAPS[0];
+  const mode = mis ? 'kampagne' : menuState.mode, karte = MAPS.find((x) => x.id === (mis ? mis.map : menuState.map)) || MAPS[0], nacht = mode === 'monster' || !!(mis && mis.nacht);   // Monster-Modus: immer Nacht, Licht nur aus der Waffenlampe
   { const q = MODES.find((x) => x.id === mode); menu.loading(karte, q && q.n, mis); }
-  $('loading').classList.remove('hidden'); $('load-text').textContent = 'Karte wird aufgebaut…';
-  // Foto-Texturen müssen geladen sein, bevor die Karte ihre Materialien baut
-  Promise.all([surfacesReady, karte.innen ? lichtLaden(karte.id) : null]).then(([, lichtraum]) => setTimeout(() => {
-    disposeScene();
-    G.scene = new THREE.Scene();
-    G.soldiers = []; G.targets = []; G.time = 0; G.smokes = []; G.water = null;
-    G.beute = null; G.zone = null; if (G.mission) { G.mission._weg(); G.mission = null; } if (G.absprung) G.absprung.ende(); G.absprung = null; roam = false; endInfo = null; $('victory').classList.add('hidden');
-    if (G.killcam) { G.killcam.stop(); G.killcam = null; } G.timeScale = 1; G.slowOn = false; G.slowK = 1;
-    const def = karte; G.eigen = !mis && (mode === 'conquest' || mode === 'tdm') ? menuState.team || 0 : 0;
-    G.destruct = new Destructibles(); G.bewegt = new Bewegt();
-    const map = def.build();
-    G.map = map;
-    G.wind = map.wind || { x: 0, z: 0 };
-    G.night = mode === 'monster' || !!(mis && mis.nacht);   // Monster-Modus: immer Nacht, Licht nur aus der Waffenlampe
-    if (mis) { if (mis.env) map.env = { ...map.env, ...mis.env }; if (mis.nacht) map.viewDist = Math.min(map.viewDist, 55); if (mis.bau) mis.bau(map.builder, map); }
-    setupEnv(G.night ? nightEnv(map.env, map) : map.env, map);
-    G.flashlight = G.night ? new Flashlight(G.scene, G.settings.quality) : null; G.horde = null;
-    lichtAn(G.scene, map, lichtraum); G.audio.setEnvironment(map.id);
-    if (!map.innen) umland(G.scene, G.terrain, map, map.builder.flora, [0.5, 0.75, 1, 1.15][G.settings.quality] ?? 1, G.night);
-    const chunks = map.builder.finish(G.scene, map.env.fogFar * 1.3);
-    // große Karten: weit entfernte Kacheln (im Nebel) gar nicht erst zeichnen; Kleinkram ohne Schatten früher ausblenden
-    G.worldChunks = map.big ? chunks.map((m) => { m.geometry.computeBoundingSphere(); const bs = m.geometry.boundingSphere; return { m, c: bs.center, r: bs.radius, far: m.castShadow ? map.env.fogFar * 1.3 : 240 }; }) : null;
-    G.destruct.finish(G.scene); if (G.req) G.req.innen(map.cover);
-    G.nav = new NavGrid(G.world, map.bounds, 1, map.waterLevel ?? -99);
-    G.nav.budget = 99;
-    G.effects = new Effects(G.scene);
-    G.ballistics = new Ballistics(G.scene);
-    G.grenades = new Grenades(G.scene); G.gas = new Gas(G.scene);
-    G.rockets = new Rockets(G.scene);
-    G.pickups = new Pickups(G.scene);
-    G.ragdolls = new Ragdolls();
-    // Waffenmodelle der 3. Person (alle Bot-Ausstattungen) jetzt bauen, damit im Spiel beim Erscheinen nichts ruckelt
-    for (const id of Object.keys(WEAPONS)) { buildGun(id); for (const a of botPresets(id)) buildGunLOD(WEAPONS[id].mesh || WEAPONS[id].model, a); }
-    if (mode === 'ffa' && params.has('bots')) menuState.ffaPlayers = +params.get('bots');
-    const A = advOpts(menuState, mode);
-    G.match = new Match({ mode, mission: mis, brPlayers: menuState.brPlayers, ffaPlayers: menuState.ffaPlayers ?? 10, botsPerTeam: menuState.bots, difficulty: menuState.diff, playerTeam: menuState.team, ...A,
-      lives: menuState.monLives ?? 3, waves: menuState.monWaves ?? 10, big: menuState.monBig || 'normal' });
-    G.match.onRunde = () => { inventory.close(); deploy(G.match.spawnOptions(G.player.s.team)[0]); };
-    G.match.setup(); if (G.mission) G.mission.onEnde = missionEnde; G.absprung = mode === 'br' ? new Absprung(G.scene) : null;
-    if (map.setupMode) map.setupMode(G.match);
-    const player = G.player = mode === 'br' || mode === 'ffa' ? new Player(0, 2 + Math.floor(Math.random() * BR_LOOKS)) : new Player(mode === 'monster' || mis ? 0 : menuState.team);
-    player.camera = camera;
-    G.soldiers.push(player.s);
-    if (mode === 'range') G.ballistics.onShotData = (b) => { if (b.owner === player.s && map.schuss) map.schuss(b); };
-    G.hud.buildMapImage();
-    setupPost();
-    grass = G.grass = new Grass(G.scene, G.terrain, G.world, map, G.settings.quality); G.streu = new Streu(G.scene, map, G.settings.quality);
-    buildVision();   // Sicht der Gegner: Laub und Gras der Karte
-    G.hud.onEnd = endMatch;
-    resize();
-    // Kamera initial über die Karte
-    const cb = map.bases ? map.bases[menuState.team] : { x: 0, z: 0 };
-    camera.position.set(cb.x, 30, cb.z);
-    camera.lookAt(0, 0, 0); applyIndirekt();
-    G.running = true; G.paused = true;
-    if (map.innen && G.lichtBacken !== true) raumSpiegel(renderer, G.scene, atmo, map.innen.auge);
-    try { prewarm(); } catch (e) { console.warn('Vorwärmen der Shader fehlgeschlagen', e); }
-    $('loading').classList.add('hidden');
-    G.hud.show(true);
-    const solo = G.match.solo;
-    G.hud.el.topbar.classList.toggle('hidden', solo); G.hud.el.alive.classList.toggle('hidden', !solo); G.hud.el.hud.classList.toggle('br', solo);
-    if (test || mode === 'range' || mis) { deploy(G.match.spawnOptions(player.s.team)[0]); if (test) { G.paused = false; G.testMode = true; } }
-    else openDeploy(false);
-  }, 30));
+  $('loading').classList.remove('hidden'); eile(true); await schritt('Oberflächen werden geladen…', 0.04);
+  // Bilder und Oberflächen müssen da sein, bevor die Karte ihre Materialien baut
+  const [himmel, lichtraum] = await Promise.all([ladeHimmel(karte, nacht), karte.innen ? lichtLaden(karte.id) : null, vorladen()]); performance.mark('iz:dateien');
+  await schritt('Karte wird gebaut…', 0.16);
+  disposeScene(); if (showcase) showcase.ruhe();
+  G.scene = new THREE.Scene(); G.time = 0; roam = false; endInfo = null; $('victory').classList.add('hidden'); G.timeScale = 1; G.slowOn = false; G.slowK = 1;
+  G.eigen = !mis && (mode === 'conquest' || mode === 'tdm') ? menuState.team || 0 : 0;
+  G.destruct = new Destructibles(); G.bewegt = new Bewegt();
+  const map = G.map = karte.build(); performance.mark('iz:bau');
+  await schritt('Himmel und Licht…', 0.36);
+  G.wind = map.wind || { x: 0, z: 0 }; G.night = nacht;
+  if (mis) { if (mis.env) map.env = { ...map.env, ...mis.env }; if (mis.nacht) map.viewDist = Math.min(map.viewDist, 55); if (mis.bau) mis.bau(map.builder, map); }
+  setupEnv(G.night ? nightEnv(map.env, map) : map.env, map, himmel);
+  G.flashlight = G.night ? new Flashlight(G.scene, G.settings.quality) : null;
+  lichtAn(G.scene, map, lichtraum); G.audio.setEnvironment(map.id); performance.mark('iz:umgebung');
+  await schritt('Bäume und Häuser…', 0.42);
+  if (!map.innen) umland(G.scene, G.terrain, map, map.builder.flora, [0.5, 0.75, 1, 1.15][G.settings.quality] ?? 1, G.night);
+  await ladePflanzen(map.builder.flora.arten()); performance.mark('iz:umland');
+  const chunks = map.builder.finish(G.scene, map.env.fogFar * 1.3); performance.mark('iz:netze');
+  // große Karten: weit entfernte Kacheln (im Nebel) gar nicht erst zeichnen; Kleinkram ohne Schatten früher ausblenden
+  G.worldChunks = map.big ? chunks.map((m) => { m.geometry.computeBoundingSphere(); const bs = m.geometry.boundingSphere; return { m, c: bs.center, r: bs.radius, far: m.castShadow ? map.env.fogFar * 1.3 : 240 }; }) : null;
+  await schritt('Wege und Deckungen…', 0.55);
+  G.destruct.finish(G.scene); if (G.req) G.req.innen(map.cover);
+  G.nav = new NavGrid(G.world, map.bounds, 1, map.waterLevel ?? -99);
+  G.nav.budget = 99;
+  performance.mark('iz:wege'); G.effects = new Effects(G.scene);
+  G.ballistics = new Ballistics(G.scene);
+  G.grenades = new Grenades(G.scene); G.gas = new Gas(G.scene);
+  G.rockets = new Rockets(G.scene);
+  G.pickups = new Pickups(G.scene);
+  G.ragdolls = new Ragdolls();
+  setupPost(); renderer.toneMapping = THREE.AgXToneMapping; vorab(renderer, G.scene, camera, !post.an);   // Shader der Karte übersetzt der Treiber nebenher, während hier Figuren und Gras entstehen
+  performance.mark('iz:wirkung');
+  await schritt('Soldaten rüsten sich aus…', 0.62);
+  if (mode === 'ffa' && params.has('bots')) menuState.ffaPlayers = +params.get('bots');
+  const A = advOpts(menuState, mode);
+  G.match = new Match({ mode, mission: mis, brPlayers: menuState.brPlayers, ffaPlayers: menuState.ffaPlayers ?? 10, botsPerTeam: menuState.bots, difficulty: menuState.diff, playerTeam: menuState.team, ...A,
+    lives: menuState.monLives ?? 3, waves: menuState.monWaves ?? 10, big: menuState.monBig || 'normal' });
+  G.match.onRunde = () => { inventory.close(); deploy(G.match.spawnOptions(G.player.s.team)[0]); };
+  G.match.setup(); if (G.mission) G.mission.onEnde = missionEnde; G.absprung = mode === 'br' ? new Absprung(G.scene) : null;
+  if (map.setupMode) map.setupMode(G.match);
+  const player = G.player = mode === 'br' || mode === 'ffa' ? new Player(0, 2 + Math.floor(Math.random() * BR_LOOKS)) : new Player(mode === 'monster' || mis ? 0 : menuState.team);
+  player.camera = camera;
+  G.soldiers.push(player.s);
+  if (mode === 'range') G.ballistics.onShotData = (b) => { if (b.owner === player.s && map.schuss) map.schuss(b); };
+  performance.mark('iz:figuren');
+  await schritt('Waffen werden geladen…', 0.74);
+  // Waffenmodelle der 3. Person jetzt bauen, damit im Spiel beim Erscheinen nichts ruckelt – aber nur die, die in diesem Gefecht vorkommen (im Battle Royale: was zuerst herumliegt)
+  { const L = new Map(), dazu = (id, a) => L.set(id + ':' + attKey(a), [WEAPONS[id].mesh || WEAPONS[id].model, a]); for (const s of G.soldiers) for (const [id, a] of s.ausruestung) dazu(id, a); for (const p of G.pickups.list) if (L.size < 40) dazu(p.w.id, p.w.att); waffenBereit([...L.values()], G.settings.quality > 0); }
+  performance.mark('iz:waffen');
+  await schritt('Gras wächst…', 0.8);
+  G.hud.buildMapImage();
+  grass = G.grass = new Grass(G.scene, G.terrain, G.world, map, G.settings.quality); G.streu = new Streu(G.scene, map, G.settings.quality);
+  performance.mark('iz:gras'); buildVision();   // Sicht der Gegner: Laub und Gras der Karte
+  G.hud.onEnd = endMatch;
+  resize();
+  // Kamera initial über die Karte
+  const cb = map.bases ? map.bases[menuState.team] : { x: 0, z: 0 };
+  camera.position.set(cb.x, 30, cb.z);
+  camera.lookAt(0, 0, 0); applyIndirekt(); await gesichterFertig();
+  performance.mark('iz:licht');
+  await schritt('Letzte Vorbereitungen…', 0.9);
+  G.running = true; G.paused = true;
+  if (map.innen && G.lichtBacken !== true) raumSpiegel(renderer, G.scene, atmo, map.innen.auge);
+  try { prewarm(); } catch (e) { console.warn('Vorwärmen der Shader fehlgeschlagen', e); }
+  performance.mark('iz:vorwaermen');
+  eile(false); G.laedt = false; clock.getDelta();
+  $('loading').classList.add('hidden');
+  G.hud.show(true);
+  const solo = G.match.solo;
+  G.hud.el.topbar.classList.toggle('hidden', solo); G.hud.el.alive.classList.toggle('hidden', !solo); G.hud.el.hud.classList.toggle('br', solo);
+  if (test || mode === 'range' || mis) { deploy(G.match.spawnOptions(player.s.team)[0]); if (test) { G.paused = false; G.testMode = true; } }
+  else openDeploy(false);
 }
 
 
@@ -408,7 +429,7 @@ function deploy(opt) {
   else if (G.mission) G.mission.ausruesten(P.s, menuState);
   else { P.s.loadout = menuState.loadout; P.s.secondary = menuState.secondary; P.s.att = menuState.att || {}; P.s.heavy = HEAVIES.includes(menuState.heavy) ? menuState.heavy : null; }
   G.match.spawnSoldier(P.s, opt);
-  P.spawn(P.s.pos.x, P.s.pos.z, P.s.yaw); if (indirekt.an) { const p = camera.position.clone(); camera.position.copy(P.s.pos).add({ x: 0, y: 1.6, z: 0 }); indirekt.sofort(camera); camera.position.copy(p); }   // Licht rund um den Einsatzort fertig haben, bevor man ihn sieht
+  P.spawn(P.s.pos.x, P.s.pos.z, P.s.yaw); grass.sofort(P.s.pos.x, P.s.pos.z); if (indirekt.an) { const p = camera.position.clone(); camera.position.copy(P.s.pos).add({ x: 0, y: 1.6, z: 0 }); indirekt.sofort(camera); camera.position.copy(p); }   // Licht rund um den Einsatzort fertig haben, bevor man ihn sieht
   if (G.match.mode === 'br') { G.match.brKit(P.s); P.buildViewModel(); if (G.absprung && (!params.has('test') || params.has('sprung'))) G.absprung.start(P); }
   if (G.mission) G.mission.einsatz(P);
   $('deploy').classList.add('hidden');
@@ -499,6 +520,7 @@ function prewarm() {
   for (const am of Object.keys(CAL)) E.casing(new V3(x, y + 1, z), new V3(), am); E.chunk(x, y + 1, z, 0, 0, 0, 0x888888, 0.05, 0.05, 0.05); E.decal(x, y + 0.5, z, 0, 0, 1, 0.1, 0x444444); E.muzzle(new V3(x, y + 1.2, z), d, 1, true);
   const vmc = G.player.vmScene ? Object.keys(CAL).map((am, i) => { const m = caseMesh(am); m.position.set(-0.1 + i * 0.03, 0, -0.5); G.player.vmScene.add(m); return m; }) : [];   // Hülsen der Ego-Ansicht (eigene Shader ohne Instanzen)
   E.update(0.016); r.sync(); r.body.update(0.016); s.root.updateMatrixWorld(true);
+  vorab(renderer, G.scene, camera, !post.an); if (G.player.vmScene) vorab(renderer, G.player.vmScene, G.player.vmCam, !post.an);
   const f = G.frame; G.frame = 0; render(0.016); for (const l of [1, 2, 0]) { r.bb.setLod(l); s.lodM && setLod([...s.lodM, ...r.lodM], l); if (s.bb) s.bb.setLod(l); render(0.016); }
   if (s.bb) { s.wounds.binden(); render(0.016); s.wounds.clear(); }   // Stoffe verwundeter Figuren ebenfalls vorwärmen
   G.frame = f;
@@ -574,13 +596,14 @@ function schritte(raw, tempo) {
 }
 function frame() {
   requestAnimationFrame(frame);
-  const raw = clock.getDelta(); if (G.ruhe) return;   // Prüfwerkzeuge rechnen ihre Bilder selbst (die Grafikkarte bleibt kühl)
+  const raw = clock.getDelta(); if (G.ruhe || G.laedt) return;   // Prüfwerkzeuge rechnen ihre Bilder selbst (die Grafikkarte bleibt kühl)
   // Zeitlupe: Taste Z (weicher Übergang, Sicht und Zielen bleiben in Echtzeit) bzw. Killcam
   if (G.running && !G.paused && Input.actHit('slow')) { G.slowOn = !G.slowOn; }
   G.slowK += ((G.slowOn && G.running ? 0.25 : 1) - G.slowK) * (1 - Math.exp(-Math.min(raw, 0.05) * 9)); if (G.slowK > 0.995) G.slowK = 1;
   $('slowmo').classList.toggle('hidden', !(G.slowOn && G.running));
   const dt = schritte(raw, Math.min(G.timeScale ?? 1, G.slowK));
   render(dt);
+  if (G.running) waffenEtappe();
   dynRes(raw); autoQuality(raw);
   if (G.settings.showFps) {   // Anzeige: Bildrate, Bildzeit und interne Auflösung (Anteil der vollen Bildschirmschärfe)
     const f = fpsM; f.n++; f.t += raw;
@@ -702,10 +725,7 @@ function render(dt) {
 
 // ---------------------------------------------------------------- Los geht's
 const hotbar = new Hotbar(), inventory = new InventoryScreen();
-$('load-text').textContent = 'Rendere Waffenbilder…';
-try { renderIcons(); } catch (e) { console.warn('Waffenbilder konnten nicht erzeugt werden', e); }
 $('loading').classList.add('hidden');
-try { showcase = new Showcase(renderer); showcase.onChange = showcaseInfo; showcaseInfo(showcase.current); } catch (e) { console.warn('Waffenschau nicht verfügbar', e); }
 renderMenu();
 syncSettingsUI();
 $('menu').classList.remove('hidden'); if (window.__gestartet) window.__gestartet();
@@ -718,5 +738,5 @@ if (params.has('test')) {
   if (params.has('heavy')) menuState.heavy = params.get('heavy') || null;
   if (params.get('att')) { menuState.att = menuState.att || {}; menuState.att[menuState.loadout] = Object.fromEntries(params.get('att').split(',').map((x) => x.split(':'))); }   // z. B. att=optic:holo,muzzle:sd
   startMatch(true, menuState.mode === 'kampagne' ? missionVon(params.get('mission')) : null);
-}
+} else luft().then(vorladen).then(() => ladeHimmel(MAPS.find((q) => q.id === menuState.map) || MAPS[0], menuState.mode === 'monster'));
 frame();

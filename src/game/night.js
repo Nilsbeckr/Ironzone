@@ -10,7 +10,7 @@ export function nightEnv(env, map) {
   const horror = map && map.id === 'horror', sd = env.sunDir;
   const az = Math.atan2(sd[2], sd[0]) + Math.PI * 0.85, el = horror ? 0.5 : 0.62;   // Mond in einer anderen Himmelsrichtung als die Tagessonne
   return {
-    ...env, night: true, skyImg: null,
+    ...env, night: true,
     sunDir: [Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)],
     sunI2: horror ? 0.36 : 0.42, moonCol: 0x9fb6ff,   // Mondlicht zeigt nur Umrisse; was man sehen will, muss man anleuchten
     fog: horror ? 0x070b10 : 0x0a0f16, hazeI: 1, bergSicht: horror ? 520 : 900,

@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
+import { textur } from '../core/laden.js';
 
 // Feuer, Explosion und Staub als Bildfolgen aus einer echten Strömungssimulation (tools/blender/feuer.py, feuerpack.py).
 // Jeder Atlas hat 8×8 Bilder: R = Licht von oben, G = Licht von links, B = Glut (Wurzel), A = Deckung. Ein Körper ist EIN Bild statt Dutzender weicher Kleckse:
 // er wallt, reißt auf und verrußt wirklich, wird von der Sonne beleuchtet und kostet weniger Füllrate als vorher.
 const BILDER = {};
-/** einmal je Programmstart laden (main.js wartet beim Kartenaufbau darauf, damit das erste Feuer nicht stockt) */
-const lade = (n) => BILDER[n] || (BILDER[n] = new Promise((ok) => { const t = new THREE.TextureLoader().load(new URL(`../../assets/feuer/${n}.webp`, import.meta.url).href, () => ok(t), undefined, () => { console.warn('Bildfolge fehlt:', n); ok(t); }); t.colorSpace = THREE.NoColorSpace; t.anisotropy = 4; t.minFilter = THREE.LinearMipmapLinearFilter; BILDER['_' + n] = t; }));
-export const ladeFeuer = () => Promise.all(['ball', 'flamme', 'staub', 'luft'].map(lade));
+/** einmal je Programmstart laden (main.js wartet vor dem Kartenaufbau darauf) */
+export const ladeFeuer = () => Promise.all(['ball', 'flamme', 'staub', 'luft'].map(async (n) => { BILDER[n] = await textur(`feuer/${n}.webp`); }));
 
 const VERT = `
 attribute vec3 iPos; attribute vec4 iForm, iBild; attribute vec3 iTon;
@@ -50,7 +50,7 @@ export class Bildfolge {
   constructor(scene, name, cap, { auf = 0.6, glut = 1, lauf = false, ordnung = 2, riss = 0, russ = 12 } = {}) {
     this.cap = cap; this.list = []; this.lauf = lauf; const g = this.geo = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1); g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv);
     const A = (n, k) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * k), k).setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); return a; }; this.aP = A('iPos', 3); this.aF = A('iForm', 4); this.aB = A('iBild', 4); this.aT = A('iTon', 3); g.instanceCount = 0;
-    this.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: (lade(name), BILDER['_' + name]) }, fogCol: { value: new THREE.Color() }, fogNear: { value: 0 }, uSonneV: { value: new THREE.Vector3(0, 1, 0) }, uSonne: { value: new THREE.Color(1, 1, 1) }, uHimmel: { value: new THREE.Color(0.5, 0.55, 0.62) }, uGlut: { value: glut }, uLauf: { value: lauf ? 1 : 0 }, uRiss: { value: riss }, uRuss: { value: russ },   /* ab diesem Bild ist auch Rauch ohne Glut zu sehen */
+    this.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: BILDER[name] }, fogCol: { value: new THREE.Color() }, fogNear: { value: 0 }, uSonneV: { value: new THREE.Vector3(0, 1, 0) }, uSonne: { value: new THREE.Color(1, 1, 1) }, uHimmel: { value: new THREE.Color(0.5, 0.55, 0.62) }, uGlut: { value: glut }, uLauf: { value: lauf ? 1 : 0 }, uRiss: { value: riss }, uRuss: { value: russ },   /* ab diesem Bild ist auch Rauch ohne Glut zu sehen */
        uAuf: { value: auf } },
       vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     this.mesh = new THREE.Mesh(g, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = ordnung; this.mesh.userData.noAO = true; scene.add(this.mesh);

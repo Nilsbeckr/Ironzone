@@ -135,7 +135,7 @@ export function buildRange(seed = 3) {
     id: 'range', name: 'Schießhalle', innen: { auge: [-1, 1.7, F - 1.6], raster: { min: [-19.6, 0.12, F - 61], max: [13.8, 3.3, F + 14.6], schritt: [0.7, 0.62, 0.7], falte: [F - 50, 10] },
       raeume: [[A[0], A[1], H, F - TA + 0.3, F], [B[0], B[1], H, F - TB, F], [C[0], C[1], HT, F - 90, F - 0.6], [C[0], C[1], H, F - 0.6, F], [-19.7, 13.9, H, F - 0.3, F + LA - 0.3]] }, umland: false, size, points: [], bases: [{ x: 0, z: F + 3, yaw: 0 }, { x: 0, z: F + 3, yaw: 0 }], cover: b.coverSpots, builder: b, viewDist: 320,
     bounds: { minX: -19.6, maxX: 13.8, minZ: F - TC, maxZ: F + LA - 0.4 },
-    env: { sky: 0x86b8e6, horizon: 0xe2ecf2, fog: 0x8a8d8f, fogNear: 400, fogFar: 9000, sun: 0xffffff, sunI: 1, sunI2: 1, hemiSky: 0xffffff, hemiGround: 0x777777, hemiI: 1, sunDir: [0.1, 0.985, 0.14], skyImg: 'kloofendal_43d_clear', skyU: 0.5996, exposure: 0.62 },
+    env: { sky: 0x86b8e6, horizon: 0xe2ecf2, fog: 0x8a8d8f, fogNear: 400, fogFar: 9000, sun: 0xffffff, sunI: 1, sunI2: 1, hemiSky: 0xffffff, hemiGround: 0x777777, hemiI: 1, sunDir: [0.1, 0.985, 0.14], exposure: 0.62 },
     wind: G.wind, spawnFixed: { x: -0.15, z: F + 1.5, yaw: 0 }, bahnen, platten, lampen, zeugen,
     /** jeder Schuss des Spielers: Werte auf Bahnanzeige und Messtafeln */
     schuss(s) { const w = messwerte(s); if (!w) return; const bn = s.ziel && s.ziel.bahn?.nr ? s.ziel.bahn : null; if (bn) { bn.mess = kurz(w); bn.male(); } const wo = bn ? 'Bahn ' + bn.nr : s.start.x < -7.7 ? 'Materialprobe' : ''; wand.zeig(w, wo); wand2.zeig(w, wo); },

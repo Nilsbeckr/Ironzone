@@ -36,9 +36,14 @@ export const S = THREE.ShaderChunk;
 /** Stelle in einem Shader-Baustein von three.js ersetzen; fehlt sie (neue Version), bleibt alles beim Alten und es gibt einen Hinweis */
 export function tausch(k, a, b, wo) { const i = wo === 'letztes' ? S[k].lastIndexOf(a) : S[k].indexOf(a); if (i < 0) { console.warn('Shader-Baustein: Stelle nicht gefunden', k, a.slice(0, 60)); return false; } S[k] = S[k].slice(0, i) + b + S[k].slice(i + a.length); return true; }
 
+/** BatchedMesh: ein Zeichenbefehl malt alle Stücke gleicher Form auf einmal (sicht.js, schnell). In der Liste steht vorn je Zeichenbefehl, ab welcher Stelle seine Stücke kommen */
+tausch('batching_pars_vertex', 'return float( texelFetch( batchingIdTexture, ivec2( x, y ), 0 ).r );\n\t}', 'return float( texelFetch( batchingIdTexture, ivec2( x, y ), 0 ).r );\n\t}\n\tfloat stueckNr() { return getIndirectIndex( int( getIndirectIndex( gl_DrawID ) ) + gl_InstanceID ); }');
+tausch('batching_vertex', 'getIndirectIndex( gl_DrawID )', 'stueckNr()');
+tausch('color_vertex', 'getIndirectIndex( gl_DrawID )', 'stueckNr()');
+
 S.common += '\nuniform vec4 uMip;';
 tausch('map_fragment', 'texture2D( map, vMapUv )', 'texture2D( map, vMapUv, uMip.x )');
-tausch('normal_fragment_maps', 'texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;\n\tmapN', 'texture2D( normalMap, vNormalMapUv, uMip.x ).xyz * 2.0 - 1.0;\n\tmapN');
+tausch('normal_fragment_maps', 'texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;\n\tmapN', 'texture2D( normalMap, vNormalMapUv, uMip.x ).xyz * 2.0 - 1.0;\n\tmapN.z = sqrt( max( 1.0 - dot( mapN.xy, mapN.xy ), 0.0 ) );\n\tmapN');   // z aus x und y: gepackte Normalen (BC5) haben nur zwei Kanäle
 tausch('roughnessmap_fragment', 'texture2D( roughnessMap, vRoughnessMapUv )', 'texture2D( roughnessMap, vRoughnessMapUv, uMip.x )');
 tausch('metalnessmap_fragment', 'texture2D( metalnessMap, vMetalnessMapUv )', 'texture2D( metalnessMap, vMetalnessMapUv, uMip.x )');
 

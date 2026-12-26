@@ -3,8 +3,11 @@ import { MAT } from './physics.js';
 import { G } from '../core/context.js';
 import { baueBodenkarte, bodenTex, strassenTex } from './bodenkarte.js';
 import { spiegelnd } from '../core/spiegel.js';
-import { Texturwerk, KOPF } from '../core/textur.js';
+import { werk, KOPF } from '../core/textur.js';
+import { bild, luft } from '../core/laden.js';
+import { ausgleich, DEPTH, LAYERS, RAUSCH, ROUGH, SIZE, SURF } from './kacheln.js';
 import { DRUCK, DRUCK_GLSL, druckbild } from './druck.js';
+export { SURF };
 
 // PBR-Oberflächen aus Fotos oder berechnet, je Oberfläche eine Lage in zwei gepackten Textur-Stapeln (core/textur.js):
 //   surfA (BC7): Farbe als Abweichung vom Mittelwert (Wurzel aus einem Viertel, 0,5 = Mittel) und im vierten Kanal die Höhe des Reliefs –
@@ -12,302 +15,16 @@ import { DRUCK, DRUCK_GLSL, druckbild } from './druck.js';
 //   surfB (BC5): Normale (xy)
 // Mittelwert, Kachelmaß, Metall, Relieftiefe und die Rauheit (aus Helligkeit, Höhe und Farbstich geschätzt) stehen je Lage in kleinen Tabellen.
 // Projiziert wird in Weltkoordinaten (gedrehte Gebäude: im Gebäude-Koordinatensystem), eingebaut in das Standardmaterial von three.js.
-export const SURF = { plaster: 0, brick: 1, planks: 2, adobe: 3, concrete: 4, roof: 5, corrugated: 6, rock: 7, grass: 8, dirt: 9, sand: 10, bark: 11, leaves: 12, cloth: 13, gravel: 14, paving: 15, paint: 16, asphalt: 17, forest: 18, steel: 19, rust: 20, plastic: 21, carpet: 22, ceiling: 23, laminate: 24, clay: 25, mauer: 26, stroh: 27, anstrich: 28, licht: 29, fels: 30, schutt: 31, jute: 32, schotter: 33, druck: 34 };   // druck: kein eigenes Bild, sondern Lack oder Holz mit Schrift (druck.js)
-const LAYERS = 34, RAUSCH = 29;   // Lage 29: reines Rauschen, Quelle aller Unregelmäßigkeiten im Shader (SURF.licht hat dieselbe Nummer, zeigt aber das Wellblechrelief)
-// Weltmaß einer Kachel in Metern, Relieftiefe in Metern, Grundrauheit, Metallanteil
-const SIZE = [1.7, 3.0, 1.8, 2.0, 2.7, 2.64, 2.7, 3.0, 2.0, 2.4, 1.5, 1.4, 1.5, 0.9, 2.0, 2.0, 2.4, 3.0, 2.2, 1.5, 1.3, 0.5, 1.0, 1.25, 1.6, 0.9, 2.6, 0.8, 0.7, 1.0, 6.0, 2.4, 0.6, 1.6];
-// Foto-Texturen (Poly Haven, CC0 – siehe assets/textures/QUELLEN.md): Farbe, Normale, Rauheit je Oberfläche. Fehlt eine Datei, wird die
-// Oberfläche wie bisher berechnet. ABS = wie stark die echte Farbe des Fotos die gemalte Grundfarbe der Karte ersetzt (0 = nur Struktur).
+// Fotos (siehe assets/textures/QUELLEN.md): Farbe, Normale, Rauheit je Oberfläche; alle anderen Lagen werden berechnet (kacheln.js). ABS = wie stark die echte Farbe des Fotos die gemalte Grundfarbe der Karte ersetzt (0 = nur Struktur).
 const PHOTO = { 0: 'plaster', 1: 'backstein', 2: 'planks', 3: 'adobe', 4: 'concrete', 5: 'ziegel', 6: 'corrugated', 7: 'rock', 8: 'wiese', 9: 'erde', 10: 'sand', 11: 'bark', 14: 'kies', 15: 'paving', 16: 'lack', 17: 'asphalt', 18: 'wald', 26: 'bruchstein', 30: 'fels', 31: 'schutt', 32: 'jute', 33: 'schotter' };
 const ABS = [0.12, 0.8, 0.5, 0.3, 0.5, 0.78, 0.0, 0.6, 0.55, 0.62, 0.35, 0.85, 0, 0, 0.68, 0.7, 0, 0.7, 0.85, 0, 0, 0, 0, 0, 0, 0, 0.62, 0, 0, 0, 0.7, 0.8, 0.5, 0.8];
 /** Farbsättigung einzelner Fotos zurücknehmen (die Bretter und die Rinde sind sonst zu rot) */
 const SATT = { 2: 0.62, 11: 0.26 };
 const NORM_K = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 1.0, 1.2, 1, 1, 1.0, 1.0, 1, 1.0, 1.0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
 const MEAN = Array.from({ length: LAYERS }, () => [1, 1, 1]);
-const DEPTH = [0.004, 0.011, 0.007, 0.012, 0.0035, 0.035, 0.035, 0.07, 0.03, 0.035, 0.012, 0.022, 0.02, 0.004, 0.022, 0.022, 0.0009, 0.005, 0.025, 0.0006, 0.0022, 0.0004, 0.0035, 0.003, 0.0003, 0.003, 0.022, 0.014, 0.0011, 0.01, 0.1, 0.02, 0.0012, 0.04];
-const ROUGH = [0.93, 0.88, 0.8, 0.96, 0.9, 0.8, 0.5, 0.9, 0.96, 0.97, 0.9, 0.95, 0.85, 0.98, 0.9, 0.85, 0.42, 0.9, 1.0, 0.36, 0.9, 0.5, 1.0, 0.96, 0.4, 0.9, 0.93, 0.82, 0.9, 1, 0.9, 0.9, 0.94, 0.9];
 const METAL = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.9, 0.05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-const N = 512, M = N - 1;
-
-function rnd(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
-const sst = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const hash2 = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-
-/** Kachelbares Wertrauschen / fBm */
-function noiseTile(cells, r) {
-  const g = new Float32Array(cells * cells); for (let i = 0; i < g.length; i++) g[i] = r();
-  const out = new Float32Array(N * N);
-  for (let y = 0; y < N; y++) {
-    const fy = y / N * cells, iy = Math.floor(fy), ty = fy - iy, sy = ty * ty * (3 - 2 * ty), r0 = (iy % cells) * cells, r1 = ((iy + 1) % cells) * cells;
-    for (let x = 0; x < N; x++) {
-      const fx = x / N * cells, ix = Math.floor(fx), tx = fx - ix, sx = tx * tx * (3 - 2 * tx), c0 = ix % cells, c1 = (ix + 1) % cells;
-      const a = g[r0 + c0], b = g[r0 + c1], c = g[r1 + c0], d = g[r1 + c1];
-      out[y * N + x] = a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
-    }
-  }
-  return out;
-}
-function fbm(r, oct, base) {
-  const out = new Float32Array(N * N); let amp = 1, tot = 0;
-  for (let o = 0; o < oct; o++) { const n = noiseTile(Math.min(N / 2, base << o), r); for (let i = 0; i < out.length; i++) out[i] += n[i] * amp; tot += amp; amp *= 0.5; }
-  for (let i = 0; i < out.length; i++) out[i] /= tot;
-  return out;
-}
-/** Zellrauschen (kachelbar): Abstand zum nächsten Punkt, Abstand zur Zellgrenze, Zufallswert der Zelle */
-function voronoi(cells, r, jit = 0.9) {
-  const px = new Float32Array(cells * cells), py = new Float32Array(cells * cells), pv = new Float32Array(cells * cells);
-  for (let i = 0; i < px.length; i++) { px[i] = 0.5 + (r() - 0.5) * jit; py[i] = 0.5 + (r() - 0.5) * jit; pv[i] = r(); }
-  const d1 = new Float32Array(N * N), ed = new Float32Array(N * N), id = new Float32Array(N * N);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const fx = x / N * cells, fy = y / N * cells, ci = Math.floor(fx), cj = Math.floor(fy);
-    let b = 9, s = 9, bi = 0;
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-      const k = ((cj + dj + cells) % cells) * cells + (ci + di + cells) % cells;
-      const d = Math.hypot(fx - (ci + di + px[k]), fy - (cj + dj + py[k]));
-      if (d < b) { s = b; b = d; bi = k; } else if (d < s) s = d;
-    }
-    d1[y * N + x] = b; ed[y * N + x] = s - b; id[y * N + x] = pv[bi];
-  }
-  return { d1, ed, id };
-}
-
-let BANK = null;
-function bank() {
-  if (BANK) return BANK;
-  const r = rnd(4711);
-  const white = new Float32Array(N * N); for (let i = 0; i < white.length; i++) white[i] = r();
-  BANK = { a: fbm(r, 6, 3), b: fbm(r, 5, 8), c: fbm(r, 4, 24), d: fbm(r, 3, 64), white, v8: voronoi(8, r), v20: voronoi(20, r), v48: voronoi(48, r, 1) };
-  return BANK;
-}
-
-/** Eine Kachel berechnen: Höhe H, Rauheit R, Farbe C (3 Kanäle), Maske K (1 = feste Farbe statt Multiplikator) */
-function tile(id) {
-  const B = bank(), r = rnd(1000 + id * 77), n2 = N * N;
-  const H = new Float32Array(n2).fill(0.5), R = new Float32Array(n2).fill(ROUGH[id]), K = new Float32Array(n2);
-  const C = [new Float32Array(n2).fill(1), new Float32Array(n2).fill(1), new Float32Array(n2).fill(1)];
-  const ox = (r() * N) | 0, oy = (r() * N) | 0;
-  const S = (arr, x, y) => arr[(((y + oy) & M) * N) + ((x + ox) & M)];
-  /** gestreckte Abtastung (Maserung): fein in x, gedehnt in y, linear interpoliert */
-  const SL = (arr, x, yf) => { const y0 = Math.floor(yf), t = yf - y0; return S(arr, x, y0) * (1 - t) + S(arr, x, y0 + 1) * t; };
-  const mul = (i, k) => { C[0][i] *= k; C[1][i] *= k; C[2][i] *= k; };
-  const tint = (i, a, b, c) => { C[0][i] *= a; C[1][i] *= b; C[2][i] *= c; };
-  const fix = (i, a, b, c, k) => { C[0][i] = C[0][i] * (1 - k) + a * k; C[1][i] = C[1][i] * (1 - k) + b * k; C[2][i] = C[2][i] * (1 - k) + c * k; K[i] = Math.max(K[i], k); };
-  /** Risse entlang der Höhenlinien eines Rauschfelds */
-  const crack = (arr, x, y, level, w) => { const v = Math.abs(S(arr, x, y) - level); return v < w ? 1 - v / w : 0; };
-  /** kurze Striche (Halme, Nadeln, Kratzer) in ein Feld zeichnen */
-  const strokes = (n, len, fn) => { for (let k = 0; k < n; k++) { let x = r() * N, y = r() * N; const a = r() * 6.283, L = len * (0.5 + r()), v = r(); const dx = Math.cos(a), dy = Math.sin(a); for (let s = 0; s < L; s++) { fn((((y | 0) & M) * N) + ((x | 0) & M), v, s / L); x += dx; y += dy; } } };
-
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const i = y * N + x, u = x / N, v = y / N;
-    const a = S(B.a, x, y), b = S(B.b, x, y), c = S(B.c, x, y), d = S(B.d, x, y), w = B.white[i];
-    switch (id) {
-      case SURF.plaster: {
-        H[i] = 0.5 + (b - 0.5) * 0.35 + (d - 0.5) * 0.5 + (w - 0.5) * 0.12;
-        const cr = Math.max(crack(B.a, x, y, 0.42, 0.006), crack(B.b, x * 2, y * 2, 0.63, 0.004) * sst(0.5, 0.6, a));
-        H[i] -= cr * 0.5;
-        mul(i, 0.9 + (a - 0.5) * 0.3 + (c - 0.5) * 0.12 - cr * 0.3);
-        tint(i, 1.0, 1.0 - sst(0.55, 0.75, b) * 0.05, 1.0 - sst(0.55, 0.75, b) * 0.12);   // gelbliche Flecken
-        break; }
-      case SURF.brick: {
-        const cols = 8, rows = 24, fy = v * rows, row = Math.floor(fy), ty = fy - row, fx = u * cols + (row % 2 ? 0.5 : 0), col = Math.floor(fx) % cols, tx = fx - Math.floor(fx);
-        const e = Math.min(Math.min(tx, 1 - tx) * 0.25, Math.min(ty, 1 - ty) * 0.0833) + (d - 0.5) * 0.004;
-        const rr = hash2(row, col), r2 = hash2(col + 31, row + 7), bev = sst(0.005, 0.013, e);
-        if (e < 0.0055) { H[i] = 0.2 + (w - 0.5) * 0.12 + (d - 0.5) * 0.1; fix(i, 0.36 + (c - 0.5) * 0.1, 0.34 + (c - 0.5) * 0.1, 0.30 + (c - 0.5) * 0.1, 1); R[i] = 0.98; }
-        else {
-          H[i] = 0.45 + bev * 0.3 + (c - 0.5) * 0.22 + (w - 0.5) * 0.06 + rr * 0.08;
-          mul(i, (r2 < 0.13 ? 0.62 : 0.82 + rr * 0.34) * (0.9 + (c - 0.5) * 0.3) * (0.8 + bev * 0.2));
-          tint(i, 1 + (r2 - 0.5) * 0.12, 1 - (r2 - 0.5) * 0.06, 1 - (rr - 0.5) * 0.15);
-          R[i] = 0.84 + (c - 0.5) * 0.15;
-        }
-        break; }
-      case SURF.planks: {
-        const cols = 10, fx = u * cols, pl = Math.floor(fx), tx = fx - pl, rr = hash2(pl, 3), r2 = hash2(pl, 11);
-        const g = SL(B.c, x * 2 + pl * 53, y / 9 + rr * 400), g2 = SL(B.d, x * 3, y / 5);
-        const gap = Math.min(tx, 1 - tx) * 0.2 < 0.0025;
-        const ring = Math.sin((g * 9 + rr * 6) * 3.1) * 0.5 + 0.5;
-        H[i] = gap ? 0.05 : 0.55 + (ring - 0.5) * 0.3 + (g2 - 0.5) * 0.2;
-        mul(i, gap ? 0.3 : (0.8 + rr * 0.3) * (0.82 + ring * 0.26 + (g2 - 0.5) * 0.15));
-        tint(i, 1 + (r2 - 0.5) * 0.1, 1, 1 - (r2 - 0.5) * 0.16);
-        if (!gap && sst(0.72, 0.8, a) > 0) mul(i, 1 - sst(0.72, 0.8, a) * 0.25);   // verwitterte, graue Stellen
-        R[i] = gap ? 1 : 0.78 + (g2 - 0.5) * 0.2;
-        break; }
-      case SURF.mauer: {   // Bruchsteinmauerwerk: Lagen verschiedener Höhe, ungleiche Steine, Kalkmörtel
-        const Z = [0, 0.13, 0.27, 0.38, 0.54, 0.66, 0.79, 0.9, 1], v2 = (v + (b - 0.5) * 0.02 + 1) % 1; let j = 0; while (v2 >= Z[j + 1]) j++;
-        const m = 5 + ((j * 5) % 3), f = u * m + (j % 2) * 0.5 + (a - 0.5) * 0.12, g0 = (k) => k + (hash2(((k % m) + m) % m, j) - 0.5) * 0.55; let k = Math.floor(f); if (f < g0(k)) k--; else if (f >= g0(k + 1)) k++;
-        const e = Math.min((f - g0(k)) / m, (g0(k + 1) - f) / m, v2 - Z[j], Z[j + 1] - v2) + (d - 0.5) * 0.006 + (c - 0.5) * 0.007, q = ((k % m) + m) % m, r1 = hash2(q + 3, j + 11), r2 = hash2(q + 17, j + 5), bev = sst(0.004, 0.02, e);
-        if (e < 0.006) { H[i] = 0.15 + (d - 0.5) * 0.12; mul(i, 0.92 + (c - 0.5) * 0.25); tint(i, 1.04, 1.0, 0.92); R[i] = 0.98; }
-        else { H[i] = 0.34 + bev * 0.34 + (b - 0.5) * 0.2 + (d - 0.5) * 0.22 + r1 * 0.1; mul(i, (0.66 + r1 * 0.5) * (0.72 + bev * 0.28) * (0.86 + (c - 0.5) * 0.45 + (d - 0.5) * 0.3)); tint(i, 1 + (r2 - 0.5) * 0.14, 1, 1 - (r2 - 0.5) * 0.18); }
-        break; }
-      case SURF.adobe: { H[i] = 0.5 + (a - 0.5) * 0.5 + (c - 0.5) * 0.35 + (w - 0.5) * 0.1; mul(i, 0.9 + (a - 0.5) * 0.3 + (d - 0.5) * 0.15); break; }
-      case SURF.concrete: {
-        const pit = sst(0.80, 0.9, d) * sst(0.5, 0.7, w);
-        const cr = crack(B.a, x, y, 0.55, 0.004) * sst(0.45, 0.6, b);
-        const form = (x % 256 < 2 || y % 171 < 2) ? 1 : 0;   // Schalungsfugen
-        H[i] = 0.55 + (c - 0.5) * 0.25 + (w - 0.5) * 0.14 - pit * 0.5 - cr * 0.5 - form * 0.35;
-        mul(i, 0.9 + (a - 0.5) * 0.28 + (b - 0.5) * 0.15 - pit * 0.25 - cr * 0.3 - form * 0.2);
-        tint(i, 1, 1 - sst(0.6, 0.8, a) * 0.03, 1 - sst(0.6, 0.8, a) * 0.08);
-        R[i] = 0.88 + (c - 0.5) * 0.12;
-        break; }
-      case SURF.roof: {
-        const cols = 9, rows = 9, fy = v * rows, row = Math.floor(fy), ty = fy - row, fx = u * cols + (row % 2 ? 0.5 : 0), col = Math.floor(fx) % cols, tx = fx - Math.floor(fx);
-        const rr = hash2(row + 5, col + 9), r2 = hash2(col, row + 40);
-        const prof = Math.cos((tx - 0.5) * Math.PI), groove = sst(0.0, 0.07, Math.min(ty, 1 - ty)), side = sst(0.0, 0.06, Math.min(tx, 1 - tx));
-        H[i] = 0.2 + prof * 0.45 * side + groove * 0.25 + (c - 0.5) * 0.1 + rr * 0.06;
-        mul(i, (0.78 + rr * 0.36) * (0.65 + 0.35 * groove * side) * (0.92 + (c - 0.5) * 0.3));
-        tint(i, 1 + (r2 - 0.5) * 0.1, 1 - (r2 - 0.5) * 0.05, 1 - (r2 - 0.5) * 0.12);
-        const moss = sst(0.6, 0.74, a) * sst(0.35, 0.6, c) * 0.75;
-        if (moss > 0.01) { fix(i, 0.10 + d * 0.05, 0.13 + d * 0.06, 0.045, moss); R[i] = 0.8 + moss * 0.2; }
-        break; }
-      case SURF.corrugated: {
-        const ph = Math.sin(u * Math.PI * 2 * 8), tr = Math.max(-1, Math.min(1, ph * 1.9));
-        H[i] = 0.5 + tr * 0.5 + (d - 0.5) * 0.02;
-        mul(i, 0.92 + (a - 0.5) * 0.22 + (w - 0.5) * 0.04);
-        R[i] = 0.5 + (b - 0.5) * 0.25;
-        const streak = SL(B.b, x * 3, y / 14);
-        const rust = sst(0.60, 0.74, a * 0.6 + streak * 0.5 + (c - 0.5) * 0.25);
-        if (rust > 0.01) { fix(i, 0.20 + c * 0.1, 0.085 + c * 0.04, 0.03, rust * 0.9); R[i] = R[i] * (1 - rust) + 0.95 * rust; H[i] += rust * (w - 0.5) * 0.08; }
-        break; }
-      case SURF.rock: {
-        const rid = 1 - Math.abs(2 * a - 1), rid2 = 1 - Math.abs(2 * b - 1);
-        const cr = Math.max(crack(B.a, x, y, 0.5, 0.01), crack(B.b, x, y, 0.47, 0.007));
-        H[i] = rid * 0.5 + rid2 * 0.28 + (c - 0.5) * 0.25 + (d - 0.5) * 0.1 - cr * 0.3;
-        mul(i, 0.72 + rid * 0.3 + (c - 0.5) * 0.25 - cr * 0.35);
-        tint(i, 1 + (b - 0.5) * 0.1, 1, 1 - (b - 0.5) * 0.14);
-        const lichen = sst(0.66, 0.76, c) * sst(0.5, 0.65, a) * 0.5;
-        if (lichen > 0.01) fix(i, 0.36, 0.38, 0.27, lichen);
-        break; }
-      case SURF.grass: {
-        H[i] = 0.5 + (c - 0.5) * 0.4 + (d - 0.5) * 0.4 + (w - 0.5) * 0.2;
-        const dry = sst(0.52, 0.72, b);
-        mul(i, 0.78 + (a - 0.5) * 0.3 + (d - 0.5) * 0.3 + (w - 0.5) * 0.1);
-        tint(i, 1 + dry * 0.28, 1 + dry * 0.04, 1 - dry * 0.1);
-        break; }
-      case SURF.dirt: {
-        const st = B.v48, peb = sst(0.86, 0.9, st.id[i]) * sst(0.35, 0.1, st.d1[i]);
-        H[i] = 0.45 + (a - 0.5) * 0.3 + (c - 0.5) * 0.35 + (w - 0.5) * 0.15 + peb * 0.4;
-        mul(i, 0.85 + (a - 0.5) * 0.35 + (c - 0.5) * 0.25 + peb * 0.25);
-        if (peb > 0.5) tint(i, 0.95, 0.97, 1.05);
-        break; }
-      case SURF.sand: {
-        const rip = Math.sin((u * 0.6 + v) * Math.PI * 2 * 9 + Math.sin(u * 12.566 + a * 4) * 1.6);
-        H[i] = 0.5 + rip * 0.3 * sst(0.3, 0.6, b) + (c - 0.5) * 0.2 + (w - 0.5) * 0.25;
-        mul(i, 0.93 + (a - 0.5) * 0.14 + (w - 0.5) * 0.14);
-        R[i] = 0.92 - sst(0.9, 1.0, w) * 0.5;   // einzelne glitzernde Körner
-        break; }
-      case SURF.bark: {
-        const g = SL(B.b, x * 2, y / 6), rid = 1 - Math.abs(2 * g - 1), deep = sst(0.25, 0.0, rid);
-        H[i] = rid * 0.75 + (d - 0.5) * 0.2 - deep * 0.2;
-        mul(i, 0.62 + rid * 0.5 + (c - 0.5) * 0.2 - deep * 0.3);
-        tint(i, 1, 1 - (a - 0.5) * 0.08, 1 - (a - 0.5) * 0.2);
-        const moss = sst(0.66, 0.78, a) * 0.5; if (moss > 0.01) fix(i, 0.12, 0.16, 0.05, moss);
-        break; }
-      case SURF.leaves: case RAUSCH: { H[i] = a * 0.62 + b * 0.38; break; }
-      case SURF.cloth: {
-        const k = 84, zu = u + Math.sin(v * Math.PI * 6) * 0.0016, zv = v + Math.sin(u * Math.PI * 8) * 0.0016, wx = Math.sin(zu * Math.PI * 2 * k), wy = Math.sin(zv * Math.PI * 2 * k), over = (Math.floor(zu * k * 2 + 4) + Math.floor(zv * k * 2 + 4)) % 2;
-        H[i] = 0.5 + (over ? wx : wy) * 0.035 + (a - 0.5) * 0.6 + (w - 0.5) * 0.1;
-        mul(i, 0.86 + (over ? 0.012 : -0.012) + (a - 0.5) * 0.36 + (b - 0.5) * 0.18 + (c - 0.5) * 0.15 + (w - 0.5) * 0.12);
-        break; }
-      case SURF.gravel: {
-        const st = B.v20, st2 = B.v48, top = Math.max(0, 1 - st.d1[i] * 1.5), t2 = Math.max(0, 1 - st2.d1[i] * 1.6);
-        const big = st.id[i] > 0.35 ? 1 : 0;
-        H[i] = big ? 0.35 + Math.sqrt(top) * 0.6 : 0.2 + Math.sqrt(t2) * 0.4;
-        const idv = big ? st.id[i] : st2.id[i];
-        mul(i, (0.62 + idv * 0.6) * (0.75 + (big ? top : t2) * 0.35) + (w - 0.5) * 0.08);
-        tint(i, 1 + (idv - 0.5) * 0.14, 1, 1 - (idv - 0.5) * 0.2);
-        break; }
-      case SURF.paving: {
-        const st = B.v8, joint = sst(0.07, 0.0, st.ed[i] + (d - 0.5) * 0.03), dome = Math.max(0, 1 - st.d1[i] * 1.1);
-        H[i] = 0.25 + (1 - joint) * (0.4 + dome * 0.25) + (c - 0.5) * 0.12 + (w - 0.5) * 0.05;
-        mul(i, (0.74 + st.id[i] * 0.4) * (0.9 + (c - 0.5) * 0.3));
-        tint(i, 1 + (st.id[i] - 0.5) * 0.08, 1, 1 - (st.id[i] - 0.5) * 0.12);
-        if (joint > 0.01) { fix(i, 0.16 + w * 0.06, 0.14 + w * 0.05, 0.11, joint); R[i] = 0.85 + joint * 0.13; }
-        break; }
-      case SURF.paint: {
-        H[i] = 0.5 + (d - 0.5) * 0.25 + (w - 0.5) * 0.1;
-        const dust = sst(0.55, 0.85, a * 0.75 + SL(B.b, x * 2, y / 10) * 0.25);
-        mul(i, 0.97 + (a - 0.5) * 0.1);
-        if (dust > 0.01) fix(i, 0.30, 0.27, 0.22, dust * 0.16);
-        R[i] = 0.38 + dust * 0.4 + (c - 0.5) * 0.12;
-        const chip = sst(0.80, 0.84, c) * sst(0.62, 0.7, b);
-        if (chip > 0.01) { fix(i, 0.17, 0.08, 0.035, chip); R[i] = 0.9; H[i] -= chip * 0.4; }
-        break; }
-      case SURF.asphalt: {
-        const st = B.v48, stone = sst(0.5, 0.2, st.d1[i]) * (st.id[i] > 0.45 ? 1 : 0);
-        const cr = crack(B.a, x, y, 0.5, 0.005) * sst(0.4, 0.6, b);
-        H[i] = 0.45 + stone * 0.3 + (w - 0.5) * 0.3 + (c - 0.5) * 0.15 - cr * 0.5;
-        mul(i, 0.85 + stone * (st.id[i] - 0.4) * 0.9 + (a - 0.5) * 0.3 + (w - 0.5) * 0.12 - cr * 0.4);
-        R[i] = 0.9 - stone * 0.15;
-        break; }
-      case SURF.forest: {
-        H[i] = 0.4 + (c - 0.5) * 0.4 + (d - 0.5) * 0.3 + (w - 0.5) * 0.2;
-        mul(i, 0.75 + (a - 0.5) * 0.4 + (d - 0.5) * 0.3);
-        tint(i, 1 + (b - 0.5) * 0.25, 1, 1 - (b - 0.5) * 0.25);
-        break; }
-      case SURF.steel: {
-        const br = SL(B.d, x / 7, y * 1.0);
-        H[i] = 0.5 + (br - 0.5) * 0.6 + (w - 0.5) * 0.2;
-        mul(i, 0.92 + (a - 0.5) * 0.2 + (br - 0.5) * 0.1);
-        R[i] = 0.34 + (a - 0.5) * 0.25 + (br - 0.5) * 0.15;
-        const rust = sst(0.7, 0.8, b * 0.6 + c * 0.4); if (rust > 0.01) { fix(i, 0.19, 0.08, 0.03, rust * 0.8); R[i] = R[i] * (1 - rust) + 0.92 * rust; }
-        break; }
-      case SURF.rust: {   // Walzstahl mit Rostnarben, Laufspuren und Resten der Zunderschicht
-        const st = SL(B.b, x * 3, y / 12), pit = sst(0.62, 0.8, c) * sst(0.3, 0.6, d);
-        H[i] = 0.5 + (c - 0.5) * 0.5 + (w - 0.5) * 0.25 - pit * 0.35;
-        mul(i, 0.8 + (a - 0.5) * 0.5 + (c - 0.5) * 0.45 + (w - 0.5) * 0.12 - pit * 0.2);
-        tint(i, 1 + (b - 0.5) * 0.35, 1 - (b - 0.5) * 0.1, 1 - (b - 0.5) * 0.4);
-        const bl = sst(0.55, 0.7, st * 0.6 + a * 0.4); if (bl > 0.01) { tint(i, 1 + bl * 0.35, 1 + bl * 0.12, 1 - bl * 0.1); }
-        const zu = sst(0.36, 0.26, a * 0.7 + c * 0.3); if (zu > 0.01) { mul(i, 1 - zu * 0.22); tint(i, 1 - zu * 0.14, 1 - zu * 0.02, 1 + zu * 0.1); R[i] = 0.9 - zu * 0.08; }   // nur ein Hauch dunkler: als helle Flecken verrieten sie die Kachelung auf großen Dächern
-        break; }
-      case SURF.plastic: { H[i] = 0.5 + (w - 0.5) * 0.7 + (d - 0.5) * 0.6; mul(i, 0.97 + (a - 0.5) * 0.08); R[i] = 0.5 + (b - 0.5) * 0.16 + (w - 0.5) * 0.06; break; }
-      case SURF.anstrich: { H[i] = 0.5 + (w - 0.5) * 0.5 + (d - 0.5) * 0.8 + (c - 0.5) * 0.3; mul(i, 0.985 + (a - 0.5) * 0.05 + (d - 0.5) * 0.03); R[i] = 0.9 + (b - 0.5) * 0.08; break; }   // Wandfarbe, mit der Rolle gestrichen
-      case SURF.carpet: {   // Teppichfliesen 50 cm, Schlingenflor, Nachbarfliesen um 90° gedreht
-        const tx = Math.floor(u * 2), ty = Math.floor(v * 2), q = (tx + ty) % 2, p1 = q ? x : y, p2 = q ? y : x, e = Math.min((u * 2) % 1, 1 - (u * 2) % 1, (v * 2) % 1, 1 - (v * 2) % 1);
-        const lo = Math.abs(Math.sin(p1 * Math.PI / 4)) * (0.7 + 0.3 * Math.sin(p2 * Math.PI / 3 + p1)), fl = hash2(tx, ty);
-        H[i] = 0.35 + lo * 0.4 + (w - 0.5) * 0.35 - (e < 0.006 ? 0.3 : 0); mul(i, (0.72 + lo * 0.3 + (w - 0.5) * 0.35) * (0.93 + fl * 0.12) * (0.95 + (a - 0.5) * 0.25) * (e < 0.006 ? 0.75 : 1)); break; }
-      case SURF.ceiling: {   // Mineralfaserplatte: feine Nadelung und Löcher
-        const st = B.v48, h1 = sst(0.24, 0.12, st.d1[i]) * (st.id[i] > 0.35 ? 1 : 0), h2 = w > 0.965 ? 1 : 0;
-        H[i] = 0.6 + (c - 0.5) * 0.15 - h1 * 0.5 - h2 * 0.3; mul(i, 1 - h1 * 0.42 - h2 * 0.25 + (a - 0.5) * 0.05); break; }
-      case SURF.laminate: {   // Dekorplatte in Buche/Ahorn: ruhige, längs laufende Maserung
-        const g = SL(B.b, x * 2, y / 11), g2 = SL(B.d, x * 3, y / 7), rg = Math.sin((g * 7 + (a - 0.5) * 1.5) * 6.283) * 0.5 + 0.5;
-        H[i] = 0.5 + (w - 0.5) * 0.3; mul(i, 0.9 + rg * 0.1 + (g2 - 0.5) * 0.12); tint(i, 1, 1 - rg * 0.03, 1 - rg * 0.07); R[i] = 0.4 + (a - 0.5) * 0.12; break; }
-      case SURF.clay: {   // gebrannter Ton (einzelne Dachziegel): Brandflecken, Ausblühungen, Flechten
-        H[i] = 0.5 + (c - 0.5) * 0.35 + (d - 0.5) * 0.3 + (w - 0.5) * 0.25;
-        mul(i, 0.9 + (a - 0.5) * 0.35 + (c - 0.5) * 0.25 + (w - 0.5) * 0.08); const wh = sst(0.6, 0.75, b) * 0.25; tint(i, 1 + wh * 0.5, 1 + wh, 1 + wh * 1.2);
-        const fl = sst(0.66, 0.75, c * 0.7 + d * 0.3) * sst(0.5, 0.62, a) * 0.7; if (fl > 0.01) { fix(i, 0.30, 0.30, 0.22, fl); R[i] = 0.95; }
-        break; }
-      default: break;
-    }
-  }
-  // Striche: Halme, Nadeln, Strohfasern, Kratzer
-  if (id === SURF.grass) strokes(26000, 9, (i, v, t) => { H[i] += 0.12 * (1 - t); const k = 0.86 + v * 0.34; C[0][i] *= k * (1 + (v > 0.8 ? 0.25 : 0)); C[1][i] *= k; C[2][i] *= k * 0.92; });
-  if (id === SURF.forest) { strokes(15000, 12, (i, v) => { H[i] += 0.14; const k = 0.7 + v * 0.6; C[0][i] *= k * 1.12; C[1][i] *= k * 0.95; C[2][i] *= k * 0.7; }); strokes(260, 60, (i) => { H[i] += 0.35; C[0][i] *= 0.6; C[1][i] *= 0.55; C[2][i] *= 0.5; }); }
-  if (id === SURF.stroh) { H.fill(0.2); for (let i = 0; i < H.length; i++) { C[0][i] = C[1][i] = C[2][i] = 0.42; }   // gepresstes Stroh: viele Lagen Halme übereinander, unten dunkel, oben hell und glänzend
-    for (let e = 0; e < 5; e++) strokes(2300 - e * 260, 70, (i, v, t) => { const L = 0.25 + e * 0.15 + v * 0.06, k = (0.5 + e * 0.13) * (0.8 + v * 0.45), rand = t < 0.02 || t > 0.98 ? 0.7 : 1; for (const [d, m] of [[0, 1], [1, 0.82], [N, 0.7]]) { const j = (i + d) % H.length; H[j] = L * (d ? 0.96 : 1); C[0][j] = k * m * rand * (v > 0.85 ? 1.12 : 1); C[1][j] = k * m * rand * (v < 0.2 ? 0.88 : 0.98); C[2][j] = k * m * rand * (v < 0.2 ? 0.66 : 0.86); R[j] = 0.72 + v * 0.2; } }); }
-  if (id === SURF.adobe) strokes(2600, 10, (i, v) => { H[i] += 0.12; C[0][i] *= 1.1 + v * 0.1; C[1][i] *= 1.08 + v * 0.08; C[2][i] *= 0.98; });
-  if (id === SURF.paint || id === SURF.steel) strokes(id === SURF.paint ? 60 : 160, 70, (i, v) => { H[i] -= 0.3; C[0][i] *= 1.12; C[1][i] *= 1.12; C[2][i] *= 1.12; R[i] = Math.min(1, R[i] + 0.2); });
-  if (id === SURF.planks) for (let k = 0; k < 26; k++) { const cx = (r() * N) | 0, cy = (r() * N) | 0, rad = 3 + r() * 5; for (let dy = -9; dy <= 9; dy++) for (let dx = -9; dx <= 9; dx++) { const q = Math.hypot(dx, dy * 0.7) / rad; if (q < 1) { const i = (((cy + dy) & M) * N) + ((cx + dx) & M); C[0][i] *= 0.45 + q * 0.5; C[1][i] *= 0.4 + q * 0.55; C[2][i] *= 0.36 + q * 0.6; H[i] -= (1 - q) * 0.12; } } }
-  return { H, R, C, K };
-}
-
-let IMGS = null;
-/** Foto-Texturen laden (asynchron, vor dem ersten Kartenaufbau abwarten) */
-export function preloadSurfaceImages(base = 'assets/textures/') {
-  if (IMGS) return IMGS.promise;
-  const imgs = {}, jobs = [];
-  const load = (id, name, suf) => new Promise((res) => { const im = new Image(); im.onload = () => { (imgs[id] = imgs[id] || {})[suf] = im; res(); }; im.onerror = () => res(); im.src = base + name + '_' + suf + '.jpg'; });
-  for (const [id, name] of Object.entries(PHOTO)) for (const suf of ['diff', 'nor', 'rough', ...(+id === SURF.paint ? ['mask'] : [])]) jobs.push(load(+id, name, suf));
-  IMGS = { imgs, promise: Promise.all(jobs) };
-  return IMGS.promise;
-}
-
-let TEX = null;
 /** Tabellen je Lage für den Shader: stA Mittelfarbe + ihr Anteil, stB 1/Kachelmaß, Maske im vierten Kanal (0/1), Metall, Relieftiefe in m, stR Rauheit = x + y·Helligkeit + z·Höhe + w·Farbstich */
 const ST = { a: MEAN.map((_, i) => new THREE.Vector4(1, 1, 1, ABS[i])), b: SIZE.map((g, i) => new THREE.Vector4(1 / g, 0, METAL[i], DEPTH[i])), r: ROUGH.map((g) => new THREE.Vector4(g, 0, 0, 0)) };
-/** kleinste Quadrate: y ≈ k0 + k1·a + k2·b + k3·c */
-function ausgleich(n, zeile) {
-  const M = Array.from({ length: 4 }, () => [0, 0, 0, 0, 0]); for (let i = 0; i < n; i++) { const [a, b, c, y] = zeile(i), v = [1, a, b, c]; for (let p = 0; p < 4; p++) { for (let q = 0; q < 4; q++) M[p][q] += v[p] * v[q]; M[p][4] += v[p] * y; } }
-  for (let p = 0; p < 4; p++) M[p][p] += n * (p ? 3e-4 : 1e-9); for (let p = 0; p < 4; p++) { const d = M[p][p] || 1; for (let q = p; q < 5; q++) M[p][q] /= d; for (let e = 0; e < 4; e++) if (e !== p) { const f = M[e][p]; for (let q = p; q < 5; q++) M[e][q] -= f * M[p][q]; } } return M.map((z) => z[4]);
-}
 const G_FARBE = KOPF + `uniform sampler2D uD, uM; uniform float uSatt; layout( location = 0 ) out vec4 aus;
 void main() { vec3 c = textureLod( uD, gl_FragCoord.xy / 1024.0, 0.0 ).rgb; if ( uSatt < 0.999 ) { vec3 q = pow( max( c, vec3( 0.0 ) ), vec3( 1.0 / 2.2 ) ); q = mix( vec3( dot( q, vec3( 0.3, 0.59, 0.11 ) ) ), q, uSatt ); c = pow( max( q, vec3( 0.0 ) ), vec3( 2.2 ) ); } aus = vec4( c, textureLod( uM, gl_FragCoord.xy / 1024.0, 0.0 ).r ); }`;
 const G_NORMAL = KOPF + `uniform sampler2D uN; uniform float uK; layout( location = 0 ) out vec4 aus; void main() { vec3 n = textureLod( uN, gl_FragCoord.xy / 1024.0, 0.0 ).xyz * 2.0 - 1.0; n.xy *= uK; aus = vec4( clamp( n.xy, -1.0, 1.0 ) * 0.5 + 0.5, 0.0, 1.0 ); }`;
@@ -317,36 +34,56 @@ const G_RELIEF = KOPF + `uniform sampler2D uH; uniform float uK; layout( locatio
 /* Höhe: sehr breite Wellen heraus (sie verschöben sonst ganze Flächen), Quadrat für die Streuung */
 const G_HOEHE = KOPF + `uniform highp sampler2D uH; uniform float uWeg; layout( location = 0 ) out vec4 aus; void main() { float h = texelFetch( uH, ivec2( gl_FragCoord.xy ), 0 ).r; aus = vec4( h, h * h, 0.0, 1.0 ); }`;
 const G_FLACH = KOPF + `uniform sampler2D uH; layout( location = 0 ) out vec4 aus; void main() { vec2 p = gl_FragCoord.xy / 1024.0, e = vec2( 1.0 / 32.0, 0.0 ); float b = 0.0; for ( int j = -1; j <= 1; j ++ ) for ( int i = -1; i <= 1; i ++ ) b += textureLod( uH, p + vec2( i, j ) * e.x, 5.0 ).r / 9.0; float h = textureLod( uH, p, 0.0 ).r - 0.8 * b; aus = vec4( h, h * h, 0.0, 1.0 ); }`;
-const G_LAGE = KOPF + `uniform sampler2D uD, uH, uM; uniform int uStufe; uniform vec3 uMittel; uniform vec2 uHm; uniform float uArt; layout( location = 0 ) out vec4 aus;
-void main() { ivec2 p = ivec2( gl_FragCoord.xy ); vec3 c = texelFetch( uD, p, uStufe ).rgb / uMittel; float h = clamp( 0.5 + ( texelFetch( uH, p, uStufe ).r - uHm.x ) * uHm.y, 0.0, 1.0 ); if ( uArt > 1.5 ) { aus = vec4( texelFetch( uH, p, uStufe ).r ); return; } aus = vec4( sqrt( clamp( c * 0.25, 0.0, 1.0 ) ), uArt > 0.5 ? texelFetch( uD, p, uStufe ).a : h ); }`;
+const G_LAGE = KOPF + `uniform sampler2D uD, uH; uniform int uStufe; uniform float uArt, uEcht; layout( location = 0 ) out vec4 aus;
+void main() {   // uArt 0: Höhe, 1: Maske, 2: reines Rauschen; uEcht: Farbe auf den Mittelwert des Fotos beziehen (kleinste Stufe)
+  ivec2 p = ivec2( gl_FragCoord.xy ); float h = texelFetch( uH, p, uStufe ).r; if ( uArt > 1.5 ) { aus = vec4( h ); return; }
+  vec2 e = textureLod( uH, vec2( 0.5 ), 20.0 ).rg; vec4 f = texelFetch( uD, p, uStufe ); vec3 c = uEcht > 0.5 ? f.rgb / textureLod( uD, vec2( 0.5 ), 20.0 ).rgb : f.rgb;
+  aus = vec4( sqrt( clamp( c * 0.25, 0.0, 1.0 ) ), uArt > 0.5 ? f.a : clamp( 0.5 + ( h - e.x ) / ( 6.0 * sqrt( max( 1e-10, e.y - e.x * e.x ) ) ), 0.0, 1.0 ) ); }`;
+const G_MITTE = KOPF + 'uniform sampler2D uD, uH; layout( location = 0 ) out vec4 aus; void main() { aus = gl_FragCoord.x < 1.0 ? textureLod( uD, vec2( 0.5 ), 20.0 ) : textureLod( uH, vec2( 0.5 ), 20.0 ); }';
+const G_KLEIN = KOPF + 'uniform sampler2D uL, uR; layout( location = 0 ) out vec4 aus; void main() { vec4 l = textureLod( uL, gl_FragCoord.xy / 128.0, 3.0 ); aus = vec4( l.r, l.g, l.b, textureLod( uR, gl_FragCoord.xy / 128.0, 3.0 ).r ); }';
+const G_HOCH = KOPF + 'uniform sampler2D uL; layout( location = 0 ) out vec4 aus; void main() { aus = vec4( textureLod( uL, gl_FragCoord.xy / 128.0, 3.0 ).a ); }';
 const G_GROSS = KOPF + `uniform sampler2D uD; layout( location = 0 ) out vec4 aus; void main() { aus = textureLod( uD, gl_FragCoord.xy / 1024.0, 0.0 ); }`;
 
-/** Textur-Stapel erzeugen (einmalig). hi = 1024er-Auflösung (sonst 512) */
-export function surfaceTextures(hi = true) {
-  if (TEX) return TEX;
-  const imgs = IMGS ? IMGS.imgs : {}, foto = (id) => imgs[id] && imgs[id].diff && imgs[id].nor && imgs[id].rough, NA = hi ? 1024 : 512, ab = hi ? 0 : 1, W = new Texturwerk(G.renderer).auf(), B = 1024;
-  const SA = W.stapel('farbe', NA, NA, LAYERS, { gewicht: [1, 1, 1, 0.8] }), SB = W.stapel('normale', NA, NA, LAYERS);
-  for (let id = 0; id < LAYERS; id++) {
-    const farbe = W.leer(B, B, 'RGBA16F', 0), nor = W.leer(B, B, 'RGBA16F', 0), roh = W.leer(B, B, 'RGBA16F', 0), lage = W.leer(B, B, 'RGBA16F', 0), alt = [farbe, nor, roh, lage]; let maske = 0, tief = DEPTH[id], rau = null, m = [1, 1, 1];
-    if (foto(id)) {
-      const d = W.bild(imgs[id].diff, { srgb: true }), n = W.bild(imgs[id].nor), g = W.bild(imgs[id].rough), steig = W.leer(B, B, 'RGBA16F', 0), eins = W.leer(1, 1, 'RGBA32F'); alt.push(d, n, g, steig, eins); const mk = imgs[id].mask ? W.bild(imgs[id].mask) : null; if (mk) { alt.push(mk); maske = 1; }   // lack_mask: Abplatzer (je höher, desto früher sichtbar)
-      W.mips(W.rechne('farbe', G_FARBE, farbe, { uD: d, uM: mk ?? g, uSatt: SATT[id] ?? 1 })); W.mips(W.rechne('normal', G_NORMAL, nor, { uN: n, uK: NORM_K[id] })); W.mips(W.rechne('steig', G_STEIG, steig, { uN: nor }));
-      m = [...W.lies(W.rechne('mitte', KOPF + 'uniform sampler2D uD; layout( location = 0 ) out vec4 aus; void main() { aus = textureLod( uD, vec2( 0.5 ), 20.0 ); }', eins, { uD: farbe })).slice(0, 3)]; if (mk) m = [1, 1, 1]; MEAN[id] = m;
-      const h = W.hoehe(steig), hh = W.leer(B, B, 'RGBA16F', 0); alt.push(h, hh); W.mips(W.rechne('hoehe', G_HOEHE, hh, { uH: h })); W.mips(W.rechne('flach', G_FLACH, roh, { uH: hh })); tief = SIZE[id] / B; rau = g;
-    } else {
-      const t = tile(id), n = N * N, a = new Float32Array(n * 4), b = new Float32Array(n * 4); let k = 0; for (let i = 0; i < n; i++) { a[i * 4] = t.C[0][i]; a[i * 4 + 1] = t.C[1][i]; a[i * 4 + 2] = t.C[2][i]; a[i * 4 + 3] = t.K[i]; b[i * 4] = t.H[i]; b[i * 4 + 1] = t.H[i] ** 2; b[i * 4 + 2] = t.R[i]; if (t.K[i] > k) k = t.K[i]; } maske = id === RAUSCH ? 2 : k > 0.02 ? 1 : 0;
-      const ta = W.zahlen(a, N, N), tb = W.zahlen(b, N, N); alt.push(ta, tb); W.mips(W.rechne('gross', G_GROSS, farbe, { uD: ta })); W.mips(W.rechne('gross', G_GROSS, roh, { uD: tb })); W.mips(W.rechne('relief', G_RELIEF, nor, { uH: tb, uK: DEPTH[id] / (SIZE[id] / N) * 0.5 }));
-      if (id !== RAUSCH) { const l = (i) => (t.C[0][i] + t.C[1][i] + t.C[2][i]) / 3; const hm = mittel(t.H), hs = streu(t.H, hm); const q = ausgleich(n >> 2, (j) => { const i = j * 4 + (j & 3); return [l(i), maske ? t.K[i] : Math.min(1, Math.max(0, 0.5 + (t.H[i] - hm) / (6 * hs))), t.C[0][i] - t.C[2][i], t.R[i]]; }); ST.r[id].set(...q); }
-    }
-    const e = W.lies(roh, 10), hs = Math.sqrt(Math.max(1e-10, e[1] - e[0] * e[0])); ST.b[id].set(1 / SIZE[id], maske === 1 ? 1 : 0, METAL[id], maske ? 0 : tief * 6 * hs); ST.a[id].set(...m, ABS[id]);
-    for (let l = 0; l < 11; l++) W.rechne('lage', G_LAGE, lage, { uD: farbe, uH: roh, uStufe: l, uMittel: m, uHm: [e[0], 1 / (6 * hs)], uArt: maske }, l);
-    if (rau) { const a = W.lies(lage, 3), z = W.leer(128, 128, 'RGBA16F'), g = W.lies(W.rechne('klein', KOPF + 'uniform sampler2D uD; layout( location = 0 ) out vec4 aus; void main() { aus = textureLod( uD, gl_FragCoord.xy / 128.0, 3.0 ); }', z, { uD: rau })); alt.push(z); const q = (v) => 4 * v * v; ST.r[id].set(...ausgleich(128 * 128, (i) => { const r = q(a[i * 4]), gr = q(a[i * 4 + 1]), b = q(a[i * 4 + 2]); return [(r + gr + b) / 3, a[i * 4 + 3], r - b, g[i * 4]]; })); }
-    W.fuelle(SA, id, lage, ab); W.fuelle(SB, id, nor, ab); W.loesche(...alt);
-  }
-  const an = [2, 4, 8, 8][G.settings.quality] ?? 8; TEX = { a: W.fertig(SA, { aniso: an }), b: W.fertig(SB, { aniso: an }) }; W.zu(); W.ende(); BANK = null;
-  return TEX;
+let FADEN = null, nr = 0; const FRAGE = new Map();
+/** berechnete Kachel aus dem Hintergrundfaden holen (geht der nicht, rechnet der Hauptfaden) */
+function kachel(id) {
+  if (FADEN === null) try { FADEN = new Worker(new URL('./kachelwerk.js', import.meta.url), { type: 'module' }); FADEN.onmessage = (e) => { const [n, k] = e.data; FRAGE.get(n)[1](k); FRAGE.delete(n); }; FADEN.onerror = () => { FADEN = false; for (const [i, ok] of FRAGE.values()) ok(kachel(i)); FRAGE.clear(); }; } catch { FADEN = false; }
+  if (!FADEN) return import('./kacheln.js').then((m) => m.kachel(id)); return new Promise((ok) => { FRAGE.set(++nr, [id, ok]); FADEN.postMessage([nr, id]); });
 }
-const mittel = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s / a.length; }, streu = (a, m) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - m) ** 2; return Math.sqrt(Math.max(1e-10, s / a.length)); };
+const FOTO_ARTEN = ['diff', 'nor', 'rough', 'mask'], fotos = (id) => Promise.all(FOTO_ARTEN.map((a) => (a !== 'mask' || +id === SURF.paint ? bild(`textures/${PHOTO[id]}_${a}.jpg`) : null))).then((L) => (L[0] && L[1] && L[2] ? L : kachel(SURF.anstrich)));   // lack_mask: Abplatzer (je höher, desto früher sichtbar)
+const texA = { value: null }, texB = { value: null }; let LAUF = null;
+/** Textur-Stapel füllen, eine Lage nach der anderen; die Materialien dürfen schon vorher entstehen. hi = 1024er-Auflösung (sonst 512). Läuft im Menü nebenher, ein Gefecht wartet auf das Ergebnis */
+export function ladeFlaechen(hi) {
+  if (LAUF && LAUF.hi === hi) return LAUF.fertig; const L = LAUF = { hi, n: 0 }, alt = [texA.value, texB.value], W = werk(G.renderer).auf(), NA = hi ? 1024 : 512, an = [2, 4, 8, 8][G.settings.quality] ?? 8;
+  const SA = W.stapel('farbe', NA, NA, LAYERS, { gewicht: [1, 1, 1, 0.8] }), SB = W.stapel('normale', NA, NA, LAYERS); texA.value = W.fertig(SA, { aniso: an }); texB.value = W.fertig(SB, { aniso: an }); W.zu(); for (const t of alt) if (t) t.dispose();
+  return (L.fertig = (async () => {
+    const alle = [...Array(LAYERS).keys()], P = alle.filter((i) => PHOTO[i]), K = alle.filter((i) => !PHOTO[i]), ids = [], vorrat = new Map(), T = [], hole = (i) => { const id = ids[i]; if (id !== undefined && !vorrat.has(id)) vorrat.set(id, PHOTO[id] ? fotos(id) : kachel(id)); return vorrat.get(id); };
+    while (P.length || K.length) ids.push(...P.splice(0, 2), ...K.splice(0, 1));   // zwei Fotos, eine berechnete: Bildentpacker und Hintergrundfaden arbeiten gleichzeitig
+    for (let i = 0; i < LAYERS; i++) { for (let k = 0; k < 5; k++) hole(i + k); const q = await hole(i); await luft(); if (LAUF !== L) return; T.push(lage(W, SA, SB, ids[i], q, hi ? 0 : 1)); vorrat.delete(ids[i]); L.n = i + 1; }
+    await Promise.all(T); W.auf(); if (SA.B) W.loesche(SA.B, SB.B); W.zu(); W.leeren(); if (FADEN) { FADEN.terminate(); FADEN = null; }
+  })());
+}
+/** Eine Lage rechnen und packen; danach die Werte für die Tabellen zurücklesen, sobald die Grafikkarte so weit ist */
+function lage(W, SA, SB, id, q, ab) {
+  W.auf(); const B = 1024, voll = () => W.leer(B, B, 'RGBA16F', 0), farbe = voll(), nor = voll(), roh = voll(), ziel = voll(), alt = [farbe, nor, roh, ziel], F = Array.isArray(q) ? q : null; let maske = 0, tief = SIZE[id] / B, echt = 1, liesRau = null;
+  if (F) {
+    const [d, n, g, mk] = F.map((b, i) => b && W.bild(b, { srgb: i === 0 })), steig = voll(), hh = voll(); alt.push(d, n, g, steig, hh); if (mk) { alt.push(mk); maske = 1; echt = 0; } for (const b of F) if (b) b.close();
+    W.mips(W.rechne('farbe', G_FARBE, farbe, { uD: d, uM: mk ?? g, uSatt: SATT[id] ?? 1 })); W.mips(W.rechne('normal', G_NORMAL, nor, { uN: n, uK: NORM_K[id] })); W.mips(W.rechne('steig', G_STEIG, steig, { uN: nor }));
+    const h = W.hoehe(steig); alt.push(h); W.mips(W.rechne('hoehe', G_HOEHE, hh, { uH: h })); W.mips(W.rechne('flach', G_FLACH, roh, { uH: hh })); liesRau = g;
+  } else {
+    const a = W.zahlen(q.a, q.n, q.n), b = W.zahlen(q.b, q.n, q.n); alt.push(a, b); maske = q.maske; echt = 0; tief = DEPTH[id];
+    W.mips(W.rechne('gross', G_GROSS, farbe, { uD: a })); W.mips(W.rechne('gross', G_GROSS, roh, { uD: b })); W.mips(W.rechne('relief', G_RELIEF, nor, { uH: b, uK: DEPTH[id] / (SIZE[id] / q.n) * 0.5 })); if (q.rau) ST.r[id].set(...q.rau);
+  }
+  for (let l = 0; l < 11; l++) W.rechne('lage', G_LAGE, ziel, { uD: farbe, uH: roh, uStufe: l, uArt: maske, uEcht: echt }, l);
+  W.fuelle(SA, ziel, id, { ab }); W.fuelle(SB, nor, id, { ab });
+  const z = W.leer(2, 1, 'RGBA32F'), T = [W.hol(W.rechne('mitte', G_MITTE, z, { uD: farbe, uH: roh }))]; alt.push(z);
+  if (liesRau) { const k = W.leer(128, 128, 'RGBA16F'), a = W.leer(128, 128, 'RGBA16F'); alt.push(k, a); T.push(W.hol(W.rechne('klein', G_KLEIN, k, { uL: ziel, uR: liesRau })), W.hol(W.rechne('hoch', G_HOCH, a, { uL: ziel }))); }
+  W.loesche(...alt); W.zu();
+  return Promise.all(T).then(([e, k, a]) => {
+    const m = echt ? [e[0], e[1], e[2]] : [1, 1, 1], hs = Math.sqrt(Math.max(1e-10, e[5] - e[4] * e[4])); MEAN[id] = m; ST.a[id].set(...m, ABS[id]); ST.b[id].set(1 / SIZE[id], maske === 1 ? 1 : 0, METAL[id], maske ? 0 : tief * 6 * hs);
+    if (k) ST.r[id].set(...ausgleich(128 * 128, (i) => { const r = 4 * k[i * 4] ** 2, g = 4 * k[i * 4 + 1] ** 2, b = 4 * k[i * 4 + 2] ** 2; return [(r + g + b) / 3, a[i * 4], r - b, k[i * 4 + 3]]; }));
+  });
+}
 
 /** Geländehöhe als Textur: Wände, Kisten und Mauern wissen damit, wie hoch sie über dem Boden sind (Schmutz am Sockel) */
 const GROUND = { tex: { value: null }, half: { value: 100 } };
@@ -429,11 +166,11 @@ void surfTri(float t, vec3 w, vec3 n, vec3 blick, vec3 sonne, float nah, vec2 ve
  *  'prop' = Oberfläche und Färbbarkeit je Eckpunkt (surf, tint), Drehung und Farbe je Stück (BatchedMesh, world/requisiten.js),
  *  'const<n>' = feste Oberfläche n (z. B. Baumrinde), 'terrain' = aus Vertexfarbe und Hangneigung abgeleitet (Gras, Erde, Sand, Fels) */
 export function applySurface(material, mode = 'attr') {
-  const tex = surfaceTextures(G.settings.quality >= 2), Q = G.settings.quality ?? 2, tiefe = Q >= 2 && mode !== 'liegend';   // Relief mit echter Tiefe ab Stufe 2
+  ladeFlaechen(G.settings.quality >= 2); const Q = G.settings.quality ?? 2, tiefe = Q >= 2 && mode !== 'liegend';   // Relief mit echter Tiefe ab Stufe 2
   if (tiefe) material.defines = { ...(material.defines || {}), MIKRO: 1 };
   const platten = mode === 'prop' || mode === 'attr'; if (platten) material.defines = { ...(material.defines || {}), DURCHSCHEIN: 1 };   // kann Lichtplatten enthalten (SURF.licht)
   material.onBeforeCompile = (sh) => {
-    sh.uniforms.uWetter = WETTER; sh.uniforms.bodenTex = bodenTex; sh.uniforms.strTex = strassenTex; sh.uniforms.uMoos = MOOS; sh.uniforms.gndTex = GROUND.tex; sh.uniforms.gndHalf = GROUND.half; sh.uniforms.surfA = { value: tex.a }; sh.uniforms.surfB = { value: tex.b }; sh.uniforms.stA = { value: ST.a }; sh.uniforms.stB = { value: ST.b }; sh.uniforms.stR = { value: ST.r }; if (platten) { druckbild([2, 4, 8, 8][Q] ?? 8); sh.uniforms.druckTex = DRUCK; }
+    sh.uniforms.uWetter = WETTER; sh.uniforms.bodenTex = bodenTex; sh.uniforms.strTex = strassenTex; sh.uniforms.uMoos = MOOS; sh.uniforms.gndTex = GROUND.tex; sh.uniforms.gndHalf = GROUND.half; sh.uniforms.surfA = texA; sh.uniforms.surfB = texB; sh.uniforms.stA = { value: ST.a }; sh.uniforms.stB = { value: ST.b }; sh.uniforms.stR = { value: ST.r }; if (platten) { druckbild([2, 4, 8, 8][Q] ?? 8); sh.uniforms.druckTex = DRUCK; }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
 ${mode === 'attr' ? 'attribute float surf; attribute float surfYaw;' : mode === 'liegend' ? 'attribute float surf;' : mode === 'prop' ? 'attribute float surf; attribute float tint;' : mode === 'inst' ? 'attribute float isurf;' : mode === 'terrain' ? 'attribute vec2 relief;' : ''}
@@ -452,10 +189,10 @@ varying float vSurf; varying vec3 vWPos; varying vec3 vWNrm; varying vec2 vSurfR
   ${mode === 'attr' ? 'vSurf = surf; vSurfRot = vec2(cos(surfYaw), sin(surfYaw));' : mode === 'prop' ? 'vSurf = surf;' : mode === 'liegend' ? 'vSurf = surf; vWPos = transformed; vWNrm = objectNormal;' : mode === 'inst' ? 'vSurf = isurf;' : mode === 'terrain' ? 'vSurf = relief.x; vSurfRot = vec2(relief.y, 0.0);' : mode.startsWith('const') ? `vSurf = ${(+mode.slice(5)).toFixed(1)};` : 'vSurf = 0.0;'} }`);
     if (mode === 'prop') sh.vertexShader = sh.vertexShader.replace('#include <color_vertex>', `vColor = color;
 #ifdef USE_BATCHING_COLOR
-  vStueck = getBatchingColor(getIndirectIndex(gl_DrawID)); if (surf < 33.5) vColor *= mix(vec3(1.0), vStueck, clamp(tint, 0.0, 1.0));   // Farbe des Stücks nur auf färbbaren Teilen
+  vStueck = getBatchingColor(stueckNr()); if (surf < 33.5) vColor *= mix(vec3(1.0), vStueck, clamp(tint, 0.0, 1.0));   // Farbe des Stücks nur auf färbbaren Teilen
 #endif
 #ifdef USE_BATCHING
-  if (surf > 33.5) { vec3 bo = getBatchingMatrix(getIndirectIndex(gl_DrawID))[3].xyz; vColor.z += fract(sin(dot(floor(bo * 8.0 + 0.5), vec3(12.9898, 39.346, 78.233))) * 43758.5453) * 0.98; }   // bedruckt: Ort und Kennzahl statt Farbe, Nachkommastellen = Zufallszahl des Stücks
+  if (surf > 33.5) { vec3 bo = getBatchingMatrix(stueckNr())[3].xyz; vColor.z += fract(sin(dot(floor(bo * 8.0 + 0.5), vec3(12.9898, 39.346, 78.233))) * 43758.5453) * 0.98; }   // bedruckt: Ort und Kennzahl statt Farbe, Nachkommastellen = Zufallszahl des Stücks
 #endif`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${mode === 'liegend' ? 'uniform mat4 modelMatrix;\n' : ''}${mode === 'prop' ? 'varying vec3 vStueck;   // nicht flat: ANGLE/Metal baut dafür je Zeichenaufruf die Punktliste um und stürzt ab\n' : ''}${platten ? DRUCK_GLSL : ''}`)
@@ -615,10 +352,9 @@ if (sDurch.g > 0.0) {   // Licht von der anderen Seite: Sonne, wo sie hinscheint
 }
 #endif`);
   };
-  material.customProgramCacheKey = () => 'surf32-' + mode;
+  material.customProgramCacheKey = () => 'surf33-' + mode;
   material.needsUpdate = true;
   return material;
 }
 
 /** Abwärtskompatibel: alter Name des Atlas (wird nirgends mehr als 2D-Textur gebraucht) */
-export function surfaceAtlas() { return surfaceTextures(G.settings.quality >= 2).a; }

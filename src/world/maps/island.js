@@ -371,7 +371,7 @@ export function buildIsland(seed = 91) {
     bounds: { minX: -H + 26, maxX: H - 26, minZ: -H + 26, maxZ: H - 26 },
     zoneR: 385, zoneTime: 1.9, big: true,
     conceal: (x, z) => smoothstep(0.02, 0.2, noise.fbm(x / 140 + 11, z / 140 + 3, 3)) * (Math.hypot(x - 120, z - 30) < 96 ? 0.1 : 1),   // 0 = offen, 1 = dichter Wald
-    env: { sky: 0x7fb4e6, sicht: 7000, sonne: 33, horizon: 0xd9e8f2, fog: 0xc4d6e4, fogNear: 70, fogFar: 470, sun: 0xfff1da, sunI: 2.5, hemiSky: 0xcfe3ff, hemiGround: 0x625f48, hemiI: 1.15, sunDir: [0.565, 0.698, 0.439], skyImg: 'sunflowers', skyU: 0.6016, mountains: 6, mountainH: 0.4, mountainD: 1.3 },
+    env: { sky: 0x7fb4e6, sicht: 7000, sonne: 33, horizon: 0xd9e8f2, fog: 0xc4d6e4, fogNear: 70, fogFar: 470, sun: 0xfff1da, sunI: 2.5, hemiSky: 0xcfe3ff, hemiGround: 0x625f48, hemiI: 1.15, sunDir: [0.565, 0.698, 0.439], mountains: 6, mountainH: 0.4, mountainD: 1.3 },
     wind: { x: rng.range(-5, 5), z: rng.range(-4, 4) },
   };
 }

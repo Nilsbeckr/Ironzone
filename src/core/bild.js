@@ -26,8 +26,12 @@ export class Schritt {
     this.q = new THREE.Mesh(DREI, this.m); this.q.frustumCulled = false;
   }
   rechne(r, ziel) { r.setRenderTarget(ziel); r.render(this.q, KAM); }
+  vorab(r, leinwand = false) { vorab(r, this.q, KAM, leinwand); return this; }
   weg() { this.m.dispose(); }
 }
+let VORAB = null;
+/** Shader schon anstoßen, bevor sie gebraucht werden: Der Treiber übersetzt sie nebenher und mehrere gleichzeitig, während der Prozessor weiterbaut. leinwand: wird direkt auf den Bildschirm gezeichnet (andere Farbraum-Fassung) */
+export function vorab(r, ding, cam, leinwand = false) { const alt = r.getRenderTarget(); r.setRenderTarget(leinwand ? null : VORAB || (VORAB = ziel(1, 1))); r.compile(ding, cam); r.setRenderTarget(alt); r.getContext().flush(); }
 const ziel = (w, h, o = {}) => new THREE.WebGLRenderTarget(Math.max(1, w | 0), Math.max(1, h | 0), { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false, ...o });
 
 // Entfernung in m. Hinter der Ego-Waffe steht mit Minuszeichen, wie weit die verdeckte Fläche dort vermutlich weg ist (nächster freier Nachbar):
@@ -249,6 +253,7 @@ export class Bild {
     this.umg = new Schritt(UMGEBUNG, { uT: T(), uSchritt: Z(1), uErst: Z(1) }); this.grade = { material: this.dev.m };
     this.hell = [ziel(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), ziel(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })];
     this.setSize(innerWidth, innerHeight); this.schnitt = true;
+    for (const s of [this.tiefPass, this.aoPass, this.aoGlatt, this.zeit, this.klein, this.gross, this.messen, this.umg, this.dev]) if (s) s.vorab(this.r, s === this.dev);
   }
 
   setSize(w, h) {
@@ -271,7 +276,7 @@ export class Bild {
   setEffects(hurt, supp, flash) { if (!this.an) return; const u = this.dev.u; u.uHurt.value = hurt; u.uSupp.value = supp; u.uFlash.value = flash; }
 
   /** gemessene mittlere Helligkeit (log2), für die Prüfwerkzeuge */
-  messwert() { const b = new Uint16Array(4); this.r.readRenderTargetPixels(this.hell[1], 0, 0, 1, 1, b); return THREE.DataUtils.fromHalfFloat(b[0]); }
+  messwert() { if (!this.hell) return NaN; const b = new Uint16Array(4); this.r.readRenderTargetPixels(this.hell[1], 0, 0, 1, 1, b); return THREE.DataUtils.fromHalfFloat(b[0]); }
   /** Bewegungstabelle: wo die nächsten Figuren jetzt sind und wo sie im vorigen Bild waren (L: { pos, yaw, r }) */
   _bewegung(L, cam) {
     const c = cam.position, d = (s) => (s.pos.x - c.x) ** 2 + (s.pos.y - c.y) ** 2 + (s.pos.z - c.z) ** 2, A = L.length > 24 ? L.slice().sort((a, b) => d(a) - d(b)).slice(0, 24) : L, neu = new Map(); let n = 0;

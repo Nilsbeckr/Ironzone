@@ -138,7 +138,7 @@ export function buildHerbsttal(seed = 211) {
     id: 'herbsttal', name: 'Herbsttal', herbst: true, size, points: L.orte, cover: b.coverSpots, builder: b, wege: L.wege(), viewDist: 175, waterLevel: 0, seen: [{ y: SEE, form: umriss }], bruecken: [BR, HB, ...D.P.slice(0, -1).map((p, i) => { const q = D.P[i + 1]; return { x: (p[0] + q[0]) / 2, z: (p[1] + q[1]) / 2, yaw: Math.atan2(-(q[1] - p[1]), q[0] - p[0]), L: Math.hypot(q[0] - p[0], q[1] - p[1]) + 0.4, W: 5.4, y: SEE + 2.2 }; })],
     bounds: { minX: -H + 20, maxX: H - 20, minZ: -H + 20, maxZ: H - 20 }, zoneR: 392, zoneTime: 1.9, big: true, umland: { baeume: 620, hoch: 24, arten: ['oak', 'oak', 'pine'], toene: (x, z) => ton(x, z) },
     conceal: (x, z) => smoothstep(0.02, 0.24, wald(x, z)) * (Math.hypot(x + 78, z - 32) < 96 ? 0.1 : 1),
-    env: { sky: 0x86a8cc, sicht: 3200, sonne: 27, horizon: 0xe6dcc8, fog: 0xd2cdbf, fogNear: 60, fogFar: 470, sun: 0xffdfb0, sunI: 2.7, hemiSky: 0xcfdcf0, hemiGround: 0x6a5838, hemiI: 1.1, sunDir: [0.576, 0.741, 0.346], skyImg: 'kloofendal_48d_partly_cloudy', skyU: 0.5938, mountains: 6, mountainH: 0.5, mountainD: 1.3, nass: 0.35 },
+    env: { sky: 0x86a8cc, sicht: 3200, sonne: 27, horizon: 0xe6dcc8, fog: 0xd2cdbf, fogNear: 60, fogFar: 470, sun: 0xffdfb0, sunI: 2.7, hemiSky: 0xcfdcf0, hemiGround: 0x6a5838, hemiI: 1.1, sunDir: [0.576, 0.741, 0.346], mountains: 6, mountainH: 0.5, mountainD: 1.3, nass: 0.35 },
     wind: { x: rng.range(-5, 5), z: rng.range(-4, 4) },
   };
 }

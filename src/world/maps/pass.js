@@ -119,7 +119,7 @@ export function buildPass(seed = 41) {
   return {
     id: 'pass', name: 'Gebirgspass', size, points, bases, cover: b.coverSpots, builder: b, wege: roads.map((p) => ({ p, w: 3.2 })), viewDist: 180,
     bounds: { minX: -H + 4, maxX: H - 4, minZ: -H + 4, maxZ: H - 4 },
-    env: { sky: 0x86b4e2, sicht: 6500, sonne: 34, horizon: 0xdce8f2, fog: 0xc6d4de, fogNear: 70, fogFar: 360, sun: 0xfff4e4, sunI: 2.6, hemiSky: 0xd2e4f6, hemiGround: 0x605e4a, hemiI: 1.15, sunDir: [0.42, 0.78, 0.46], skyImg: 'kloofendal_48d_partly_cloudy', skyU: 0.5938 },
+    env: { sky: 0x86b4e2, sicht: 6500, sonne: 34, horizon: 0xdce8f2, fog: 0xc6d4de, fogNear: 70, fogFar: 360, sun: 0xfff4e4, sunI: 2.6, hemiSky: 0xd2e4f6, hemiGround: 0x605e4a, hemiI: 1.15, sunDir: [0.42, 0.78, 0.46] },
     wind: { x: rng.range(-6, 6), z: rng.range(-4, 4) },
   };
 }

@@ -74,7 +74,7 @@ export class Dunst {
     this.strahl = new Schritt(STRAHL(q > 2 ? 16 : 12), { uTief: U(null), uAlt: U(null), uAltZ: U(null), uGiPool: U(leer), uGiIdx: U(leer3), uSch: U(TEIL.uSch), uSchR: U(TEIL.uSchR), uSchK: U(TEIL.uSchK), uGi: U(TEIL.uGi), uGiH: U(TEIL.uGiH), uStaub: V(4), uZuWelt: U(new THREE.Matrix4()), uZurueck: U(null), uP: U(null),
       uSonne: V(3), uLicht: V(3), uHimmel: V(3), uNr: U(0), uNeu: U(1), uMitSonne: U(0), uGiAn: U(0) });
     const u = this.strahl.u; this.glatt = new Schritt(GLATT, { uT: U(null), uZ: U(null), uStaub: u.uStaub, uZuWelt: u.uZuWelt, uP: U(null), uLO: V(3), uLR: V(3), uLF: V(3), uLC: U(0) }); u.uStaub.value.set(staub[0], staub[1], boden, innen ? 1 : 0); u.uSonne.value.copy(atmo.sunDir); u.uLicht.value.set(atmo.sunCol.r, atmo.sunCol.g, atmo.sunCol.b); u.uHimmel.value.set(atmo.fogCol.r, atmo.fogCol.g, atmo.fogCol.b); if (innen) u.uHimmel.value.multiplyScalar(0.05);
-    if (I && I.sIdx) this._gi();
+    if (I && I.sIdx) this._gi(); this.strahl.vorab(this.r); this.glatt.vorab(this.r);
   }
   _gi() { const u = this.strahl.u, I = this.indirekt, an = I.an && I.pool && I.stufen[1].gilt; u.uGiAn.value = an ? 1 : 0; u.uGiIdx.value = an ? I.sIdx : this.leer3; u.uGiPool.value = an ? I.pool.texture : this.leer; }
 

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildGunModel } from '../combat/guns/index.js';
 import { WEAPONS } from '../combat/weapons.js';
 import { AMMO } from '../combat/ballistics.js';
 import { effDef, attKey } from '../combat/attachments.js';
 import { GLASLICHT } from '../combat/guns/sights.js';
+import { raumlicht } from './icons.js';
 
 // Startbildschirm: dunkles Studio mit Drehteller, die detaillierten Waffenmodelle wechseln sich ab (Überblendung),
 // Staub schwebt im Scheinwerferlicht, die Kamera kreist langsam. Rendert in den Hauptcanvas hinter dem Menü.
@@ -19,7 +19,7 @@ export class Showcase {
     const scene = this.scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0a0d12);
     scene.fog = new THREE.FogExp2(0x0a0d12, 0.19);
-    const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; pm.dispose();
+    scene.environment = raumlicht(renderer);
     scene.environmentIntensity = 0.45;
     this.cam = new THREE.PerspectiveCamera(22, innerWidth / innerHeight, 0.05, 30);
     // Licht: warmer Hauptscheinwerfer von oben, kühles Gegenlicht, schwaches Füllicht
@@ -70,6 +70,9 @@ export class Showcase {
   }
 
   bare(id) { this.bares = this.bares || {}; return this.bares[id] || (this.bares[id] = buildGunModel(WEAPONS[id].mesh || WEAPONS[id].model, false)); }
+
+  /** Gefecht beginnt: großes Zwischenbild freigeben (bis 150 MB) */
+  ruhe() { if (this.rt) { this.rt.dispose(); this.rt = null; } }
 
   render(dt) {
     this.t += dt; GLASLICHT.setScalar(1);   // Visierglas hell, auch nach einer Nachtkarte

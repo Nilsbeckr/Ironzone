@@ -3,7 +3,7 @@
 import { WEAPONS, PRIMARIES, SECONDARIES } from '../combat/weapons.js';
 import { AMMO } from '../combat/ballistics.js';
 import { BOT_LOADOUT } from '../game/match.js';
-import { ICONS } from './icons.js';
+import { iconFor } from './icons.js';
 
 export const DIFFS = [['leicht', 'Leicht'], ['normal', 'Normal'], ['schwer', 'Schwer'], ['elite', 'Elite']];
 export const MODES = [
@@ -159,7 +159,7 @@ export class Gefecht {
   p_waffen() {
     const m = this.state, T = this.wspalten(), team = istTeam(m.mode), W = ticked(m[T[0].w], PRIMARIES, DEF_P), S = ticked(m[T[0].s], SECONDARIES, DEF_S);
     const gleich = T.length < 2 || (JSON.stringify(m.wBlue) === JSON.stringify(m.wRed) && JSON.stringify(m.sBlue) === JSON.stringify(m.sRed));
-    const tile = (art, id, on) => `<button data-a="${'w:' + art + ',' + id}" class="wt ${on ? 'on' : ''}" role="checkbox" aria-checked="${on}"><img src="${ICONS[id] || ''}" alt=""><b>${WEAPONS[id].name}</b><small>${AMMO[WEAPONS[id].ammo] ? AMMO[WEAPONS[id].ammo].name : ''}</small></button>`;
+    const tile = (art, id, on) => `<button data-a="${'w:' + art + ',' + id}" class="wt ${on ? 'on' : ''}" role="checkbox" aria-checked="${on}"><img src="${iconFor(id)}" alt=""><b>${WEAPONS[id].name}</b><small>${AMMO[WEAPONS[id].ammo] ? AMMO[WEAPONS[id].ammo].name : ''}</small></button>`;
     const kopf = (n, art, c, all) => `<header><b>${n}</b><span>${c.length} von ${all.length}</span><button class="bt" data-a="wall:${art},alle">alle</button><button class="bt" data-a="wall:${art},std">Standard</button><button class="bt" data-a="wall:${art},keine">keine</button></header>`;
     const warn = !W.length && !S.length ? 'Ohne Waffen kämpfen die Bots nur mit dem Messer.' : !W.length ? 'Ohne Hauptwaffe kämpfen die Bots nur mit der Seitenwaffe.' : !S.length ? 'Ohne Seitenwaffe tragen die Bots ein Messer als Zweitwaffe.' : '';
     return `<div class="wf">${team ? `<div class="ch wtm">${[[null, 'Beide Teams'], [m.team || 0, 'Dein Team'], [1 - (m.team || 0), 'Gegner']].map(([v, l]) => `<button data-a="wt:${v === null ? 2 : v}" class="${(this.wt === null || this.wt === 2 ? null : this.wt) === v ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}

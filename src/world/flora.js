@@ -7,6 +7,8 @@ import { geaest, laubplaetze, kronenlicht } from './geaest.js';
 import { Fernbaeume, aufnehmen, werkzeugWeg } from './fernbaum.js';
 import { DURCHLICHT, DECKUNG } from '../core/geteilt.js';
 import { MAT, meshShape } from './physics.js';
+import { werk, KOPF } from '../core/textur.js';
+import { bild, luft } from '../core/laden.js';
 
 // Vegetation: Bäume und Büsche mit Stamm, Ästen und Blattwerk aus vielen texturierten Blatt-/Zweigflächen (Alpha-Test),
 // als Instanzen je Kartenbereich gezeichnet, mit zwei Detailstufen und Windbewegung im Vertex-Shader.
@@ -62,30 +64,12 @@ function card(geo, P, U, W, w, len, uv, nrm, c0, c1, centered = false) {
 }
 const mulc = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 
-// ---------------------------------------------------------------- Texturen (gezeichnet, keine Dateien): Farbe mit Deckung, dazu Normalen je Blatt
-/** Zwei Zeichenflächen (Farbe, Normalen) zu Texturen machen. Verkleinerte Stufen behalten ihre Deckung (ferne Kronen dünnen nicht aus). v = 0 ist unten */
-function atlas(w, h, draw, avg) {
-  const weich = (G.settings.quality ?? 2) >= 1;   // mit weicher Deckung (geteilt.js) bleibt die wahre Deckung stehen, sonst wird sie für die harte Schwelle angehoben
-  const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.lineCap = 'round'; return x; }, X = mk(), Y = mk();
-  Y.fillStyle = 'rgb(128,128,255)'; Y.fillRect(0, 0, w, h); draw(X, Y, w, h);
-  const lies = (x, f) => { const d = x.getImageData(0, 0, w, h).data, o = new Uint8Array(d.length); for (let y = 0; y < h; y++) { const s = (h - 1 - y) * w * 4, t = y * w * 4; for (let i = 0; i < w * 4; i += 4) f(o, t + i, d, s + i); } return o; };
-  const A = lies(X, (o, t, d, s) => { if (d[s + 3] < 12) { o[t] = avg[0]; o[t + 1] = avg[1]; o[t + 2] = avg[2]; o[t + 3] = 0; } else { o[t] = d[s]; o[t + 1] = d[s + 1]; o[t + 2] = d[s + 2]; o[t + 3] = d[s + 3]; } });
-  const N = lies(Y, (o, t, d, s) => { o[t] = d[s]; o[t + 1] = d[s + 1]; o[t + 2] = d[s + 2]; o[t + 3] = 255; });
-  const deck = (a, k) => { let c = 0; for (let i = 3; i < a.length; i += 4) if (a[i] * k > 102) c++; return c / (a.length / 4); }, ziel = deck(A, 1), M = [{ data: A, width: w, height: h }];
-  for (let mw = w, mh = h, a = A; mw > 1 || mh > 1;) {
-    const nw = Math.max(1, mw >> 1), nh = Math.max(1, mh >> 1), o = new Uint8Array(nw * nh * 4), dx = mw > 1 ? 4 : 0, dy = mh > 1 ? mw * 4 : 0;
-    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {   // Farbe nach Deckung gewichtet (keine dunklen Säume)
-      const i = (y * (mh > 1 ? 2 : 1) * mw + x * (mw > 1 ? 2 : 1)) * 4, q = (y * nw + x) * 4; let r = 0, g = 0, b = 0, s = 0, e = 0;
-      for (const j of [i, i + dx, i + dy, i + dx + dy]) { const k = a[j + 3] + 1; r += a[j] * k; g += a[j + 1] * k; b += a[j + 2] * k; s += k; e += a[j + 3]; }
-      o[q] = r / s; o[q + 1] = g / s; o[q + 2] = b / s; o[q + 3] = e / 4;
-    }
-    M.push({ data: o, width: nw, height: nh, roh: o }); a = o; mw = nw; mh = nh;
-  }
-  if (!weich) for (const m of M.slice(1)) { if (m.width * m.height < 16) continue; let lo = 0.5, hi = 4; for (let k = 0; k < 9; k++) { const c = (lo + hi) / 2; if (deck(m.data, c) < ziel) lo = c; else hi = c; } m.k = (lo + hi) / 2; }
-  for (const m of M) if (m.k) { const d = m.data; for (let i = 3; i < d.length; i += 4) d[i] = Math.min(255, d[i] * m.k); }
-  const t = new THREE.DataTexture(A, w, h, THREE.RGBAFormat); t.mipmaps = M.map(({ data, width, height }) => ({ data, width, height })); t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
-  const n = new THREE.DataTexture(N, w, h, THREE.RGBAFormat); n.generateMipmaps = true; n.minFilter = THREE.LinearMipmapLinearFilter; n.magFilter = THREE.LinearFilter; n.needsUpdate = true; t.userData.normale = n;
-  return t;
+// ---------------------------------------------------------------- Zweigbilder
+const DICHTER = [1, 0.85, 0.8, 0.77, 0.76, 0.75, 0.77, 0.85, 1];   // Stufe „Niedrig“ hat harte Blattkanten: Faktor auf die Deckung je verkleinerter Stufe, damit Kronen mit der Entfernung weder dichter noch lichter werden (an den vier Bildern gemessen)
+/** Bild (f Farbe mit Deckung, n Normalen; beide schon hochgeladen) verkleinern und packen: Farbe nach Deckung gewichtet, Lücken in der mittleren Farbe – so entstehen keine dunklen Säume */
+function zweigbild(f, n, mitte) {
+  const W = werk(G.renderer), t = W.male('laub', 'uniform sampler2D uQ; uniform vec3 uMitte; layout( location = 0 ) out vec4 aus; void main() { vec4 c = texelFetch( uQ, ivec2( gl_FragCoord.xy ), 0 ); if ( c.a < 0.047 ) c = vec4( uMitte / 255.0, 0.0 ); float k = c.a + 0.0039216; aus = vec4( c.rgb * k, k ); }', { uQ: f, uMitte: mitte }, f.w, f.h, { srgb: true, wickeln: false, deckung: (G.settings.quality ?? 2) >= 1 ? [1] : DICHTER });
+  t.userData.normale = W.packe(n, { art: 'normale', aniso: 1, wickeln: false }); return t;
 }
 const hsl = (h, s, l) => `hsl(${h.toFixed(0)},${s.toFixed(0)}%,${l.toFixed(1)}%)`;
 const nrgb = (x, y, z) => { const l = Math.hypot(x, y, z) || 1; return `rgb(${Math.round(127.5 + 127.5 * x / l)},${Math.round(127.5 + 127.5 * y / l)},${Math.round(127.5 + 127.5 * z / l)})`; };
@@ -96,14 +80,20 @@ function flechte(X, Y, W, H, seed) {
     for (let k = 0; k < n; k++) { const t = k / n, y = t * L, nx = x + (R() - 0.5) * W * 0.035 + Math.sin(f + t * 5) * W * 0.006, ny = (k + 1) / n * L, w = Math.max(1.4, W * 0.02 * (1 - t * 0.8)); X.strokeStyle = hsl(70 + R() * 14, 14 + R() * 8, 24 + R() * 16); X.lineWidth = w; X.beginPath(); X.moveTo(x, y); X.lineTo(nx, ny); X.stroke(); Y.strokeStyle = nrgb((R() - 0.5) * 0.8, 0.2, 1); Y.lineWidth = w; Y.beginPath(); Y.moveTo(x, y); Y.lineTo(nx, ny); Y.stroke();
       if (R() < 0.35) { const s = R() < 0.5 ? -1 : 1; X.lineWidth = 1.2; X.beginPath(); X.moveTo(x, y); X.lineTo(x + s * W * 0.045, y + H * 0.03); X.stroke(); } x = nx; } }
 }
-let TEX = null;
-/** In Blender gerechnete Zweigbilder (tools/blender/pflanzen.py): Farbe mit Deckung (_f) und Normalen (_n) */
-const BILD = Object.fromEntries(await Promise.all(['fichte', 'laub', 'busch', 'palme'].flatMap((a) => ['f', 'n'].map(async (k) => [a + k, await createImageBitmap(await (await fetch(new URL(`../../assets/pflanzen/${a}_${k}.webp`, import.meta.url))).blob(), { colorSpaceConversion: 'none' })]))));
-const ausBild = (a, avg, k = 1) => atlas(BILD[a + 'f'].width * k, BILD[a + 'f'].height * k, (X, Y, w, h) => { X.drawImage(BILD[a + 'f'], 0, 0, w, h); Y.drawImage(BILD[a + 'n'], 0, 0, w, h); }, avg);
-function textures() {
-  if (TEX) return TEX;
-  TEX = { oak: ausBild('laub', [62, 82, 38]), bush: ausBild('busch', [68, 82, 40]), pine: ausBild('fichte', [46, 60, 36]), flechte: atlas(256, 512, (X, Y, w, h) => flechte(X, Y, w, h, 3), [74, 78, 62]), palm: ausBild('palme', [94, 102, 50]) };
-  return TEX;
+/** In Blender gerechnete Zweigbilder (tools/blender/pflanzen.py): Farbe mit Deckung (_f), Normalen (_n); dazu die mittlere Farbe der Blätter */
+const ZWEIGE = { oak: ['laub', [62, 82, 38]], bush: ['busch', [68, 82, 40]], pine: ['fichte', [46, 60, 36]], palm: ['palme', [94, 102, 50]] }, TEX = {}, LAUF = {};
+/** Bilder der genannten Pflanzenarten laden. Muss vor Flora.finish() fertig sein; im Menü kommen die häufigen Arten schon vorweg */
+export const ladePflanzen = (arten) => Promise.all([...arten].map((a) => LAUF[a] || (LAUF[a] = ZWEIGE[a] ? ladeZweig(a) : a === 'dead' ? flechtenbild() : null)));
+async function ladeZweig(a) {
+  const [n, mitte] = ZWEIGE[a], [bf, bn] = await Promise.all(['f', 'n'].map((k) => bild(`pflanzen/${n}_${k}.webp`))); if (!bf || !bn) throw new Error('Pflanzenbild fehlt: ' + n); await luft();
+  const W = werk(G.renderer).auf(), f = W.bild(bf, { stufen: 1 }), q = W.bild(bn), t = TEX[a] = zweigbild(f, q, mitte), w = f.w >> 2, h = f.h >> 2, z = W.leer(w, h, 'R32F'); bf.close(); bn.close();
+  const d = W.hol(W.rechne('deckung', KOPF + 'uniform sampler2D uQ; layout( location = 0 ) out vec4 aus; void main() { aus = vec4( texelFetch( uQ, ivec2( gl_FragCoord.xy * 4.0 ), 0 ).a ); }', z, { uQ: f })); W.loesche(f, q, z); W.zu();
+  const D = await d, o = new Uint8Array(w * h); for (let i = 0; i < o.length; i++) o[i] = D[i * 4] * 255; t.userData.deckung = { d: o, w, h };   // für die Sicht der Gegner (leafSamples)
+}
+function flechtenbild() {
+  const w = 256, h = 512, mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.lineCap = 'round'; return x; }, X = mk(), Y = mk(); Y.fillStyle = 'rgb(128,128,255)'; Y.fillRect(0, 0, w, h); flechte(X, Y, w, h, 3);
+  const W = werk(G.renderer).auf(), f = W.bild(X.canvas, { stufen: 1 }), q = W.bild(Y.canvas), t = TEX.dead = zweigbild(f, q, [74, 78, 62]); W.loesche(f, q); W.zu();
+  const D = X.getImageData(0, 0, w, h).data, o = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) o[y * w + x] = D[((h - 1 - y) * w + x) * 4 + 3]; t.userData.deckung = { d: o, w, h };
 }
 const FELD = (k) => { const x = (k % 2) * 0.5, y = (Math.floor(k / 2) % 2) * 0.5; return [x + 0.004, y + 0.002, x + 0.496, y + 0.498]; };   // Feld k des Laubbilds: [u0, v0, u1, v1]
 
@@ -180,10 +170,10 @@ function eiche(seed) {
   return (GERUEST[seed] = { B, M, rad, tH });
 }
 function makeOak(seed, lod) {
-  const { B, M, rad } = eiche(seed), R = makeRng(seed + 77 + lod), bark = new Geo(false), leaf = new Geo(true);
+  const { B, M, rad } = eiche(seed), R = makeRng(seed + 78 + (lod >> 1)), W = makeRng(seed + 5), bark = new Geo(false), leaf = new Geo(true);
   astwerk(bark, B, [0.0085, 0.02, 0.045][lod], lod, BARK_OAK, (y) => 0.045 * Math.exp(-Math.max(0, y) * 1.1) + 0.12 * Math.exp(-Math.max(0, y + 0.1) * 5.5));
-  if (!lod) for (let j = 0; j < 5; j++) { const a = j / 5 * 6.28 + R() * 0.6, o = V(Math.cos(a), 0, Math.sin(a)); tube(bark, [V(o.x * 0.1, 0.5, o.z * 0.1), V(o.x * 0.3, 0.16, o.z * 0.3), V(o.x * 0.62, -0.1, o.z * 0.62)], [0.14, 0.1, 0.04], 5, mulc(BARK_OAK, 0.8)); }
-  laubwerk(leaf, B, R, M, rad, [{ abstand: 0.225, dick: 0.0135, len: 0.88, seg: 2 }, { abstand: 0.42, dick: 0.0135, len: 1.15, seg: 1 }, { abstand: 0.62, dick: 0.0135, len: 1.5, seg: 1 }][lod]);
+  if (!lod) for (let j = 0; j < 5; j++) { const a = j / 5 * 6.28 + W() * 0.6, o = V(Math.cos(a), 0, Math.sin(a)); tube(bark, [V(o.x * 0.1, 0.5, o.z * 0.1), V(o.x * 0.3, 0.16, o.z * 0.3), V(o.x * 0.62, -0.1, o.z * 0.62)], [0.14, 0.1, 0.04], 5, mulc(BARK_OAK, 0.8)); }
+  laubwerk(leaf, B, R, M, rad, [{ abstand: 0.225, dick: 0.0135, len: 0.88, seg: 2 }, { abstand: 0.225, dick: 0.0135, len: 0.88, seg: 1 }, { abstand: 0.62, dick: 0.0135, len: 1.5, seg: 1 }][lod]);   // in mittlerer Entfernung dieselben Zweige, nur ungeknickt: weniger, dafür größere Zweige sahen aus wie Riesenblätter
   return { bark: bark.build(), leaf: leaf.build() };
 }
 
@@ -259,11 +249,11 @@ function makeBush(seed, lod) {
 }
 
 const KINDS = {
-  pine: { make: fichteNah, variants: 3, tex: 'pine', surf: SURF.bark, rough: 0.82 },
-  oak: { make: makeOak, variants: 3, tex: 'oak', surf: SURF.bark, rough: 0.72 },
-  palm: { make: makePalm, variants: 2, tex: 'palm', surf: SURF.bark, rough: 0.6 },
-  bush: { make: makeBush, variants: 3, tex: 'bush', surf: SURF.bark, rough: 0.95 },
-  dead: { make: makeDead, variants: 4, tex: 'flechte', surf: SURF.bark, rough: 0.9 },
+  pine: { make: fichteNah, variants: 3, surf: SURF.bark, rough: 0.82 },
+  oak: { make: makeOak, variants: 3, surf: SURF.bark, rough: 0.72 },
+  palm: { make: makePalm, variants: 2, surf: SURF.bark, rough: 0.6 },
+  bush: { make: makeBush, variants: 3, surf: SURF.bark, rough: 0.95 },
+  dead: { make: makeDead, variants: 4, surf: SURF.bark, rough: 0.9 },
 };
 const GEOS = {}, MATS = {};
 export function geos(kind, variant, lod) {
@@ -274,13 +264,13 @@ export function geos(kind, variant, lod) {
 /** Laubflächen als Stichproben für die Sicht der Gegner (ai/vision.js): je vier Werte – Abstand vom Stamm, Höhe, Fläche, waagerechter Anteil der Normale.
  *  Durchsichtige Stellen der Blatttextur zählen nicht mit. */
 export function leafSamples(kind, variant) {
-  const g = geos(kind, variant, false).leaf, P = g.attributes.position, T = g.attributes.uv, I = g.index, img = textures()[KINDS[kind].tex].image, out = [], A = V(), B = V(), C = V(), U = V(), W = V(), N = V();
+  const g = geos(kind, variant, false).leaf, P = g.attributes.position, T = g.attributes.uv, I = g.index, B2 = TEX[kind].userData.deckung, out = [], A = V(), B = V(), C = V(), U = V(), W = V(), N = V();
   for (let i = 0; i < I.count; i += 3) {
     const a = I.getX(i), b = I.getX(i + 1), c = I.getX(i + 2); A.fromBufferAttribute(P, a); B.fromBufferAttribute(P, b); C.fromBufferAttribute(P, c);
     N.crossVectors(U.subVectors(B, A), W.subVectors(C, A)); const area = N.length() / 2; if (area < 1e-6) continue; const nh = Math.hypot(N.x, N.z) / (area * 2), n = Math.max(2, Math.ceil(Math.sqrt(area / 0.012)));
     for (let p = 0; p < n; p++) for (let q = 0; q < n - p; q++) {
       const u = (p + 1 / 3) / n, v = (q + 1 / 3) / n, w = 1 - u - v, tu = T.getX(a) * w + T.getX(b) * u + T.getX(c) * v, tv = T.getY(a) * w + T.getY(b) * u + T.getY(c) * v;
-      const ix = Math.min(img.width - 1, Math.max(0, Math.floor(tu * img.width))), iy = Math.min(img.height - 1, Math.max(0, Math.floor(tv * img.height))); if (img.data[(iy * img.width + ix) * 4 + 3] < 110) continue;
+      const ix = Math.min(B2.w - 1, Math.max(0, Math.floor(tu * B2.w))), iy = Math.min(B2.h - 1, Math.max(0, Math.floor(tv * B2.h))); if (B2.d[iy * B2.w + ix] < 110) continue;
       const x = A.x * w + B.x * u + C.x * v, y = A.y * w + B.y * u + C.y * v, z = A.z * w + B.z * u + C.z * v; out.push(Math.hypot(x, z), y, area * 2 / (n * (n + 1)), nh);
     }
   }
@@ -306,7 +296,7 @@ export function liegendLaub(kind, farbe) {
 }
 function materials(kind) {
   if (MATS[kind]) return MATS[kind];
-  const K = KINDS[kind], T = textures();
+  const K = KINDS[kind], T = TEX[kind];
   const bark = applySurface(new THREE.MeshStandardMaterial({ vertexColors: true }), 'const' + K.surf);
   const prev = bark.onBeforeCompile;
   bark.onBeforeCompile = (sh, r) => {
@@ -314,9 +304,9 @@ function materials(kind) {
     sh.vertexShader = WIND_PARS + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WIND_VERT(false));
   };
   bark.customProgramCacheKey = () => 'flora-bark' + K.surf;
-  const leaf = new THREE.MeshStandardMaterial({ map: T[K.tex], alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: K.rough, metalness: 0 });
+  const leaf = new THREE.MeshStandardMaterial({ map: T, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: K.rough, metalness: 0 });
   leaf.onBeforeCompile = (sh) => {
-    sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU; sh.uniforms.uFloraN = { value: T[K.tex].userData.normale };
+    sh.uniforms.uFloraTime = floraTime; sh.uniforms.uFloraWind = windU; sh.uniforms.uFloraN = { value: T.userData.normale };
     sh.vertexShader = WIND_PARS + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WIND_VERT(true));
     sh.fragmentShader = 'uniform sampler2D uFloraN;\n' + sh.fragmentShader
       // Kronen-Normalen nicht je nach Flächenseite umdrehen (weiche, volumenhafte Schattierung)
@@ -326,7 +316,7 @@ function materials(kind) {
 #ifdef FLORA_N
       { // jedes Blatt hat seine eigene Neigung (Normalen aus dem Zweigbild)
         vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 s0 = dFdx(vMapUv), s1 = dFdy(vMapUv); vec3 a0 = cross(q1, normal), a1 = cross(normal, q0), Tg = a0 * s0.x + a1 * s1.x, Bt = a0 * s0.y + a1 * s1.y;
-        float dt = max(dot(Tg, Tg), dot(Bt, Bt)), sc = dt == 0.0 ? 0.0 : inversesqrt(dt); vec3 mN = texture2D(uFloraN, vMapUv, uMip.x).xyz * 2.0 - 1.0; normal = normalize(Tg * sc * mN.x + Bt * sc * mN.y + normal * max(mN.z, 0.35)); }
+        float dt = max(dot(Tg, Tg), dot(Bt, Bt)), sc = dt == 0.0 ? 0.0 : inversesqrt(dt); vec2 mN = texture2D(uFloraN, vMapUv, uMip.x).xy * 2.0 - 1.0; normal = normalize(Tg * sc * mN.x + Bt * sc * mN.y + normal * sqrt(max(1.0 - dot(mN, mN), 0.1225))); }
 #endif`)
       // Durchlicht: gegen die Sonne gesehen leuchten Blätter gelbgrün auf
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.specularColor *= 0.4; material.specularF90 = 0.07;')   // Wachsschicht: matter Schimmer, aber kein weißer Glanz im Streiflicht
@@ -334,13 +324,15 @@ function materials(kind) {
       reflectedLight.indirectDiffuse *= vec3(1.08, 1.06, 0.98);   // Streulicht zwischen den Blättern: Laub im Schatten ist nie schwarz
 ${DURCHLICHT('vec3(1.12, 1.16, 0.30)', '0.72', '0.55', '0.5')}`);
   };
-  leaf.customProgramCacheKey = () => 'flora-leaf-nah2';
+  leaf.customProgramCacheKey = () => 'flora-leaf-nah3';
   leaf.defines = { ...leaf.defines, FLORA_N: 1, LAUB: 1 }; if ((G.settings.quality ?? 2) >= 1) leaf.defines.WEICHE_DECKUNG = 1;
-  const leafLo = leaf.clone(); leafLo.defines = { ...leafLo.defines }; delete leafLo.defines.FLORA_N; leafLo.alphaTest = 0.4; leafLo.onBeforeCompile = leaf.onBeforeCompile; leafLo.customProgramCacheKey = () => 'flora-leaf-fern2';   // fern: mehr Deckung
+  let leafLo = leaf; if ((G.settings.quality ?? 2) < 2) { leafLo = leaf.clone(); leafLo.defines = { ...leaf.defines }; delete leafLo.defines.FLORA_N; leafLo.onBeforeCompile = leaf.onBeforeCompile; leafLo.customProgramCacheKey = () => 'flora-leaf-fern2'; }   // auf schwachen Geräten ohne eigene Neigung jedes Blatts
   return (MATS[kind] = { bark, leaf, leafLo });
 }
 
 export class Flora {
+  /** Pflanzenarten, die auf der Karte stehen (für ladePflanzen) */
+  arten() { return new Set([...this.items, ...this.weit].map((i) => i.kind)); }
   constructor() { this.items = []; this.weit = []; this.fall = null; }
   /** Explosion am Stamm: Bäume im Umkreis R (m) brechen und stürzen um (world/baumfall.js) */
   druck(x, y, z, R, owner) { if (this.fall) this.fall.druck(x, y, z, R, owner); }
@@ -383,7 +375,7 @@ export class Flora {
       const bo = (x, z) => (G.terrain ? G.terrain.heightAt(x, z) : 0), nv = K.variants;   // Schatten: ab 9 m Abstand reicht die mittlere, ab da nie die feinste Form
       schnell(bark, { boden: bo, fern: (g) => { const k = idB.indexOf(g); return k < nv ? idB[k + nv] : g; } }); schnell(leafHi, { boden: bo }); schnell(leafLo, { boden: bo });
       leafHi.userData.noAO = leafLo.userData.noAO = true;
-      const weit = this.weit.filter((w) => w.kind === kind), rt = surfaceTint(K.surf), rindenton = [...rt.mean, rt.abs], atlas = aufnehmen(kind, hiG, textures()[K.tex], rindenton), bild = new Fernbaeume(kind, n, atlas, floraTime, windU, K.rough);
+      const weit = this.weit.filter((w) => w.kind === kind), rt = surfaceTint(K.surf), rindenton = [...rt.mean, rt.abs], atlas = aufnehmen(kind, hiG, TEX[kind], rindenton), bild = new Fernbaeume(kind, n, atlas, floraTime, windU, K.rough);
       list.forEach((it, i) => { it.ibild = i; it.alsBild = false; bild.setze(i, it.x, it.y, it.z, it.s, it.sy, it.rot, it.variant, it.laubfarbe, false); });
       // Wald im Umland: in Himmelsrichtungen geteilt, was hinter der Kamera liegt, wird nicht gezeichnet
       const sekt = Array.from({ length: 12 }, () => []); for (const it of weit) sekt[Math.floor((Math.atan2(it.z, it.x) / 6.28319 + 0.5) * 11.999)].push(it);

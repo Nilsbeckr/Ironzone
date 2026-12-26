@@ -249,6 +249,12 @@ export class Soldier {
   }
 
   // ---------------------------------------------------------------- Lebenszyklus
+  /** Aufsätze: Spieler aus der Waffenkammer, Bots zufällig und plausibel (nur Hauptwaffe) – sie behalten sie das ganze Gefecht über, sonst entstünden beim Wiedereinstieg immer neue Modelle */
+  aufsaetze(id) { if (this.att) return this.att[id]; if (this.isPlayer || id !== this.loadout) return null; const F = this._fest || (this._fest = {}); return F[id] || (F[id] = randomAtt(id)); }
+  /** null: im Gefechtsmenü keine Seitenwaffe gewählt; 'keine': Battle Royale, nur das Messer */
+  get seitenwaffe() { return this.secondary === 'keine' || (this.secondary === null && !this.isPlayer) ? null : this.secondary || 'pistole'; }
+  /** Womit dieser Soldat ins Gefecht geht: [[Waffe, Aufsätze], …] (für das Vorbereiten der Modelle beim Laden) */
+  get ausruestung() { const s = this.seitenwaffe, L = []; if (this.loadout) L.push([this.loadout, this.aufsaetze(this.loadout)]); if (s) L.push([s, this.aufsaetze(s)]); else if (!this.isPlayer && !this.zombie && !this.zivil) L.push(['messer', null]); return L; }
   spawn(x, z, yaw) {
     const y = G.world.groundHeight(x, z, Math.max(G.world.heightAt(x, z) + 1.0, G.nav ? G.nav.hoehe(x, z) + 0.4 : -99));   // auf Mauerkronen, Brücken und Decks: oben stehen, nicht darunter
     this.pos.set(x, y + 0.05, z); this.vel.set(0, 0, 0);
@@ -257,9 +263,7 @@ export class Soldier {
     this.suppression = 0; this.lastHurt = -99; this.ads = false; this.adsT = 0; this.onGround = true;
     this.armWound = 0; this.legWound = 0; if (this.down && this.down.rag) G.ragdolls.release(this.down.rag); this.down = null; this._restBones(); this.stagger = 0; this.headDep = 0; this.wounds.clear();
     for (const k in this.hr) this.hr[k] = 0;
-    // Aufsätze: Spieler aus der Waffenkammer, Bots zufällig und plausibel (nur Hauptwaffe)
-    const att = (id) => (this.att ? this.att[id] : this.isPlayer ? null : id === this.loadout ? randomAtt(id) : null);
-    const sec = this.secondary === 'keine' || (this.secondary === null && !this.isPlayer) ? null : this.secondary || 'pistole';   // null: im Gefechtsmenü keine Seitenwaffe gewählt; 'keine': Battle Royale, nur das Messer
+    const att = (id) => this.aufsaetze(id), sec = this.seitenwaffe;
     this.weapons = [this.loadout ? new Weapon(this.loadout, att(this.loadout)) : null, sec ? new Weapon(sec, att(sec)) : null];
     if (this.isPlayer) this.weapons.push(this.heavy ? new Weapon(this.heavy) : null, new Weapon('messer'));   // Platz 3: Werfer, Platz 4: Messer
     else if (!sec) this.weapons.push(null, new Weapon('messer'));   // Bot ohne Seitenwaffe: Messer auf Platz 4 (ohne Hauptwaffe seine einzige Waffe)

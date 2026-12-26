@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { G } from '../core/context.js';
 import { S, DURCHLICHT } from '../core/geteilt.js';
+import { werk } from '../core/textur.js';
 
 /** Ferne Bäume als Fotos ihrer selbst. Beim Laden wird jede Baumform aus acht Himmelsrichtungen und drei Höhen aufgenommen: Farbe mit Deckung, Richtung der
  *  Blattflächen, Tiefe. Ab einigen Dutzend Metern zeigt das Spiel dann eine einzige Fläche mit der passenden Aufnahme statt Tausender Dreiecke.
@@ -14,7 +15,7 @@ void main() {
   vec3 n = normalize( vN ), c = mix( vC, uTon.rgb, uTon.a );
   if ( uLaub > 0.5 ) {
     vec3 q0 = dFdx( vP ), q1 = dFdy( vP ), fl = normalize( cross( q0, q1 ) ); vec4 t = texture( uFarbe, vT ); if ( t.a * smoothstep( 0.16, 0.5, abs( fl.z ) + 0.02 ) < mix( 0.4, 0.06 + 0.88 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) + vP.z * 3.7 ), uWeich ) ) discard; c = t.rgb * vC;
-    vec2 s0 = dFdx( vT ), s1 = dFdy( vT ); vec3 a0 = cross( q1, n ), a1 = cross( n, q0 ), T = a0 * s0.x + a1 * s1.x, B = a0 * s0.y + a1 * s1.y; float dt = max( dot( T, T ), dot( B, B ) ), sc = dt == 0.0 ? 0.0 : inversesqrt( dt ); vec3 m = texture( uNormal, vT ).xyz * 2.0 - 1.0; n = normalize( T * sc * m.x + B * sc * m.y + n * max( m.z, 0.35 ) );
+    vec2 s0 = dFdx( vT ), s1 = dFdy( vT ); vec3 a0 = cross( q1, n ), a1 = cross( n, q0 ), T = a0 * s0.x + a1 * s1.x, B = a0 * s0.y + a1 * s1.y; float dt = max( dot( T, T ), dot( B, B ) ), sc = dt == 0.0 ? 0.0 : inversesqrt( dt ); vec2 m = texture( uNormal, vT ).xy * 2.0 - 1.0; n = normalize( T * sc * m.x + B * sc * m.y + n * sqrt( max( 1.0 - dot( m, m ), 0.1225 ) ) );
   } else if ( n.z < 0.0 ) n = - n;
   if ( n.z < 0.0 ) { n.z = 0.0; n = normalize( n + vec3( 0.0, 0.0, 1e-3 ) ); }
   o0 = vec4( sqrt( clamp( c, 0.0, 1.0 ) ), 1.0 ); o1 = vec4( n.xy * 0.5 + 0.5, clamp( vP.z / uM.w, - 1.0, 1.0 ) * 0.5 + 0.5, uLaub );
@@ -50,9 +51,10 @@ export function aufnehmen(kind, formen, tex, ton) {
         r.setRenderTarget(gross); r.clear(); r.render(w.s1, w.kam);
         bild.viewport.set(k * FB, (v * nz + e) * FH, FB, FH); bild.scissor.copy(bild.viewport); bild.scissorTest = true; r.setRenderTarget(bild); r.render(w.s2, w.kam); } } }
   bild.viewport.set(0, 0, bild.width, bild.height); bild.scissorTest = false; r.setRenderTarget(null); gross.dispose();
-  const gl = r.getContext(); for (const t of bild.textures) { r.state.activeTexture(gl.TEXTURE0); r.state.bindTexture(gl.TEXTURE_2D, r.properties.get(t).__webglTexture); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 4); gl.generateMipmap(gl.TEXTURE_2D); r.state.unbindTexture(); }
-  r.setRenderTarget(alt); r.autoClear = auto; r.setClearColor(fa, al);
-  return (BILDER[kind] = { bild, mass, FB, FH, n });
+  // verkleinerte Stufen bis 1/16 (darunter liefen die Aufnahmen ineinander), dann packen: ein Viertel des Speichers
+  const W2 = werk(r).auf(), L = bild.textures.map((t) => { const q = { t: r.properties.get(t).__webglTexture, w: bild.width, h: bild.height, n: 5, k: '', z: W2.gl.TEXTURE_2D }; W2.gl.activeTexture(W2.gl.TEXTURE0); W2.gl.bindTexture(q.z, q.t); W2.gl.texParameteri(q.z, W2.gl.TEXTURE_MAX_LEVEL, 4); W2.mips(q); return W2.packe(q, { aniso: 1, wickeln: false }); });
+  W2.zu(); bild.dispose(); r.setRenderTarget(alt); r.autoClear = auto; r.setClearColor(fa, al);
+  return (BILDER[kind] = { farbe: L[0], form: L[1], mass, FB, FH, n });
 }
 /** halbe Höhe des Bildausschnitts bei Blickhöhe e */
 const halbhoch = (m, e) => 0.5 * (m.H * Math.cos(HOCH[e]) + 2 * m.R * Math.sin(HOCH[e]));
@@ -67,7 +69,7 @@ export class Fernbaeume {
     const m = stoff || new THREE.MeshStandardMaterial({ roughness: rau, metalness: 0, side: THREE.DoubleSide }); if (!stoff) m.defines = { ...m.defines, LAUB: 1 }; if (!stoff && (G.settings.quality ?? 2) < 1) m.defines.OHNE_GLAETTUNG = 1;
     const M = A.mass.map((q) => new THREE.Vector4(q.R, q.H, 0, Math.max(q.R, q.H * 0.5) * 1.1)), HH = A.mass.map((q) => new THREE.Vector3(...HOCH.map((_, e) => halbhoch(q, e))));
     if (!stoff) m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uFA: { value: A.bild.textures[0] }, uFB: { value: A.bild.textures[1] }, uFM: { value: M }, uFH: { value: HH }, uFG: { value: new THREE.Vector4(A.FB, A.FH, 1 / RI, 1 / (HOCH.length * A.n)) }, uFloraTime: zeit, uFloraWind: wind });
+      Object.assign(sh.uniforms, { uFA: { value: A.farbe }, uFB: { value: A.form }, uFM: { value: M }, uFH: { value: HH }, uFG: { value: new THREE.Vector4(A.FB, A.FH, 1 / RI, 1 / (HOCH.length * A.n)) }, uFloraTime: zeit, uFloraWind: wind });
       sh.vertexShader = `attribute vec4 fOrt, fArt, fTon; uniform vec4 uFM[ ${A.n} ]; uniform vec3 uFH[ ${A.n} ]; uniform float uFloraTime; uniform vec2 uFloraWind; varying vec2 vLok; flat varying vec4 vFr; flat varying vec3 vVor, vTon;\n` + sh.vertexShader
         .replace('#include <beginnormal_vertex>', `int fv = int( fArt.z + 0.5 ); vec4 fM = uFM[ fv ]; float fS = fOrt.w; vec3 fC = fOrt.xyz + vec3( 0.0, fM.y * 0.5 * fS * fTon.w, 0.0 ), zK = cameraPosition - fC;
         float hd = max( length( zK.xz ), 1e-3 ), el = atan( zK.y, hd ); vec2 f2 = zK.xz / hd; int fe = el < 0.26 ? 0 : el < 0.8 ? 1 : 2; float th = fe == 0 ? ${HOCH[0].toFixed(3)} : fe == 1 ? ${HOCH[1].toFixed(3)} : ${HOCH[2].toFixed(3)};

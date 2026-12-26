@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { G } from './context.js';
+import { werk, spaeter } from './textur.js';
+import { textur } from './laden.js';
 
 // Uniformstoffe. Die Muster (assets/figur/tarn0 weiche Verläufe mit Zweigen und Lichtpunkten, tarn1 Fleckdruck; tools/blender/tarn.py) sind Masken: welcher der fünf
 // Farbtöne wo gedruckt ist. Gemischt wird beim Laden, je Uniform eine Textur. Die Falten (assets/figur/knitter, tools/blender/knitter.py) sind gerechneter, gestauchter Stoff.
@@ -15,34 +18,22 @@ const TONES = {   // [Muster, Grund, zweiter Grund, Flecken, dunkel, hell]
   7: [0, 0x555a3f, 0x50563c, 0x4b5138, 0x41462f, 0x5d6247],   // oliv
 };
 export const BR_LOOKS = 6;   // Tarnmuster 2..7
-const cache = new Map(), BASIS = new URL('../../assets/figur/', import.meta.url);
-const lade = (n) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => { console.error('Stoff fehlt:', n); ok(null); }; i.src = new URL(n + '.webp', BASIS); });
-const [TARN0, TARN1, FALTEN] = await Promise.all(['tarn0', 'tarn1', 'knitter'].map(lade));
+const cache = new Map(), MASKE = [], CLOTH = spaeter();
+/** Masken der Muster und die Falten laden (main.js wartet vor den ersten Figuren darauf) */
+export const ladeStoffe = () => Promise.all([textur('figur/tarn0.webp'), textur('figur/tarn1.webp'), textur('figur/knitter.webp', { aniso: 8, ziel: CLOTH })]).then((L) => { MASKE[0] = L[0]; MASKE[1] = L[1]; });
 
-const NACH_SRGB = new Uint8Array(4097).map((_, i) => { const v = i / 4096; return Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255); });
 /** Tarntextur für eine Uniform (0/1 = Teams, 2..7 Battle Royale); dark = dunklere Variante (Hosen); nah = Ego-Ärmel in doppelter Auflösung.
  *  Eine Kachel ist 0,42 m breit und 0,84 m hoch; die Abwicklung zählt in beide Richtungen in 0,42 m, deshalb die halbe Wiederholung */
 export function camoTexture(team, dark = false, nah = false) {
   const key = team + (dark ? 'd' : 'l') + (nah ? 'n' : ''); if (cache.has(key)) return cache.get(key);
-  const [art, ...ton] = TONES[team], bild = art ? TARN1 : TARN0, w = nah ? 1024 : 512, h = w * 2, c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true });
-  const T = ton.map((v) => { const q = new THREE.Color(v); q.multiplyScalar(dark ? 0.62 : 0.76); return [q.r * 4096, q.g * 4096, q.b * 4096]; });   // (linear)
-  if (bild) x.drawImage(bild, 0, 0, w, h); const D = x.getImageData(0, 0, w, h), d = D.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const a = d[i] / 255, b = d[i + 1] / 255, q = d[i + 2] / 127.5 - 1, u = q < 0 ? -q : 0, v = q > 0 ? q : 0;
-    for (let k = 0; k < 3; k++) { let f = T[0][k] + (T[1][k] - T[0][k]) * a; f += (T[2][k] - f) * b; f += (T[3][k] - f) * u; f += (T[4][k] - f) * v; d[i + k] = NACH_SRGB[f | 0]; }
-    d[i + 3] = 255;
-  }
-  x.putImageData(D, 0, 0);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 0.5); t.anisotropy = 8; cache.set(key, t); return t;
+  const [art, ...ton] = TONES[team], w = nah ? 1024 : 512, T = ton.flatMap((v) => new THREE.Color(v).multiplyScalar(dark ? 0.62 : 0.76).toArray());
+  const t = werk(G.renderer).male('tarn', `uniform sampler2D uM; uniform vec3 uT[ 5 ]; uniform vec3 uG; layout( location = 0 ) out vec4 aus;
+    void main() { vec3 m = textureLod( uM, gl_FragCoord.xy / uG.xy, uG.z ).rgb, f = mix( mix( uT[ 0 ], uT[ 1 ], m.r ), uT[ 2 ], m.g ); float q = m.b * 2.0 - 1.0; f = mix( mix( f, uT[ 3 ], max( - q, 0.0 ) ), uT[ 4 ], max( q, 0.0 ) ); aus = vec4( f, 1.0 ); }`,
+  { uM: MASKE[art], uT: T, uG: [w, w * 2, nah ? 0 : 1] }, w, w * 2, { srgb: true, aniso: 8 }); t.repeat.set(1, 0.5); cache.set(key, t); return t;
 }
 
 /** Falten und Knicke des Stoffs: RG = Neigung, B = Tal (dunkel) bis Faltenrücken (hell). wounds.js liest alle Stoffe in dieser Belegung */
-let CLOTH = null;
-export function clothNormal() {
-  if (CLOTH) return CLOTH;
-  let q = FALTEN; if (!q) { q = document.createElement('canvas'); q.width = q.height = 4; const x = q.getContext('2d'); x.fillStyle = '#808080'; x.fillRect(0, 0, 4, 4); }
-  CLOTH = new THREE.Texture(q); CLOTH.wrapS = CLOTH.wrapT = THREE.RepeatWrapping; CLOTH.anisotropy = 8; CLOTH.needsUpdate = true; return CLOTH;
-}
+export const clothNormal = () => CLOTH;
 /** Gewebe aus der Nähe (Köper, 0,9 mm je Rippe): RG = Neigung, B = Höhe; eine Kachel ist 28 mm breit */
 let WEBE = null;
 export function gewebe() {

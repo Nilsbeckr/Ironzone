@@ -119,7 +119,7 @@ export function buildVillage(seed = 7) {
   return {
     id: 'village', name: 'Hügeldorf', size, points, bases, cover: b.coverSpots, builder: b, wege: roads.map((p) => ({ p, w: 3.0 })), viewDist: 170,
     bounds: { minX: -H + 4, maxX: H - 4, minZ: -H + 4, maxZ: H - 4 },
-    env: { sky: 0x8fbce8, sicht: 4500, sonne: 31, horizon: 0xdfe9f0, fog: 0xc9d8e2, fogNear: 60, fogFar: 330, sun: 0xfff2dd, sunI: 2.4, hemiSky: 0xcfe3ff, hemiGround: 0x625f48, hemiI: 1.15, sunDir: [0.576, 0.741, 0.346], skyImg: 'kloofendal_48d_partly_cloudy', skyU: 0.5938 },
+    env: { sky: 0x8fbce8, sicht: 4500, sonne: 31, horizon: 0xdfe9f0, fog: 0xc9d8e2, fogNear: 60, fogFar: 330, sun: 0xfff2dd, sunI: 2.4, hemiSky: 0xcfe3ff, hemiGround: 0x625f48, hemiI: 1.15, sunDir: [0.576, 0.741, 0.346] },
     wind: { x: rng.range(-4, 4), z: rng.range(-3, 3) },
   };
 }
