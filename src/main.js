@@ -564,6 +564,14 @@ function autoQuality(raw) {
 G.debugSetQuality = (q) => { G.settings.quality = q; resize(); applyShadows(); applyIndirekt(); setupPost(); };
 
 const fpsM = { n: 0, t: 0 };   // Bildratenanzeige
+/** Spielzeit = Echtzeit, auch wenn die Grafik langsam ist: ein langes Bild wird in mehrere Rechenschritte geteilt (früher lief das Spiel unter 20 Bildern je Sekunde in Zeitlupe).
+ *  Dauert schon das Rechnen lange, bleibt es bei weniger Schritten, sonst schaukelt es sich hoch. Erst unter etwa 7 Bildern je Sekunde wird die Zeit gedehnt. */
+let rechenzeit = 0;
+function schritte(raw, tempo) {
+  const roh = Math.min(raw, 0.15), n = Math.max(1, Math.min(roh > 0.036 ? Math.ceil(roh * 30) : 1, rechenzeit > 0 ? Math.floor(roh * 550 / rechenzeit) : 1)), dt = Math.min(roh / n, 0.05) * tempo, t0 = performance.now();
+  for (let i = 0; i < n; i++) step(dt);
+  rechenzeit += ((performance.now() - t0) / n - rechenzeit) * 0.15; return dt * n;
+}
 function frame() {
   requestAnimationFrame(frame);
   const raw = clock.getDelta(); if (G.ruhe) return;   // Prüfwerkzeuge rechnen ihre Bilder selbst (die Grafikkarte bleibt kühl)
@@ -571,8 +579,7 @@ function frame() {
   if (G.running && !G.paused && Input.actHit('slow')) { G.slowOn = !G.slowOn; }
   G.slowK += ((G.slowOn && G.running ? 0.25 : 1) - G.slowK) * (1 - Math.exp(-Math.min(raw, 0.05) * 9)); if (G.slowK > 0.995) G.slowK = 1;
   $('slowmo').classList.toggle('hidden', !(G.slowOn && G.running));
-  const dt = Math.min(raw, 0.05) * Math.min(G.timeScale ?? 1, G.slowK);
-  step(dt);
+  const dt = schritte(raw, Math.min(G.timeScale ?? 1, G.slowK));
   render(dt);
   dynRes(raw); autoQuality(raw);
   if (G.settings.showFps) {   // Anzeige: Bildrate, Bildzeit und interne Auflösung (Anteil der vollen Bildschirmschärfe)

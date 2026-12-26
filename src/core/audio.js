@@ -31,7 +31,8 @@ export class Audio {
     const C = window.AudioContext || window.webkitAudioContext;
     if (!C) return;
     const ctx = this.ctx = new C({ latencyHint: 0.02 });   // 20 ms Puffer: unter Last kein Knacken und kein Abreißen, zu hören ist die Verzögerung nicht
-    this.stimmen = 0; this.motoren = null; this.wT = 0; this.wZeit = -1; this.wStill = 0;
+    ctx.createPanner().panningModel = 'HRTF';   // lädt die Kopfübertragung schon jetzt, sonst wären die ersten Klänge stumm
+    this.stimmen = 0; this.strahlen = 8; this.motoren = null; this.wT = 0; this.wZeit = -1; this.wStill = 0;
     this.master = ctx.createGain(); this.master.gain.value = G.settings.vol;
     // Begrenzer: schnelle Kompression, damit Feuerstöße laut, aber nicht übersteuert klingen
     const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -12; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.0015; comp.release.value = 0.18;
@@ -102,7 +103,7 @@ export class Audio {
     const inp = ctx.createGain(); inp.gain.value = gain;
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = sp ? sp.lp : 20000; lp.Q.value = 0.5;
     const dry = ctx.createGain(); dry.gain.value = sp ? sp.g : 1;
-    const pan = ctx.createStereoPanner(); pan.pan.value = sp ? sp.pan : 0;
+    const pan = this._richtung(sp);
     inp.connect(lp); lp.connect(dry); dry.connect(pan); pan.connect(this.master);
     if (wet > 0) {
       const ko = ctx.createGain(), ki = ctx.createGain(), k = this.indoorK || 0;
@@ -110,6 +111,27 @@ export class Audio {
       lp.connect(ko); ko.connect(this.sendOut); lp.connect(ki); ki.connect(this.sendIn); inp._weg = [inp, lp, dry, pan, ko, ki]; return inp;
     }
     inp._weg = [inp, lp, dry, pan]; return inp;
+  }
+  /** Richtung: Quellen mit Ort laufen über einen Raumklang-Knoten (HRTF: vorn, hinten, oben und unten sind mit Kopfhörern zu unterscheiden). Er hängt an der Welt, dreht sich also mit dem Kopf mit.
+   *  Weit entfernte Klänge, sehr viele auf einmal und niedrige Grafikstufen nehmen die billige Rechnung. Lautstärke über die Entfernung macht _spatial */
+  _richtung(sp) {
+    const ctx = this.ctx; if (!sp || !Number.isFinite(sp.x) || sp.d < 0.4) { const p = ctx.createStereoPanner(); p.pan.value = sp ? sp.pan : 0; return p; }
+    const p = ctx.createPanner(); p.panningModel = sp.d < 160 && this.stimmen < 26 && G.settings.quality > 1 ? 'HRTF' : 'equalpower'; p.distanceModel = 'linear'; if (p.panningModel === 'HRTF') { p.refDistance = 0; p.maxDistance = 1; p.rolloffFactor = 0.2; } else p.rolloffFactor = 0;   // der Raumklang ist rund 2 dB lauter als das einfache Panorama: gleicht sich so ohne weiteren Knoten aus
+    this._stelle(p, sp.x, sp.y, sp.z); return p;
+  }
+  _stelle(p, x, y, z) { if (p.positionX) { p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z; } else p.setPosition(x, y, z); }
+  /** Ohren an der Kamera */
+  _ohren() {
+    const L = this.ctx.listener, c = G.camera; if (!c || !Number.isFinite(c.position.x)) return; const e = c.matrixWorld.elements, p = c.position, fx = -e[8], fy = -e[9], fz = -e[10], ux = e[4], uy = e[5], uz = e[6]; if (!Number.isFinite(fx + ux)) return;
+    if (L.positionX) { L.positionX.value = p.x; L.positionY.value = p.y; L.positionZ.value = p.z; L.forwardX.value = fx; L.forwardY.value = fy; L.forwardZ.value = fz; L.upX.value = ux; L.upY.value = uy; L.upZ.value = uz; } else { L.setPosition(p.x, p.y, p.z); L.setOrientation(fx, fy, fz, ux, uy, uz); }
+  }
+  /** Was steht zwischen Ohr und Quelle? 0 = nichts, 0.4 = der Schall kommt noch oben herum, 1 = Wand oder Hügel. Wird kurz gemerkt, je Bild nur wenige Strahlen */
+  _verdeckt(x, y, z, d) {
+    const W = G.world, c = G.camera.position; if (!W || !W.schallFrei || d < 1.2) return 0; const M = this.dicht || (this.dicht = new Map()), k = Math.round(x / 1.5) + ',' + Math.round(y / 1.5) + ',' + Math.round(z / 1.5), m = M.get(k), t = G.time;
+    if (m && Math.abs(t - m.t) < 0.3) return m.v; if (this.strahlen <= 0) return m ? m.v : 0; this.strahlen--; if (M.size > 300) M.clear();
+    const s = 0.35 / d, X = x + (c.x - x) * s, Y = y + 0.25, Z = z + (c.z - z) * s; let v = 0;
+    if (!W.schallFrei(c.x, c.y, c.z, X, Y, Z)) v = W.schallFrei(c.x, c.y + 1.1, c.z, X, Y + 1.6, Z) && W.schallFrei(c.x, c.y, c.z, c.x, c.y + 1.1, c.z) ? 0.4 : 1;
+    M.set(k, { t, v }); return v;
   }
   _play(buf, dest, t, rate = 1) {
     const s = this.ctx.createBufferSource(); s.buffer = buf; s.playbackRate.value = rate; s.connect(dest); s.start(t); this._bis(s, dest, [s]);
@@ -124,7 +146,7 @@ export class Audio {
   }
   frame() {
     this.budget = this.stimmen > 110 ? 2 : this.stimmen > 70 ? 7 : 14;   // sehr viele Klänge gleichzeitig: leise Nebengeräusche weglassen statt den Ton zu überlasten
-    this.wache();
+    this.wache(); this.strahlen = 8; if (this.ctx && G.running) this._ohren();
     // Hörer im Gebäude? (Dach über dem Kopf und Wände ringsum) -> Innenraumhall
     if (this.ctx && G.running && G.world && G.camera && (this.indoorT -= G.dt || 0.016) <= 0) {
       this.indoorT = 0.35;
@@ -153,9 +175,10 @@ export class Audio {
     const yaw = G.player && Number.isFinite(G.player.yaw) ? G.player.yaw : 0;
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
     const pan = d > 0.5 ? Math.max(-1, Math.min(1, (dx * rx + dz * rz) / d)) * 0.85 : 0;
-    const g = 1 / (1 + d * 0.06) ** 1.3;
-    const lp = Math.max(500, 18000 / (1 + d * 0.05));
-    return { g, pan, delay: d / SOUND_SPEED, lp, d };
+    const v = this._verdeckt(x, y, z, d);
+    const g = 1 / (1 + d * 0.06) ** 1.3 * (1 - 0.5 * v);
+    const lp = Math.max(420, 18000 / (1 + d * 0.05) * (1 - v) + v * 1500 / (1 + d * 0.012));
+    return { g, pan, delay: d / SOUND_SPEED, lp, d, x, y, z, v };
   }
 
   _out(sp) {
@@ -163,7 +186,7 @@ export class Audio {
     if (sp && !(Number.isFinite(sp.g) && Number.isFinite(sp.pan) && Number.isFinite(sp.lp))) sp = null;
     const g = ctx.createGain(); g.gain.value = sp ? sp.g : 1;
     const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = sp ? sp.lp : 20000;
-    const p = ctx.createStereoPanner(); p.pan.value = sp ? sp.pan : 0;
+    const p = this._richtung(sp);
     g.connect(f); f.connect(p); p.connect(this.master); g._weg = [g, f, p];
     return g;
   }

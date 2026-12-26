@@ -35,14 +35,14 @@ const seiten = (P) => { const L = { vorn: [1e9, -1e9, 1e9, -1e9], hinten: [1e9, 
 const mat = (x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')), new THREE.Vector3(s, s, s));
 
 // ---------------------------------------------------------------- Autos
-const LACK = S.paint, STAHL = S.steel, GUMMI = 0x17181a;
+const LACK = S.paint, KLAR = S.paint + 0.4, STAHL = S.steel, GUMMI = 0x17181a;   // KLAR: Autolack mit Klarlack (surface.js)
 /** Ein Auto: { teile, rad, scheiben, lampen } – Karosserieteile nehmen den Lack an */
 export function autoTeile(art, felge = 0xa4a8ac) {
   const M = WF.meta(art, 'karosse'), has = new Set(WF.names(art)), T = (n, c, s, o) => (has.has(n) ? [art, n, c, s, o] : null), R = M.rad, D = [];
   for (const [x, z] of [[1, R.v], [-1, R.v], [1, R.h], [-1, R.h]]) { const m = mat(x * R.x, R.y, z, 0, x * Math.PI / 2); D.push([art, 'reifen', GUMMI, -1, { m, w: 0.5, starr: true }], [art, 'felge', felge, STAHL, { m, starr: true }], [art, 'muttern', 0x6d7074, STAHL, { m, nah: true, starr: true }]); }
   if (M.ersatz) { const m = mat(...M.ersatz, 0, Math.PI, 0); D.push([art, 'reifen', GUMMI, -1, { m, w: 0.5, starr: true }], [art, 'felge', felge, STAHL, { m, starr: true }], [art, 'muttern', 0x6d7074, STAHL, { m, nah: true, starr: true }]); }
-  return { meta: M, teile: [T('karosse', 0xffffff, LACK, { t: true, w: 0.05 }), T('spiegel', 0xffffff, LACK, { t: true, w: 0.05 }), T('anbau', 0xffffff, LACK, { t: true, w: 0.05 }), T('unterboden', 0x141517, -1), T('fugen', 0x0b0b0c, -1), T('dichtung', 0x121314, -1), T('kunststoff', 0x26282b, S.cloth, { w: 0.6 }), T('chrom', 0xc4c8cc, STAHL), T('grill', 0x2a2c2f, STAHL), T('traeger', 0x1b1c1e, LACK + 0.2), T('dunkelglas', 0x0a0c0e, LACK + 0.1, { w: 0 }),
-    T('reflektor', 0xd4d8db, STAHL, { w: 0 }), T('birne', 0xf4f0e2, -1, { nah: true }), T('rot', 0x8c1310, LACK + 0.1, { w: 0 }), T('orange', 0xc8650e, LACK + 0.1, { w: 0 }), T('weiss', 0xe4e4de, LACK + 0.1, { w: 0 }), T('schild', 0xe9e9e4, S.druck + 0.1, { w: 0, ort: 'kennzeichen' }),
+  return { meta: M, teile: [T('karosse', 0xffffff, KLAR, { t: true, w: 0.05 }), T('spiegel', 0xffffff, KLAR, { t: true, w: 0.05 }), T('anbau', 0xffffff, KLAR, { t: true, w: 0.05 }), T('unterboden', 0x141517, -1), T('fugen', 0x0b0b0c, -1), T('dichtung', 0x121314, -1), T('kunststoff', 0x26282b, S.cloth, { w: 0.6 }), T('chrom', 0xc4c8cc, STAHL), T('grill', 0x2a2c2f, STAHL), T('traeger', 0x1b1c1e, LACK + 0.2), T('dunkelglas', 0x0a0c0e, KLAR, { w: 0 }),
+    T('reflektor', 0xd4d8db, STAHL, { w: 0 }), T('birne', 0xf4f0e2, -1, { nah: true }), T('rot', 0x7a0f0c, KLAR, { w: 0 }), T('orange', 0xb3560a, KLAR, { w: 0 }), T('weiss', 0xd6d6d0, KLAR, { w: 0 }), T('schild', 0xe9e9e4, S.druck + 0.1, { w: 0, ort: 'kennzeichen' }),
     T('innen', 0x26272a, S.cloth), T('sitze', 0x35363a, S.cloth), T('himmel', 0x8b867c, S.cloth), T('innenspiegel', 0x17181a, -1, { nah: true }), T('holz', 0x6b5233, S.planks), ...D].filter(Boolean) };
 }
 /** Trefferform aus Teilen eines Modells (Nahform, in Modellkoordinaten), geteilt */
@@ -101,7 +101,7 @@ const LISTE = {
   laden: [[H, 'laden', 0xffffff, S.paint, { t: true, w: 0.8 }], [H, 'ladenband', 0x26282a, S.steel, NAHT]],
   tuerrahmen: [[H, 'tuerrahmen', 0xffffff, S.paint, { t: true, w: 0.7 }]], tuerblatt: [[H, 'tuerblatt', 0xffffff, S.paint, { t: true, w: 0.7 }], [H, 'tuergriff', 0xa0a4a6, S.steel, NAHT]],
   brettertuer: [[H, 'brettertuer', 0xffffff, S.planks, T1], [H, 'langband', 0x26282a, S.rust, NAHT]],
-  lampe: [[H, 'lampe', 0x2e4a3e, S.paint], [H, 'birne', 0xf4eed8, S.plastic]], schornkopf: [[H, 'schornkopf', 0x9b968a, S.concrete], [H, 'schornrohr', 0xa8583c, S.clay]],
+  lampe: [[H, 'lampe', 0x2e4a3e, S.paint], [H, 'birne', 0xf4eed8, S.plastic]], schornkopf: [[H, 'schornkopf', 0x9b968a, S.concrete], [H, 'schornrohr', 0x86604c, S.clay]],
   holz: [[K, 'scheite', 0x7a5c40, S.bark], [K, 'scheitenden', 0xc09a66, S.planks]],
   // abgestellter Transporthubschrauber (der fliegende steht in hubschrauber.js); Blätter hängen im Stand leicht durch
   heli: [[HS, 'zelle', 0xffffff, S.paint, { t: true, w: 0.18 }], [HS, 'tuer', 0xffffff, S.paint, { t: true, w: 0.3 }], [HS, 'fugen', 0x14150f, -1], [HS, 'dichtung', 0x0e0f0d, -1], [HS, 'scheiben', 0x0a0d0f, S.paint + 0.1, { w: 0 }], [HS, 'tuerglas', 0x0a0d0f, S.paint + 0.1, { w: 0 }], [HS, 'boden', 0x3a3c36, S.paint, { w: 0.9 }],

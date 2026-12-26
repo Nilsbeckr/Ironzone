@@ -548,7 +548,7 @@ ${platten ? `  float drA = 0.0, blech = 0.0; vec3 drC = vec3(0.03, 0.032, 0.036)
   vec3 w2 = dreh * vWPos, n2 = dreh * n, k2 = dreh * blick, l2 = dreh * sonne, w3 = w2; vec2 versatz = vec2(0.0); float fleck = 0.0;${platten ? '' : ' float blech = 0.0;'}
   if (sT == 0.0 || sT == 3.0) {   // Putz und Lehm: kein Muster, das sich alle zwei Meter wiederholt; stellenweise ist er abgefallen
     float vz = rausch((w2.xz + w2.y * vec2(0.6, 0.9)) * 0.041 + 0.17) * 11.0, vi = floor(vz) + step(fract(sWurf + 0.618), smoothstep(0.35, 0.65, fract(vz))); versatz = fract(vec2(vi * 0.379, vi * 0.713)); }
-  float abn = sT == 16.0 ? fas : 0.0; if (sT == 16.0) fas = 0.0;   // beim Lack ist die Zehntelstelle die Abnutzung: 0 üblich, 1 neu, 2 stark, 3 Schrott
+  float abn = sT == 16.0 ? fas : 0.0; if (sT == 16.0) fas = 0.0;   // beim Lack ist die Zehntelstelle die Abnutzung: 0 üblich, 1 neu, 2 stark, 3 Schrott, 4 Klarlack (Autos)
   if (fas > 0.5) { if (fas < 1.5) { w3 = w3.yxz; n2 = n2.yxz; k2 = k2.yxz; l2 = l2.yxz; } else if (fas < 2.5) { w3 = w3.xzy; n2 = n2.xzy; k2 = k2.xzy; l2 = l2.xzy; } else { w3 = w3.zyx; n2 = n2.zyx; k2 = k2.zyx; l2 = l2.zyx; } }
   vec4 A; vec3 nl; surfTri(sT, w3, n2, k2, l2, nah, versatz, A, nl, sRough); nl = fas < 0.5 ? nl : fas < 1.5 ? nl.yxz : fas < 2.5 ? nl.xzy : nl.zyx;
   if (sT == 0.0) {   // Putz: überwiegend heil, abgeplatzt nur in Flecken und unten am Sockel
@@ -558,8 +558,9 @@ ${platten ? `  float drA = 0.0, blech = 0.0; vec3 drC = vec3(0.03, 0.032, 0.036)
   if (sT == 1.0) {   // Backstein: über Jahrzehnte verrußt, stellenweise ausgewaschen und nachgebessert; nie eine gleichmäßig rote Fläche
     vec2 bv = w2.xy + w2.zy; float a1 = rausch(bv * 0.105 + 0.43), a2 = rausch(vec2(bv.x * 0.31, bv.y * 0.12) + 0.71), g = dot(A.rgb, vec3(0.3333));
     float russ = smoothstep(0.40, 0.70, a1 * 0.6 + a2 * 0.4), hell = smoothstep(0.60, 0.36, a1 * 0.45 + a2 * 0.55); A.rgb = mix(vec3(g), A.rgb, mix(0.80, 0.55, russ)) * mix(0.86, 0.50, russ) * mix(vec3(1.0), vec3(1.10, 1.09, 1.06), hell); sRough = min(1.0, sRough + 0.04 * russ); }
+  vec3 tintAlt = diffuseColor.rgb;
   if (sT == 16.0) {   // Lack: Abplatzer mit Rost, blanke Kratzer, Rostfahnen; oben ausgeblichen und staubig, unten am stärksten mitgenommen
-    float hb = vWPos.y - texture2D(gndTex, vWPos.xz / (2.0 * gndHalf) + 0.5).r, M = A.a, fl = rausch((w2.xy + w2.zy) * 0.23 + 0.37), ab = abn < 0.5 ? 0.34 : abn < 1.5 ? 0.0 : abn < 2.5 ? 0.66 : 0.95;
+    float hb = vWPos.y - texture2D(gndTex, vWPos.xz / (2.0 * gndHalf) + 0.5).r, M = A.a, fl = rausch((w2.xy + w2.zy) * 0.23 + 0.37), klar = step(3.5, abn), ab = klar > 0.5 ? 0.0 : abn < 0.5 ? 0.34 : abn < 1.5 ? 0.0 : abn < 2.5 ? 0.66 : 0.95;
     ab = clamp(ab * (0.45 + 1.25 * smoothstep(0.30, 0.68, fl * 0.7 + macro * 0.3)) + step(0.01, ab) * 0.22 * smoothstep(0.5, 0.0, hb) * step(-0.6, hb), 0.0, 1.0) * uWetter;
     float sw = mix(1.08, 0.36, ab), cp = smoothstep(sw - 0.03, sw + 0.05, M), frei = smoothstep(0.30, 0.12, M), wand = smoothstep(0.75, 0.3, n.y), fa, sz; { vec2 q = clamp(1.02 - A.gb / max(A.r, 0.05), 0.0, 1.0); fa = q.x * 1.4 * frei * wand * min(ab * 1.6, 1.0); sz = max(q.y - 0.04, 0.0) * frei * ab; } vec3 lk = ${platten ? 'mix(diffuseColor.rgb, drC, drA)' : 'diffuseColor.rgb'} * mix(1.0, 0.80, uWetter * step(0.01, ab)) * mix(0.86, A.r, frei) * (1.0 - sz);
     float oben = smoothstep(0.4, 0.95, n.y) * uWetter, gr = dot(lk, vec3(0.3, 0.59, 0.11)); lk = mix(lk, vec3(gr) * 1.08 + 0.008, 0.08 + 0.20 * oben); lk = mix(lk, vec3(0.150, 0.128, 0.100), oben * step(0.01, ab) * (0.08 + 0.34 * smoothstep(0.35, 0.65, rausch(w2.xz * 0.61))));
@@ -568,11 +569,18 @@ ${platten ? `  float drA = 0.0, blech = 0.0; vec3 drC = vec3(0.03, 0.032, 0.036)
       vec2 g2 = (abs(n2.x) > abs(n2.z) ? w2.zy : w2.xy) * 0.083 + 0.31 + versatz; vec4 A2 = entpackt(texture(surfA, vec3(g2, 16.0), uMip.x)); float f1 = rausch((w2.xy + w2.zy) * 2.3 + w2.y), s2 = mix(1.0, 0.44, ab), c2 = smoothstep(s2 - 0.03, s2 + 0.03, A2.a + (f1 - 0.5) * 0.42) * step(0.10, A2.a), fr2 = smoothstep(0.30, 0.12, A2.a);
       lk = mix(lk, vec3(0.165, 0.086, 0.044), clamp(1.0 - A2.g / max(A2.r, 0.05), 0.0, 1.0) * 1.4 * fr2 * wand * ab * 0.75); rst = mix(rst, mix(vec3(0.120, 0.052, 0.028), vec3(0.270, 0.125, 0.055), smoothstep(0.36, 0.62, f1)), c2 * (1.0 - cp)); cp = max(cp, c2); }
     diffuseColor.rgb = vec3(1.0); A = vec4(mix(lk, rst, cp), 0.0); sRough = mix(0.40 + 0.22 * ab + 0.25 * oben + 0.2 * fa, 0.86, cp); nl = normalize(mix(n2, nl, cp));
-    if (blech > 0.5) { vec2 dp = (abs(n2.x) > abs(n2.z) ? w2.zy : w2.xy) * vec2(0.17, 0.12) + versatz; float d0 = rausch(dp); vec2 dg = vec2(rausch(dp + vec2(0.012, 0.0)) - d0, rausch(dp + vec2(0.0, 0.012)) - d0) * 1.5; nl = normalize(nl + (abs(n2.x) > abs(n2.z) ? vec3(0.0, dg.y, dg.x) : vec3(dg.x, dg.y, 0.0))); } }   // Beulen im dünnen Blech
+    if (klar > 0.5) {   // Autolack unter Klarlack: spiegelt scharf, wo er sauber ist. Obenauf liegt Staub mit eingetrockneten Regentropfen, unten Spritzdreck von der Straße
+      vec2 su = abs(n2.x) > abs(n2.z) ? w2.zy : w2.xy; float s1 = rausch(w2.xz * 0.83 + 0.2), s2 = rausch(w2.xz * 7.3), s3 = rausch(su * vec2(5.1, 3.7)), lauf = rausch(vec2(su.x * 3.9, su.y * 0.22)),
+      s4 = rausch(w2.xz * 23.0), s5 = rausch(w2.xz * 61.0), korn = clamp(0.5 + (s2 - 0.5) * 0.9 + (s4 - 0.5) * 1.5 + (s5 - 0.5) * 1.3, 0.0, 1.0); float st = uWetter * (oben * (0.05 + 0.26 * korn * (0.35 + 0.65 * smoothstep(0.30, 0.70, s1))) + wand * 0.10 * smoothstep(0.42, 0.72, lauf)), sp = uWetter * step(-0.6, hb) * smoothstep(0.62, 0.08, hb + (s3 - 0.5) * 0.55 + (s1 - 0.5) * 0.3) * wand * 0.72;
+      vec3 bl = pow(max(${platten ? 'mix(tintAlt, drC, drA)' : 'tintAlt'}, 0.0), vec3(1.4)); A.rgb = mix(mix(bl * (0.97 + 0.06 * s1), vec3(0.205, 0.178, 0.140), st), vec3(0.128, 0.103, 0.074) * (0.75 + 0.5 * s3), sp); sRough = clamp(0.11 + 0.75 * st + 0.8 * sp, 0.11, 0.95); nl = n2; }
+    if (blech > 0.5 && klar < 0.5) { vec2 dp = (abs(n2.x) > abs(n2.z) ? w2.zy : w2.xy) * vec2(0.17, 0.12) + versatz; float d0 = rausch(dp); vec2 dg = vec2(rausch(dp + vec2(0.012, 0.0)) - d0, rausch(dp + vec2(0.0, 0.012)) - d0) * 1.5; nl = normalize(nl + (abs(n2.x) > abs(n2.z) ? vec3(0.0, dg.y, dg.x) : vec3(dg.x, dg.y, 0.0))); } }   // Beulen im dünnen Blech
   vec3 tintC = A.rgb;
   diffuseColor.rgb = mix(mix(diffuseColor.rgb, surfMean(sT), surfAbs(sT)) * tintC, tintC, festAnteil(sT, A)) * (0.84 + 0.32 * macro);
   ${platten ? 'if (sT == 2.0) diffuseColor.rgb = mix(diffuseColor.rgb, drC, drA);' : ''}
-  if (sT == 25.0) { float gl = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)); float mo = smoothstep(0.5, 0.75, macro) * max(n.y, 0.0); diffuseColor.rgb = mix(vec3(gl), diffuseColor.rgb, 0.92 - 0.3 * mo) * mix(vec3(0.95), vec3(0.66, 0.70, 0.58), mo); }   // einzelner Ziegelton: gealtert, stellenweise Moos und Ruß
+  if (sT == 25.0) {   // gebrannter Ton: Brandflecken, Kalkausblühungen, feine Drehrillen, unten Erde; an Dachteilen stellenweise Moos und Ruß
+    float gl = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), mo = smoothstep(0.5, 0.75, macro) * max(n.y, 0.0), t1 = rausch(w2.xz * 1.9 + w2.y * vec2(0.9, 1.3)), t2 = rausch((w2.xy + w2.zy) * 7.3), t3 = rausch(vec2((w2.x + w2.z) * 0.9, w2.y * 21.0)), kalk = smoothstep(0.50, 0.80, t1 * 0.6 + t2 * 0.4) * (1.0 - abs(n.y));
+    diffuseColor.rgb = mix(vec3(gl), diffuseColor.rgb, 0.74 - 0.2 * mo) * mix(vec3(0.95), vec3(0.66, 0.70, 0.58), mo) * (0.66 + 0.5 * t1 + 0.22 * t2) * (0.93 + 0.14 * t3); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.26, 0.21), kalk * 0.34);
+    sRough = 0.93; sNw = normalize(sNw + vec3(0.0, (t3 - 0.5) * 0.55 * (1.0 - abs(n.y)), 0.0) + (t2 - 0.5) * 0.12); }
   if (sT == 7.0) { float mo = smoothstep(0.62, 0.86, n.y + (macro - 0.5) * 0.9 + (A.r - 1.0) * 0.125) * uMoos; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.052, 0.068, 0.022) * (0.6 + A.g * 0.5), mo * 0.85); }   // Fels: oben bemoost
   sRough = clamp(sRough + (macro - 0.5) * 0.12, 0.04, 1.0);
   sMetal = surfMetal(sT);
@@ -607,7 +615,7 @@ if (sDurch.g > 0.0) {   // Licht von der anderen Seite: Sonne, wo sie hinscheint
 }
 #endif`);
   };
-  material.customProgramCacheKey = () => 'surf28-' + mode;
+  material.customProgramCacheKey = () => 'surf32-' + mode;
   material.needsUpdate = true;
   return material;
 }

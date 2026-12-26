@@ -461,6 +461,9 @@ export class PhysicsWorld {
     return !this.raycast(ax, ay, az, dx / L, dy / L, dz / L, L - 0.05, filter);
   }
 
+  /** Weg frei für den Schall? Rechnet mit eigenem Ergebnis: der Ton fragt oft mitten in einer Trefferrechnung, die this.hit noch braucht */
+  schallFrei(ax, ay, az, bx, by, bz) { const h = this.hit; this.hit = this._hitS ||= {}; const f = this.lineClear(ax, ay, az, bx, by, bz, 'bullet'); this.hit = h; return f; }
+
   /** Gitterzellen entlang eines 2D-Segments (Amanatides & Woo) */
   _walk(x0, z0, x1, z1, fn) {
     const cs = this.cs;

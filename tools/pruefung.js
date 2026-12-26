@@ -23,7 +23,7 @@ export async function stelle(a, n = 24) {   // a: Ansicht oder ihr Name
   const p = [von[0], boden(von[0], von[1]) + von[2], von[1]], q = [nach[0], boden(nach[0], nach[1]) + nach[2], nach[1]];
   const setz = () => { K.position.set(...p); K.lookAt(...q); K.fov = fov; K.updateProjectionMatrix(); K.updateMatrixWorld(); P.vmRoot.visible = !!x.waffe; };
   if (!P.update0) P.update0 = P.update; const dx = q[0] - p[0], dz = q[2] - p[2];
-  if (x.waffe) { P.s.pos.set(p[0], p[1] - 1.62, p[2]); P.yaw = Math.atan2(-dx, -dz); P.pitch = Math.atan2(q[1] - p[1], Math.hypot(dx, dz)); P.vel?.set?.(0, 0, 0); for (let i = 0; i < 40; i++) P.update0.call(P, 1 / 60); } else P.s.pos.set(600, -90, 600);
+  if (x.waffe) { P.s.pos.set(p[0], p[1] - 1.62, p[2]); P.yaw = Math.atan2(-dx, -dz); P.pitch = Math.atan2(q[1] - p[1], Math.hypot(dx, dz)); P.vel?.set?.(0, 0, 0); P.s.drawT = 0; P.vm.holster = 0; for (let i = 0; i < 40; i++) P.update0.call(P, 1 / 60); } else P.s.pos.set(600, -90, 600);
   P.update = setz; setz(); if (g.indirekt && g.indirekt.an) { g.indirekt.sofort(K); } if (g.flora) g.flora.lodN = 0; if (g.req) g.req.n = 0; const ts = g.timeScale; g.timeScale = 0;
   for (let i = 0; i < n; i++) { if (i === (n >> 1) || i === n - 3) g.post.hellNeu = true; g.debugStep(1, 1 / 240); if (i % 4 === 3) await pause(1); }   // hellNeu: das Auge hat sich schon an den Ort gewöhnt
   g.timeScale = ts;

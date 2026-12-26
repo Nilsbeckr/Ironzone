@@ -72,12 +72,14 @@ function gunSurface(mat, metal, key) {
   mat.customProgramCacheKey = () => 'gunsurf6' + (metal ? 'M' : 'P');
 }
 
-const cache = new Map();
+const cache = new Map(), _abgedunkelt = new THREE.Color();
+/** schwarze Oberflächen: brüniert, eloxiert oder Kunststoff. Im Tageslicht sind sie fast so dunkel wie ihr eigener Schatten */
+const SCHWARZ = new Set(['blk', 'gun', 'dark', 'anod', 'nitride', 'polym', 'polstip', 'stip', 'check', 'park', 'grey', 'rubber', 'rubber2', 'ribs', 'pflaume', 'pflstip', 'leder2', 'schaum']);
 /** Material nach Schlüssel. detailed = PBR (Ego-Ansicht), sonst Lambert (3. Person, günstig) */
 export function gmat(key, detailed, smooth) {
   const id = key + (detailed ? 'D' : 'L') + (smooth ? 'S' : 'F');
   if (cache.has(id)) return cache.get(id);
-  const [c, r, m] = DEF[key] || DEF.blk;
+  const [c0, r, m] = DEF[key] || DEF.blk, c = _abgedunkelt.set(c0); if (SCHWARZ.has(key)) c.multiplyScalar(0.6);
   let mat;
   if (detailed) {
     mat = new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, flatShading: !smooth });

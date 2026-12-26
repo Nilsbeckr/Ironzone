@@ -367,7 +367,7 @@ export class ViewModel {
       this.shade = (this.shade ?? 1) + ((this.shadeTarget ?? 1) - (this.shade ?? 1)) * Math.min(1, dt * 7);
       this.sun.color.copy(A.sunCol); this.sun.intensity = this.shade;
       // Umgebungslicht und Spiegelungen aus dem Himmel der Karte, in die Blickrichtung gedreht
-      if (this.scene.environment !== A.envMap) { this.scene.environment = A.envMap; this.scene.environmentIntensity = G.scene.environmentIntensity * 0.9; this.hemi.intensity = 0; this.fill.intensity = 0.42; this.fill.color.set(0xf1f2f4); this.fill.position.set(-0.8, 0.9, 1.2); }   // leichte Aufhellung von der Kameraseite: die Waffe bleibt lesbar
+      if (this.scene.environment !== A.envMap) { this.scene.environment = A.envMap; this.scene.environmentIntensity = G.scene.environmentIntensity * 0.9; this.hemi.intensity = 0; this.fill.intensity = 0.2; this.fill.color.set(0xf1f2f4); this.fill.position.set(-0.8, 0.9, 1.2); }   // leichte Aufhellung von der Kameraseite: die Waffe bleibt lesbar
       _e2.setFromQuaternion(G.camera.quaternion, 'YXZ'); this.scene.environmentRotation.set(-_e2.x, -_e2.y, -_e2.z, 'YXZ');
       if (G.night) { this.fill.intensity = 0.05; const F = G.flashlight; this.spill.intensity = F ? F.k * F.adapt * (0.035 + 0.6 / (1 + (F.weit / 1.7) ** 2)) : 0; }   // nachts keine Aufhellung, nur das zurückgeworfene Lampenlicht: vor einer nahen Wand viel, ins Freie fast nichts
       GLASLICHT.setScalar(G.night ? 0.02 : 1);
