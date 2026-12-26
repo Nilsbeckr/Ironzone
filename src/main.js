@@ -34,6 +34,8 @@ import { renderIcons, iconFor } from './ui/icons.js';
 import { Showcase } from './ui/showcase.js';
 import { Bild, QUALITY_NAMES } from './core/bild.js';
 import { Schatten } from './core/schatten.js';
+import { Indirekt } from './core/indirekt.js';
+import { Dunst } from './core/dunst.js';
 import { Grass } from './world/grass.js';
 import { Streu } from './world/streu.js';
 import { umland } from './world/umland.js';
@@ -56,6 +58,7 @@ const surfacesReady = Promise.all([preloadSurfaceImages(), preloadSkies(), ladeF
 const params = new URLSearchParams(location.search);
 window.G = G; // zum Debuggen in der Konsole
 window.__errors = [];
+{ const alt = console.error; console.error = (...a) => { const s = String(a[0]); if (s.includes('Shader Error')) window.__errors.push(s.replace(/[\s\S]*?(ERROR: )/, 'Shader: $1').slice(0, 500)); alt.apply(console, a); }; }   // Shaderfehler wirft three.js nicht, es schreibt sie nur in die Konsole
 addEventListener('error', (e) => { window.__errors.push(String((e.error && e.error.stack) || e.message).slice(0, 500)); });
 
 // ---------------------------------------------------------------- Einstellungen
@@ -72,7 +75,8 @@ renderer.autoClear = false;
 renderer.toneMapping = THREE.NeutralToneMapping;   // Menü/Waffenbilder; im Spiel filmische Abbildung (siehe render)
 renderer.toneMappingExposure = 1.0;
 $('app').prepend(renderer.domElement);
-const post = G.post = new Bild(renderer), schatten = G.schatten = post.schatten = new Schatten(renderer);
+const post = G.post = new Bild(renderer), schatten = G.schatten = post.schatten = new Schatten(renderer), indirekt = G.indirekt = post.indirekt = new Indirekt(renderer, schatten), dunst = G.dunst = post.dunst = new Dunst(renderer, schatten, indirekt);
+dunst.lampe = () => { const F = G.flashlight, L = F && F.light; return L ? { k: L.intensity, cos: Math.cos(L.angle), pos: F.pos, dir: F.dir, farbe: L.color } : null; };
 G.renderer = renderer;
 const camera = G.camera = new THREE.PerspectiveCamera(G.settings.fov, innerWidth / innerHeight, 0.05, 1500);
 // Interne Auflösung je Qualitätsstufe. Ausgegeben wird immer in voller Bildschirmauflösung: die zeitliche Hochskalierung (bild.js) sammelt die fehlenden Punkte über mehrere Bilder ein
@@ -153,7 +157,7 @@ $('fov').oninput = (e) => { G.settings.fov = +e.target.value; syncSettingsUI(); 
 $('vol').oninput = (e) => { G.settings.vol = +e.target.value; G.audio.setVolume(G.settings.vol); syncSettingsUI(); saveSettings(); };
 $('schuss').onchange = (e) => { G.settings.schuss = e.target.value; saveSettings(); };
 $('schuss-probe').onclick = (e) => { e.preventDefault(); G.audio.init(); const w = G.player && G.player.weapon, d = w && w.def && !w.def.melee ? w.def : WEAPONS.sturmgewehr; for (let i = 0; i < 4; i++) setTimeout(() => G.audio.shot(d.sound, 0, 0, 0, true, d), i < 3 ? i * 95 : 1000); };   // kurzer Feuerstoß, dann ein Einzelschuss
-$('quality').onchange = (e) => { G.settings.quality = +e.target.value; autoQ.manual = true; dyn.stuck = false; dyn.block = dyn.ups = dyn.from = 0; resize(); applyShadows(); setupPost(); saveSettings(); };
+$('quality').onchange = (e) => { G.settings.quality = +e.target.value; autoQ.manual = true; dyn.stuck = false; dyn.block = dyn.ups = dyn.from = 0; resize(); applyShadows(); applyIndirekt(); setupPost(); saveSettings(); };
 $('rscale').onchange = (e) => { G.settings.rscale = +e.target.value; resize(); saveSettings(); };
 $('invert').onchange = (e) => { G.settings.invert = e.target.checked; saveSettings(); };
 $('dynres').onchange = (e) => { G.settings.dynres = e.target.checked; dyn.k = 1; dyn.stuck = false; dyn.block = dyn.from = dyn.fails = dyn.ups = 0; resize(); saveSettings(); };
@@ -224,10 +228,16 @@ function applyShadows() {
   schatten.einrichten(G.scene, G.night ? null : sun.userData.dir, q, innen || G.night ? 0 : env.wolkenSchatten ?? 0.7, env.wolkenAnteil ?? 0.57);
 }
 const L_FIG = [], WAFFENMITTE = new THREE.Vector3(0.02, -0.16, -0.42);   // Figuren für die Bewegungstabelle; Mitte des Raums, in dem Waffe und Arme liegen
+/** Indirektes Licht und Lichtschächte ab Stufe „Hoch“; Innenkarten bringen ihr eigenes indirektes Licht mit (lichtraum.js) */
+function applyIndirekt() {
+  if (!G.scene || !atmo) return; const env = G.map.env; dunst.einrichten({ atmo, q: G.settings.quality, staub: G.night ? [0.009, 0.009] : env.dunst || [0.0008, 0.014], innen: !!G.map.innen, boden: G.terrain ? G.terrain.minH : 0 }); if (post.an) dunst.groesse(post.W, post.H);
+  if (G.settings.quality < 2 || G.map.innen || G.night) return indirekt.aus();
+  if (!indirekt.an || indirekt.scene !== G.scene) indirekt.einrichten({ scene: G.scene, welt: G.world, gelaende: G.terrain, atmo, wasser: G.map.waterLevel }); indirekt.menge = G.settings.quality > 2 ? 2048 : 1024;
+}
 function updateEnv(dt) {
   const p = camera.position;
   if (atmo) atmo.update(p, G.time, G.wind);
-  if (sun) { schatten.folge(camera, G.time, G.wind, zielWeite()); blickfeld(camera, G.night ? null : sun.userData.dir); }
+  if (sun) { indirekt.folge(camera); schatten.folge(camera, G.time, G.wind, zielWeite()); blickfeld(camera, G.night ? null : sun.userData.dir); }
   const P = G.player, KC = G.killcam && G.killcam.active, da = P && P.s.alive && G.running && !KC; schatten.leib = da ? P.s.root : null; L_FIG.length = 0; for (const s of G.soldiers) if (s.alive && s.root.visible) L_FIG.push(s); post.figuren = L_FIG;
   if (da && P.vmRoot.visible && !G.night) schatten.waffe(P.vmScene, P.vm.sun.position, WAFFENMITTE); else schatten.egoAn = false;
 }
@@ -241,7 +251,7 @@ function zielWeite() {
 // ---------------------------------------------------------------- Spielstart
 function disposeScene() {
   if (!G.scene) return;
-  G.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+  indirekt.aus(); dunst.weg(); G.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   G.scene = null;
 }
 
@@ -303,7 +313,7 @@ function startMatch(test = false, mis = null) {
     // Kamera initial über die Karte
     const cb = map.bases ? map.bases[menuState.team] : { x: 0, z: 0 };
     camera.position.set(cb.x, 30, cb.z);
-    camera.lookAt(0, 0, 0);
+    camera.lookAt(0, 0, 0); applyIndirekt();
     G.running = true; G.paused = true;
     if (map.innen && G.lichtBacken !== true) raumSpiegel(renderer, G.scene, atmo, map.innen.auge);
     try { prewarm(); } catch (e) { console.warn('Vorwärmen der Shader fehlgeschlagen', e); }
@@ -397,7 +407,7 @@ function deploy(opt) {
   else if (G.mission) G.mission.ausruesten(P.s, menuState);
   else { P.s.loadout = menuState.loadout; P.s.secondary = menuState.secondary; P.s.att = menuState.att || {}; P.s.heavy = HEAVIES.includes(menuState.heavy) ? menuState.heavy : null; }
   G.match.spawnSoldier(P.s, opt);
-  P.spawn(P.s.pos.x, P.s.pos.z, P.s.yaw);
+  P.spawn(P.s.pos.x, P.s.pos.z, P.s.yaw); if (indirekt.an) { const p = camera.position.clone(); camera.position.copy(P.s.pos).add({ x: 0, y: 1.6, z: 0 }); indirekt.sofort(camera); camera.position.copy(p); }   // Licht rund um den Einsatzort fertig haben, bevor man ihn sieht
   if (G.match.mode === 'br') { G.match.brKit(P.s); P.buildViewModel(); if (G.absprung && (!params.has('test') || params.has('sprung'))) G.absprung.start(P); }
   if (G.mission) G.mission.einsatz(P);
   $('deploy').classList.add('hidden');
@@ -540,7 +550,7 @@ function autoQuality(raw) {
   const fps = autoQ.n / autoQ.acc, stall = autoQ.maxDt > 0.2; // Hintergrund-Drosselung nicht mitzählen
   autoQ.acc = autoQ.n = autoQ.maxDt = 0;
   if (stall) return;
-  const set = (q) => { G.settings.quality = q; dyn.from = 0; if (!dyn.stuck) dyn.block = dyn.ups = 0; resize(); applyShadows(); setupPost(); };
+  const set = (q) => { G.settings.quality = q; dyn.from = 0; if (!dyn.stuck) dyn.block = dyn.ups = 0; resize(); applyShadows(); applyIndirekt(); setupPost(); };
   if (autoQ.from) {
     const gain = fps / autoQ.from; autoQ.from = 0;
     if (gain < 1.08) { autoQ.done = 2; set(G.settings.quality + 1); return; }
@@ -550,12 +560,12 @@ function autoQuality(raw) {
   autoQ.low = fps < 38 ? autoQ.low + 1 : 0;
   if (autoQ.low >= 4) { autoQ.low = 0; autoQ.done++; autoQ.from = fps; autoQ.wait = 2; set(G.settings.quality - 1); }
 }
-G.debugSetQuality = (q) => { G.settings.quality = q; resize(); applyShadows(); setupPost(); };
+G.debugSetQuality = (q) => { G.settings.quality = q; resize(); applyShadows(); applyIndirekt(); setupPost(); };
 
 const fpsM = { n: 0, t: 0 };   // Bildratenanzeige
 function frame() {
   requestAnimationFrame(frame);
-  const raw = clock.getDelta();
+  const raw = clock.getDelta(); if (G.ruhe) return;   // Prüfwerkzeuge rechnen ihre Bilder selbst (die Grafikkarte bleibt kühl)
   // Zeitlupe: Taste Z (weicher Übergang, Sicht und Zielen bleiben in Echtzeit) bzw. Killcam
   if (G.running && !G.paused && Input.actHit('slow')) { G.slowOn = !G.slowOn; }
   G.slowK += ((G.slowOn && G.running ? 0.25 : 1) - G.slowK) * (1 - Math.exp(-Math.min(raw, 0.05) * 9)); if (G.slowK > 0.995) G.slowK = 1;
@@ -637,7 +647,7 @@ function setupPost() {
   nightGrade();
 }
 /** Nachtbild: kühler, weniger gesättigt, stärkere Vignette */
-function nightGrade() { const g = post.grade; if (!g) return; const u = g.material.uniforms; if (G.night) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34; u.uKurve.value.set(1.2, 1.16); u.uBlende.value.set(-0.7, 0.45); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24; u.uKurve.value.set(1.7, 1.3); u.uBlende.value.set(-1.6, 2.4); } }
+function nightGrade() { const g = post.grade; if (!g) return; const u = g.material.uniforms; if (G.night) { u.uTint.value.set(0.94, 0.98, 1.07); u.uSat.value = 0.8; u.uVignette.value = 0.34; u.uKurve.value.set(1.2, 1.16); u.uBlende.value.set(-0.7, 0.45); u.uLokal.value.set(0, 0, 0.9, 1.6); } else { u.uTint.value.set(1.02, 1.0, 0.97); u.uSat.value = 1; u.uVignette.value = 0.24; u.uKurve.value.set(1.7, 1.3); u.uBlende.value.set(-1.8, 4.6); u.uLokal.value.set(0.32, 0.2, 0.9, 1.6); } }
 function render(dt) {
   // Startbildschirm: 3D-Waffenschau hinter dem Menü
   if (!G.running && !$('menu').classList.contains('hidden')) { if (!showcase || menu.page !== 'arms') return;   // sonst zeigt das Menü Bilder, die Grafikkarte hat Pause

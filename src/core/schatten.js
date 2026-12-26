@@ -8,7 +8,7 @@ import { alleZeigen } from '../world/sicht.js';
  *  Der Rand wird mit dem Abstand zum Hindernis breiter, wie es die Größe der Sonnenscheibe verlangt: am Pfosten unten scharf, an der Dachkante weich.
  *  Dazu ziehen große, weiche Wolkenschatten über das Land.
  *  Alles rechnet in „Sonnenkoordinaten“: x und y quer zum Licht, z zur Sonne hin. Sie gelten für alle Stufen, jede ist nur ein Ausschnitt davon. */
-const Z0 = 1200, N = 4, EGO = 4;   // halbe Tiefe des erfassten Raums; Stufen der Welt; Lage für den Eigenschatten der Ego-Waffe
+const Z0 = 1200, N = 4, EGO = 4, GI = 5;   // halbe Tiefe des erfassten Raums; Stufen der Welt; Lage für den Eigenschatten der Ego-Waffe; Lage rund um den Spieler für das indirekte Licht (indirekt.js)
 const AUS = [13, 42, 135, 420];    // halbe Kantenlänge der Stufen in m
 
 Object.assign(TEIL, {
@@ -18,6 +18,7 @@ Object.assign(TEIL, {
   uSchZ: new Float32Array(4),      // x: an, y: 1 / (2 Z0), z: Halbschatten je m Abstand, w: Ego-Eigenschatten an
   uSchER: new Float32Array(9), uSchE: new Float32Array(4),   // dasselbe für die Ego-Waffe
   uWolk: new Float32Array(4),      // Wolkenschatten: Versatz x, y; Stärke; Bedeckung
+  uSchG: new Float32Array([0, 0, 1e6, 0]),   // Ausschnitt für das indirekte Licht: Mitte x, y; 1 / Kantenlänge; Abstand gegen Selbstschatten in m
 });
 for (const k of ['uSch', 'uSchRoh', 'uSchR', 'uSchK', 'uSchZ', 'uSchER', 'uSchE', 'uWolk']) gib(k, TEIL[k]);
 
@@ -82,7 +83,7 @@ export class Schatten {
   constructor(renderer) {
     this.r = renderer; this.gl = renderer.getContext(); this.an = false; this.n = 0; this.nr = 0; this.faellig = []; this.neu = true; this.leib = null; this.egoAn = false; this.bereich = 1; this.wolke = { x: 0, y: 0, k: 0, c: 0.5 };
     this._felder(1, 1, 1);   // Platzhalter: Schattentexturen müssen immer gebunden sein, auch im Menü
-    this.L = AUS.map((a, i) => this._licht(a, i)); this.LE = this._licht(0.6, EGO);
+    this.L = AUS.map((a, i) => this._licht(a, i)); this.LE = this._licht(0.6, EGO); this.LG = this._licht(40, GI); this.giAn = this.giNeu = false;
     const M = renderer.shadowMap, alt = M.render, ich = this;
     M.render = function (lichter, scene, camera) {
       if (ich.an && ich.faellig.length && (scene === ich.scene || scene === ich.egoScene)) {
@@ -103,7 +104,7 @@ export class Schatten {
     if (!this.fbR) { this.fbR = gl.createFramebuffer(); this.fbW = gl.createFramebuffer(); }
     if (this.rt) { this.rt.dispose(); this.rt = null; } if (n < 2) return;
     this.rt = new THREE.WebGLRenderTarget(n, n, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, format: THREE.RedFormat, depthBuffer: false }); this.r.initRenderTarget(this.rt);
-    for (const l of [...this.L, this.LE]) { l.shadow.map = this.rt; l.shadow.mapSize.set(n, n); }
+    for (const l of [...this.L, this.LE, this.LG]) { l.shadow.map = this.rt; l.shadow.mapSize.set(n, n); }
   }
   /** Tiefe der nächsten Aufnahme landet in dieser Lage */
   _lage(i) { const r = this.r, gl = this.gl; r.setRenderTarget(this.rt); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, this.t, 0, i); }
@@ -114,7 +115,7 @@ export class Schatten {
 
   /** scene: Welt, dir: Richtung zur Sonne, q: Grafikstufe; wolken: Stärke 0…1 */
   einrichten(scene, dir, q, wolken = 0, bedeckung = 0.5) {
-    this.scene = scene; this.an = q > 0 && !!dir; TEIL.uSchZ[0] = 0; this.faellig.length = 0; if (!this.an) return; const n = q >= 2 ? 2048 : 1024; if (this.n !== n) this._felder(n, n / 2, N + 1);
+    this.scene = scene; this.an = q > 0 && !!dir; TEIL.uSchZ[0] = 0; this.faellig.length = 0; if (!this.an) return; const n = q >= 2 ? 2048 : 1024; if (this.n !== n) this._felder(n, n / 2, N + 2);
     this.stufen = q >= 2 ? 4 : 3; achsen(dir, TEIL.uSchR); this.dir = dir.clone().normalize(); TEIL.uSchZ[1] = 1 / (2 * Z0); TEIL.uSchZ[2] = 0.0047 * 1.7; this.wolke.k = wolken; this.wolke.c = bedeckung; this.neu = true;
     for (let i = this.stufen; i < N; i++) TEIL.uSchK.set([0, 0, 1e6, 1], i * 4);
   }
@@ -134,6 +135,10 @@ export class Schatten {
       if (!(this.neu || takt || (letzte ? this.fern || schritt > e * 0.09 : weg > 0.11 || fs || schritt > e * 0.12))) continue; if (letzte) this.fern = false;
       l.dreh.copy(_f); l.fokus.copy(_c); const t = 2 * e / this.n, x = Math.round((R[0] * _c.x + R[3] * _c.y + R[6] * _c.z) / t) * t, y = Math.round((R[1] * _c.x + R[4] * _c.y + R[7] * _c.z) / t) * t;   // auf ganze Schattenpunkte einrasten: der Rand flimmert beim Gehen nicht
       this._stell(l, R, x, y); K[i * 4] = x; K[i * 4 + 1] = y; K[i * 4 + 2] = 1 / (2 * e); K[i * 4 + 3] = t; l.scene = this.scene; l.alle = letzte; this.faellig.push(l);
+    }
+    if (this.giAn && this.stufen > 3 && (this.neu || this.giNeu || cam.position.distanceTo(this.LG.fokus) > 8)) {
+      const l = this.LG, e = l.weite, t = 2 * e / this.n, p = cam.position, x = Math.round((R[0] * p.x + R[3] * p.y + R[6] * p.z) / t) * t, y = Math.round((R[1] * p.x + R[4] * p.y + R[7] * p.z) / t) * t; this.giNeu = false;
+      l.fokus.copy(p); this._stell(l, R, x, y); TEIL.uSchG.set([x, y, 1 / (2 * e), 0.05]); l.scene = this.scene; l.alle = true; this.faellig.push(l);
     }
     this.neu = false;
   }

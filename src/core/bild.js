@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TEIL, zeig, RAUSCH_GLSL } from './geteilt.js';
+import { TEIL, zeig, leere, RAUSCH_GLSL } from './geteilt.js';
 
 // Vom gerechneten Bild zum fertigen Foto. Ablauf je Bild:
 //   Szene (leicht verwackelt, HDR, mit Tiefe) + Ego-Waffe im selben Durchgang
@@ -90,7 +90,7 @@ void main() {
 }`;
 
 // Zeitliche Glättung mit Hochskalierung. Gerechnet wird in gestauchten Helligkeiten (sonst flackern Glanzlichter) und getrennt nach Helligkeit und Farbe (YCoCg)
-const ZEIT = `uniform sampler2D uJetzt, uTiefe, uAlt, uDunst; uniform vec4 uP; uniform mat4 uZurueck; uniform vec2 uEin, uAus, uVersatz, uNF; uniform float uNeu, uBel, uDunstAn; uniform mat4 uZuWelt, uVorVP; uniform vec4 uWo[ 24 ], uWoher[ 24 ]; uniform int uZahl;
+const ZEIT = `uniform sampler2D uJetzt, uTiefe, uAlt, uDunst, uDunstZ; uniform vec4 uP; uniform mat4 uZurueck; uniform vec2 uEin, uAus, uVersatz, uNF; uniform float uNeu, uBel, uDunstAn; uniform mat4 uZuWelt, uVorVP; uniform vec4 uWo[ 24 ], uWoher[ 24 ]; uniform int uZahl;
 vec3 rein( vec3 c ) { c = max( c, 0.0 ) * uBel; c /= 1.0 + hell( c ); return vec3( dot( c, vec3( 0.25, 0.5, 0.25 ) ), dot( c, vec3( 0.5, 0.0, - 0.5 ) ), dot( c, vec3( - 0.25, 0.5, - 0.25 ) ) ); }
 vec3 raus( vec3 t ) { vec3 c = max( vec3( t.x + t.y - t.z, t.x + t.z, t.x - t.y - t.z ), 0.0 ); return c / max( 1.0 - hell( c ), 2e-3 ) / uBel; }
 vec4 verlauf( vec2 uv ) {   // Catmull-Rom aus fünf Abgriffen: bleibt über viele Bilder scharf
@@ -98,20 +98,27 @@ vec4 verlauf( vec2 uv ) {   // Catmull-Rom aus fünf Abgriffen: bleibt über vie
   vec2 w12 = w1 + w2, t0 = ( tc - 1.0 ) / uAus, t3 = ( tc + 2.0 ) / uAus, t12 = ( tc + w2 / w12 ) / uAus; float a = w12.x * w0.y, b = w0.x * w12.y, m = w12.x * w12.y, d = w3.x * w12.y, e = w12.x * w3.y;
   vec4 M = textureLod( uAlt, t12, 0.0 ); vec3 c = ( textureLod( uAlt, vec2( t12.x, t0.y ), 0.0 ).rgb * a + textureLod( uAlt, vec2( t0.x, t12.y ), 0.0 ).rgb * b + M.rgb * m + textureLod( uAlt, vec2( t3.x, t12.y ), 0.0 ).rgb * d + textureLod( uAlt, vec2( t12.x, t3.y ), 0.0 ).rgb * e ) / ( a + b + m + d + e ); return vec4( max( c, 0.0 ), M.a );
 }
+float meter( float d ) { return 2.0 * uNF.x * uNF.y / ( uNF.y + uNF.x - ( d * 2.0 - 1.0 ) * ( uNF.y - uNF.x ) ); }
+/** Streulicht (rgb) und Durchlass (a) aus den vier nächsten Punkten, gewichtet danach, ob sie gleich weit weg sind */
+vec4 dunst( vec2 uv, float z ) {
+  ivec2 g = textureSize( uDunst, 0 ); vec2 q = uv * vec2( g ) - 0.5, f = fract( q ); ivec2 i = ivec2( floor( q ) ); vec4 S = vec4( 0.0 ); float W = 0.0;
+  for ( int k = 0; k < 4; k ++ ) { ivec2 o = ivec2( k & 1, k >> 1 ), c = clamp( i + o, ivec2( 0 ), g - 1 ); float w = ( abs( float( 1 - o.x ) - f.x ) * abs( float( 1 - o.y ) - f.y ) + 1e-3 ) / ( 0.02 + abs( texelFetch( uDunstZ, c, 0 ).r - z ) / z ); S += texelFetch( uDunst, c, 0 ) * w; W += w; }
+  return S / W;
+}
 void main() {
   vec2 p = vUv * uEin + uVersatz; ivec2 m = ivec2( floor( p ) ), rand = ivec2( uEin ) - 1; vec2 f = p - vec2( m ) - 0.5; float s = uAus.y / uEin.y, S2 = 2.29 * s * s;
-  vec3 S = vec3( 0.0 ), m1 = vec3( 0.0 ), m2 = vec3( 0.0 ), mn = vec3( 1e9 ), mx = vec3( - 1e9 ), nah = vec3( 0.0 ); float W = 0.0, wn = - 1.0, zm = 2.0, am = 1.0; ivec2 zi = m;
+  vec3 S = vec3( 0.0 ), m1 = vec3( 0.0 ), m2 = vec3( 0.0 ), mn = vec3( 1e9 ), mx = vec3( - 1e9 ), nah = vec3( 0.0 ); float W = 0.0, wn = - 1.0, zm = 2.0, zc = 2.0, am = 1.0; ivec2 zi = m;
   for ( int y = - 1; y <= 1; y ++ ) for ( int x = - 1; x <= 1; x ++ ) {
     ivec2 q = clamp( m + ivec2( x, y ), ivec2( 0 ), rand ); vec4 c = texelFetch( uJetzt, q, 0 ); vec3 t = rein( c.rgb ); float d = texelFetch( uTiefe, q, 0 ).r; vec2 o = vec2( x, y ) - f; float w = exp( - dot( o, o ) * S2 );
-    S += t * w; W += w; m1 += t; m2 += t * t; mn = min( mn, t ); mx = max( mx, t ); am = min( am, c.a ); if ( w > wn ) { wn = w; nah = t; } if ( d < zm ) { zm = d; zi = q; }
+    S += t * w; W += w; m1 += t; m2 += t * t; mn = min( mn, t ); mx = max( mx, t ); am = min( am, c.a ); if ( w > wn ) { wn = w; nah = t; zc = d; } if ( d < zm ) { zm = d; zi = q; }
   }
   vec3 jetzt = W > 1e-3 ? S / W : nah; m1 /= 9.0; vec3 sg = sqrt( max( m2 / 9.0 - m1 * m1, 0.0 ) );
-  if ( uDunstAn > 0.5 ) {   // Lichtschächte liegen in Viertelgröße vor und werden erst hier eingerechnet
-    vec4 D = textureLod( uDunst, vUv, 0.0 ); vec3 a0 = raus( jetzt ) * D.a + D.rgb, a1 = raus( m1 ) * D.a + D.rgb; vec3 n0 = rein( a0 ), v1 = rein( a1 ) - m1; mn += v1; mx += v1; m1 += v1; jetzt = n0;
+  if ( uDunstAn > 0.5 && zc > ${VORN.toFixed(3)} ) {   // Lichtschächte liegen in Viertelgröße vor und werden erst hier eingerechnet
+    vec4 D = dunst( vUv, meter( zc ) ); vec3 a0 = raus( jetzt ) * D.a + D.rgb, a1 = raus( m1 ) * D.a + D.rgb; vec3 n0 = rein( a0 ), v1 = rein( a1 ) - m1; mn += v1; mx += v1; m1 += v1; jetzt = n0;
   }
   // Wo war dieser Punkt im vorigen Bild? Maßgeblich ist der vorderste Nachbar, damit Kanten mitwandern
   bool waffe = zm < ${VORN.toFixed(3)}, kennt = false; vec2 dv = vec2( 0.0 );
-  if ( ! waffe ) { float z = 2.0 * uNF.x * uNF.y / ( uNF.y + uNF.x - ( zm * 2.0 - 1.0 ) * ( uNF.y - uNF.x ) ); vec2 u0 = ( vec2( zi ) + 0.5 ) / uEin; vec4 o = vec4( ( u0 * 2.0 - 1.0 + uP.zw ) * uP.xy * z, - z, 1.0 ), c = uZurueck * o;
+  if ( ! waffe ) { float z = meter( zm ); vec2 u0 = ( vec2( zi ) + 0.5 ) / uEin; vec4 o = vec4( ( u0 * 2.0 - 1.0 + uP.zw ) * uP.xy * z, - z, 1.0 ), c = uZurueck * o;
     if ( uZahl > 0 && texelFetch( uJetzt, zi, 0 ).a < 0.5 ) {   // Figur: Sie ist seit dem vorigen Bild weitergegangen und hat sich gedreht
       vec3 q = ( uZuWelt * o ).xyz; for ( int i = 0; i < uZahl; i ++ ) { vec3 d = q - uWo[ i ].xyz; if ( dot( d.xz, d.xz ) < uWo[ i ].w * uWo[ i ].w && abs( d.y - 0.9 ) < 1.7 ) { float a = uWoher[ i ].w, cs = cos( a ), sn = sin( a ); c = uVorVP * vec4( uWoher[ i ].xyz + vec3( d.x * cs + d.z * sn, d.y, d.z * cs - d.x * sn ), 1.0 ); kennt = true; break; } }
     }
@@ -138,9 +145,20 @@ void main() {
   float L = clamp( S / W, uGrenz.x, uGrenz.y ), a = texelFetch( uAlt, ivec2( 0 ), 0 ).r; aus = vec4( uNeu > 0.5 ? L : a + ( L - a ) * ( 1.0 - exp( - uDt * ( L > a ? 3.2 : 1.5 ) ) ), 0.0, 0.0, 1.0 );
 }`;
 
-const ENTWICKELN = `uniform sampler2D tDiffuse, tBloom, tHell; uniform float uBloom, uTeil, uSat, uContrast, uVignette, uHurt, uSupp, uFlash, uTime, uSharp, uScope, uScopeR, uAspect, uAuto, uMitte; uniform vec3 uTint; uniform vec2 uPx, uScopeOff, uKurve, uBlende;
+// Örtliche Belichtung: Wie hell ist die Umgebung eines Bildpunkts? Weichgezeichnet wird nur innerhalb ähnlich heller Flächen, sonst bekämen Kanten einen Schein. r: weich, g: ungeglättet (beides log2)
+const UMGEBUNG = `uniform sampler2D uT; uniform float uSchritt, uErst;
+vec2 wert( ivec2 p ) { vec4 c = texelFetch( uT, clamp( p, ivec2( 0 ), textureSize( uT, 0 ) - 1 ), 0 ); return uErst > 0.5 ? vec2( log2( clamp( hell( c.rgb ), 0.0015, 60.0 ) ) ) : c.rg; }
+void main() {
+  ivec2 p = ivec2( gl_FragCoord.xy ); vec2 m = wert( p ); float S = m.r, W = 1.0; int d = int( uSchritt );
+  for ( int y = - 1; y <= 1; y ++ ) for ( int x = - 1; x <= 1; x ++ ) { if ( x == 0 && y == 0 ) continue; float v = wert( p + ivec2( x, y ) * d ).r, w = exp( - ( v - m.r ) * ( v - m.r ) * 0.30 ) * ( x * y == 0 ? 0.8 : 0.55 ); S += v * w; W += w; }
+  aus = vec4( S / W, m.g, 0.0, 1.0 );
+}`;
+
+const ENTWICKELN = `uniform sampler2D tDiffuse, tBloom, tHell, tUmgebung; uniform vec4 uLokal; uniform float uBloom, uTeil, uSat, uContrast, uVignette, uHurt, uSupp, uFlash, uTime, uSharp, uScope, uScopeR, uAspect, uAuto, uMitte; uniform vec3 uTint; uniform vec2 uPx, uScopeOff, uKurve, uBlende;
 #include <tonemapping_pars_fragment>
-float hash( vec2 p ) { p = fract( p * vec2( 443.897, 441.423 ) ); p += dot( p, p.yx + 19.19 ); return fract( ( p.x + p.y ) * p.x ); }
+uint pcg( uint v ) { uint s = v * 747796405u + 2891336453u, w = ( ( s >> ( ( s >> 28u ) + 4u ) ) ^ s ) * 277803737u; return ( w >> 22u ) ^ w; }
+/** Filmkorn, -1 bis 1 (kleine Werte häufiger); ganze Zahlen statt Sinus und Brüche, sonst entsteht ein Webmuster */
+float korn( ivec2 p, int bild ) { uint h = pcg( uint( p.x ) + pcg( uint( p.y ) + pcg( uint( bild ) ) ) ); return float( h & 65535u ) / 65535.0 + float( h >> 16u ) / 65535.0 - 1.0; }
 vec3 zu( vec3 c ) { return c / ( 1.0 + hell( c ) ); }
 void main() {
   // Zielfernrohr: Bild nur im Okular (Radius in Bildhöhen), zum Rand hin Verzeichnung und Farbsaum; die Austrittspupille wandert mit dem Auge
@@ -149,6 +167,11 @@ void main() {
   // Schärfen: kontrastabhängig (RCAS), damit harte Kanten keine Säume bekommen
   vec3 roh = textureLod( tDiffuse, uv, 0.0 ).rgb; roh.r = textureLod( tDiffuse, uv + cofs, 0.0 ).r; roh.b = textureLod( tDiffuse, uv - cofs, 0.0 ).b;
   float bel = exp2( clamp( ( uMitte - texelFetch( tHell, ivec2( 0 ), 0 ).r ) * uAuto, uBlende.x, uBlende.y ) );
+  if ( uLokal.x + uLokal.y > 0.0 ) {   // dunkle Bereiche (Hauseingang) etwas aufhellen, sehr helle (Blick aus dem Fenster) etwas zurücknehmen
+    float L = log2( max( hell( roh ), 1e-4 ) ), S = 0.0, W = 0.0; vec2 g = uv * vec2( textureSize( tUmgebung, 0 ) ) - 0.5, f = fract( g ); ivec2 b = ivec2( floor( g ) ), rand = textureSize( tUmgebung, 0 ) - 1;
+    for ( int i = 0; i < 4; i ++ ) { ivec2 o = ivec2( i & 1, i >> 1 ); float v = texelFetch( tUmgebung, clamp( b + o, ivec2( 0 ), rand ), 0 ).r; vec2 q = mix( 1.0 - f, f, vec2( o ) ); float w = ( q.x * q.y + 0.02 ) * ( exp( - ( v - L ) * ( v - L ) * 0.25 ) + 0.01 ); S += v * w; W += w; }
+    float e = uMitte - log2( bel ) - S / W; bel *= exp2( clamp( max( e - uLokal.z, 0.0 ) * uLokal.x + min( e + uLokal.w, 0.0 ) * uLokal.y, - 1.5, 1.8 ) );
+  }
   { vec3 e = zu( roh * bel ), b = zu( textureLod( tDiffuse, uv + vec2( 0.0, - uPx.y ), 0.0 ).rgb * bel ), d = zu( textureLod( tDiffuse, uv + vec2( - uPx.x, 0.0 ), 0.0 ).rgb * bel ), f = zu( textureLod( tDiffuse, uv + vec2( uPx.x, 0.0 ), 0.0 ).rgb * bel ), h = zu( textureLod( tDiffuse, uv + vec2( 0.0, uPx.y ), 0.0 ).rgb * bel );
     vec3 mn = min( min( b, d ), min( f, h ) ), mx = max( max( b, d ), max( f, h ) ), l0 = min( mn, e ) / max( 4.0 * mx, 1e-4 ), l1 = ( 1.0 - max( mx, e ) ) / min( 4.0 * mn - 4.0, - 1e-4 ), l = max( - l0, l1 );
     float w = max( - 0.1875, min( max( l.r, max( l.g, l.b ) ), 0.0 ) ) * uSharp; vec3 t = max( ( w * ( b + d + f + h ) + e ) / ( 4.0 * w + 1.0 ), 0.0 ); roh = t / max( 1.0 - hell( t ), 2e-3 ); }
@@ -160,7 +183,7 @@ void main() {
     float tube = smoothstep( 1.0, 0.965, sr ), pr = length( sp - uScopeOff ) / ( uScopeR * 0.985 ), pupil = smoothstep( 1.0, 0.8, pr ); col *= tube * pupil * mix( 1.0, 0.62, smoothstep( 0.62, 1.0, sr ) ) * 0.94;
     float rim = smoothstep( 1.0, 1.02, sr ) * smoothstep( 1.11, 1.04, sr ); col += rim * vec3( 0.022, 0.024, 0.027 ) * ( 0.6 + 0.8 * max( 0.0, dot( normalize( sp + 1e-5 ), vec2( - 0.6, 0.8 ) ) ) ); col = mix( vec3( 0.0 ), col, clamp( uScope * 1.6 - 0.25, 0.0, 1.0 ) );
   }
-  float gr = hash( vUv * 1000.0 + fract( uTime ) * 61.0 ) - 0.5; col += gr * 0.028 * ( 0.25 + sqrt( max( l, 0.0 ) ) * 0.5 );   // Filmkorn
+  float gr = korn( ivec2( gl_FragCoord.xy ), int( uTime * 60.0 ) ); col += gr * 0.014 * ( 0.25 + sqrt( max( l, 0.0 ) ) * 0.5 );   // Filmkorn
   col = AgXToneMapping( max( col, 0.0 ) ); float tl = hell( col ); col = max( mix( vec3( tl ), col, mix( 0.78, 1.17, smoothstep( 0.0, 0.20, tl ) ) ), 0.0 );   // tiefe Schatten blasser (Film): schwarze Waffen bleiben schwarz statt blau
   col = mix( pow( col, vec3( uKurve.x ) ), col * pow( max( tl, 1e-4 ), uKurve.x - 1.0 ), 0.45 ) * uKurve.y; col = clamp( col, 0.0, 1.0 );
   aus = vec4( mix( pow( col, vec3( 0.41666 ) ) * 1.055 - 0.055, col * 12.92, vec3( lessThanEqual( col, vec3( 0.0031308 ) ) ) ), 1.0 );
@@ -171,7 +194,7 @@ const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i
 const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _q = new THREE.Vector3();
 
 export class Bild {
-  constructor(renderer) { this.r = renderer; this.an = false; this.q = -1; this.ipr = 0; this.nr = 0; this.sharp = 0.6; this.mip = 0.5; this.schnitt = true; this.dunst = null; this.schatten = null; this.vorVP = new THREE.Matrix4(); this.wo = new Float32Array(24 * 4); this.woher = new Float32Array(24 * 4); this.figuren = []; this.letzte = new Map(); }
+  constructor(renderer) { this.r = renderer; this.an = false; this.q = -1; this.ipr = 0; this.nr = 0; this.sharp = 0.6; this.mip = 0.5; this.schnitt = true; this.dunst = null; this.schatten = null; this.indirekt = null; this.vorVP = new THREE.Matrix4(); this.wo = new Float32Array(24 * 4); this.woher = new Float32Array(24 * 4); this.figuren = []; this.letzte = new Map(); }
   /** interne Pixeldichte der Szene (Ausgabe: Pixeldichte des Renderers) */
   get pr() { return this.ipr || this.r.getPixelRatio(); }
 
@@ -182,12 +205,13 @@ export class Bild {
     const { uP, uP2, uZurueck, uNF, uNeu, uNr } = this.G;
     this.tiefPass = new Schritt(TIEFE, { uTiefe: T(), uNF, uTeiler: Z(2) });
     if (q >= 2) { this.aoPass = new Schritt(AO, { uTief: T(), uAlt: T(), uZurueck, uP, uP2, uGr: V(4), uSonne: V(3), uNr, uRad: Z(1.35), uNeu, uKontakt: Z(1) }); this.aoGlatt = new Schritt(GLATT, { uAo: T(), uGr: V(4) }); }
-    this.zeit = new Schritt(ZEIT, { uJetzt: T(), uTiefe: T(), uAlt: T(), uDunst: T(), uDunstAn: Z(0), uP, uZurueck, uEin: V(2), uAus: V(2), uVersatz: V(2), uNF, uNeu, uBel: Z(1), uZuWelt: M4(), uVorVP: { value: this.vorVP }, uWo: { value: this.wo }, uWoher: { value: this.woher }, uZahl: Z(0) });
+    this.zeit = new Schritt(ZEIT, { uJetzt: T(), uTiefe: T(), uAlt: T(), uDunst: T(), uDunstZ: T(), uDunstAn: Z(0), uP, uZurueck, uEin: V(2), uAus: V(2), uVersatz: V(2), uNF, uNeu, uBel: Z(1), uZuWelt: M4(), uVorVP: { value: this.vorVP }, uWo: { value: this.wo }, uWoher: { value: this.woher }, uZahl: Z(0) });
     this.klein = new Schritt(KLEIN, { uT: T(), uPx: V(2), uErst: Z(0) }); this.gross = new Schritt(GROSS, { uT: T(), uPx: V(2), uK: Z(1) }, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation, transparent: true });
-    this.messen = new Schritt(MESSEN, { uT: T(), uAlt: T(), uDt: Z(0), uNeu, uGrenz: { value: new THREE.Vector2(-6, 3) } });
+    this.messen = new Schritt(MESSEN, { uT: T(), uAlt: T(), uDt: Z(0), uNeu, uGrenz: { value: new THREE.Vector2(-8, 3) } });
     this.dev = new Schritt(ENTWICKELN, {
       tDiffuse: T(), tBloom: T(), tHell: T(), uBloom: Z(0.055), uTeil: Z(1), uSat: Z(1), uContrast: Z(1), uVignette: Z(0.24), uKurve: { value: new THREE.Vector2(1.65, 1.28) }, toneMappingExposure: Z(1), uSharp: Z(0.6), uTime: Z(0), uPx: V(2), uTint: { value: new THREE.Vector3(1.02, 1.0, 0.97) },
-      uHurt: Z(0), uSupp: Z(0), uFlash: Z(0), uScope: Z(0), uScopeR: Z(0.33), uScopeOff: V(2), uAspect: Z(16 / 9), uAuto: Z(0.55), uMitte: Z(-1.68), uBlende: { value: new THREE.Vector2(-1.6, 2.4) } }); this.grade = { material: this.dev.m };
+      uHurt: Z(0), uSupp: Z(0), uFlash: Z(0), uScope: Z(0), uScopeR: Z(0.33), uScopeOff: V(2), uAspect: Z(16 / 9), uAuto: Z(0.85), uMitte: Z(-1.68), uBlende: { value: new THREE.Vector2(-1.8, 4.6) }, tUmgebung: T(), uLokal: { value: new THREE.Vector4(0.32, 0.2, 0.9, 1.6) } });   // uLokal: Aufhellen, Abdunkeln (Anteil), ab wie vielen Blendenstufen darunter / darüber
+    this.umg = new Schritt(UMGEBUNG, { uT: T(), uSchritt: Z(1), uErst: Z(1) }); this.grade = { material: this.dev.m };
     this.hell = [ziel(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), ziel(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })];
     this.setSize(innerWidth, innerHeight); this.schnitt = true;
   }
@@ -195,14 +219,14 @@ export class Bild {
   setSize(w, h) {
     if (!this.an) return; const pr = this.pr, oben = this.r.getPixelRatio(), W = Math.floor(w * pr), H = Math.floor(h * pr), AW = Math.floor(w * oben), AH = Math.floor(h * oben);
     if (this.W !== W || this.H !== H) {
-      this.W = W; this.H = H; const weg = [this.szene, this.tief, ...(this.ao || []), this.aoZ]; for (const t of weg) if (t) { t.dispose(); t.depthTexture?.dispose(); }
+      this.W = W; this.H = H; leere(this.r, TEIL.uAO); const weg = [this.szene, this.tief, ...(this.ao || []), this.aoZ]; for (const t of weg) if (t) { t.dispose(); t.depthTexture?.dispose(); }
       this.szene = ziel(W, H, { depthBuffer: true, depthTexture: new THREE.DepthTexture(W, H, THREE.UnsignedIntType) });
       const w2 = Math.ceil(W / 2), h2 = Math.ceil(H / 2); this.tief = ziel(w2, h2, { format: THREE.RedFormat, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
       if (this.aoPass) { this.ao = [ziel(w2, h2), ziel(w2, h2)]; this.aoZ = ziel(w2, h2); for (const s of [this.aoPass, this.aoGlatt]) s.u.uGr.value.set(w2, h2, 1 / w2, 1 / h2); }
       if (this.dunst) this.dunst.groesse(W, H); this.aoNeu = true;
     }
     if (this.AW !== AW || this.AH !== AH) {
-      this.AW = AW; this.AH = AH; for (const t of [...(this.alt || []), ...(this.mips || [])]) t.dispose(); this.alt = [ziel(AW, AH), ziel(AW, AH)]; this.mips = []; let a = AW / 4, b = AH / 4; for (let i = 0; i < 6 && b >= 6; i++, a /= 2, b /= 2) this.mips.push(ziel(Math.round(a), Math.round(b))); this.schnitt = true;
+      this.AW = AW; this.AH = AH; leere(this.r, TEIL.uVorBild); for (const t of [...(this.alt || []), ...(this.mips || [])]) t.dispose(); this.alt = [ziel(AW, AH), ziel(AW, AH)]; this.mips = []; let a = AW / 4, b = AH / 4; for (let i = 0; i < 6 && b >= 6; i++, a /= 2, b /= 2) this.mips.push(ziel(Math.round(a), Math.round(b))); for (const t of this.umgZ || []) t.dispose(); this.umgZ = [0, 1].map(() => ziel(Math.round(AW / 8), Math.round(AH / 8), { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })); this.schnitt = true;
     }
     this.zeit.u.uEin.value.set(W, H); this.zeit.u.uAus.value.set(AW, AH); this.dev.u.uPx.value.set(1 / AW, 1 / AH);
   }
@@ -230,20 +254,23 @@ export class Bild {
     if (this.aoZ) { zeig(r, TEIL.uAO, this.aoZ.texture); TEIL.uBild[0] = neu || this.aoNeu || this.aoAus ? 0 : 1; TEIL.uBild[2] = 1; } else TEIL.uBild[0] = 0;
     const wackeln = (c, k) => { c.projectionMatrix.elements[8] -= k * 2 * jx / W; c.projectionMatrix.elements[9] -= k * 2 * jy / H; c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); };
 
-    const SZ = TEIL.uSchZ, sa = this.schatten && this.schatten.an ? 1 : 0; wackeln(cam, 1); SZ[0] = sa; r.setRenderTarget(this.szene); r.clear(); r.render(this.scene, cam);
+    const SZ = TEIL.uSchZ, sa = this.schatten && this.schatten.an ? 1 : 0, GI = this.indirekt && this.indirekt.an && !this.giAus ? this.indirekt : null; if (GI) GI.fuer(1); wackeln(cam, 1); SZ[0] = sa; r.setRenderTarget(this.szene); r.clear(); r.render(this.scene, cam);
     u.uP.value.set(1 / P.elements[0], 1 / P.elements[5], P.elements[8], P.elements[9]); u.uP2.value.set(P.elements[0], P.elements[5]); u.uNF.value.set(cam.near, cam.far); u.uZurueck.value.multiplyMatrices(this.vorVP, cam.matrixWorld); u.uNeu.value = neu ? 1 : 0; u.uNr.value = this.nr % 1024;
-    const v = this.getVM && this.getVM(); if (v) { const g = TEIL.uBild[0]; TEIL.uBild[0] = 0; SZ[0] = v.ego ? sa : 0; SZ[3] = v.ego && sa && this.schatten.egoAn ? 1 : 0; if (v.ego) { TEIL.uBild[3] = 1; v.cam.updateMatrixWorld(); TEIL.uEgo.set(_m.copy(v.cam.matrixWorld).invert().premultiply(cam.matrixWorld).elements); } gl.depthRange(0, VORN); if (this.schatten) this.schatten.bereich = VORN; wackeln(v.cam, 1); r.setRenderTarget(this.szene); r.render(v.scene, v.cam); wackeln(v.cam, -1); gl.depthRange(0, 1); if (this.schatten) this.schatten.bereich = 1; TEIL.uBild[0] = g; TEIL.uBild[3] = 0; } SZ[0] = SZ[3] = 0;
+    const v = this.getVM && this.getVM(); if (v) { const g = TEIL.uBild[0]; TEIL.uBild[0] = 0; SZ[0] = v.ego ? sa : 0; SZ[3] = v.ego && sa && this.schatten.egoAn ? 1 : 0; if (v.ego) { TEIL.uBild[3] = 1; v.cam.updateMatrixWorld(); TEIL.uEgo.set(_m.copy(v.cam.matrixWorld).invert().premultiply(cam.matrixWorld).elements); } gl.depthRange(0, VORN); if (this.schatten) this.schatten.bereich = VORN; if (GI) GI.fuer(v.ego ? 2 : 0); wackeln(v.cam, 1); r.setRenderTarget(this.szene); r.render(v.scene, v.cam); wackeln(v.cam, -1); gl.depthRange(0, 1); if (this.schatten) this.schatten.bereich = 1; TEIL.uBild[0] = g; TEIL.uBild[3] = 0; } SZ[0] = SZ[3] = 0; if (GI) GI.fuer(0);   // außerhalb der Welt (Menü, Waffenschau) gibt es weder Sonnenschatten noch indirektes Licht
 
+    if (this.aoPass || GI) { this.tiefPass.u.uTiefe.value = this.szene.depthTexture; this.tiefPass.rechne(r, this.tief); }
     if (this.aoPass && !this.aoAus) {
-      this.tiefPass.u.uTiefe.value = this.szene.depthTexture; this.tiefPass.rechne(r, this.tief); const [a, b] = this.ao, A = this.aoPass.u; A.uTief.value = this.tief.texture; A.uAlt.value = b.texture; if (this.aoNeu) u.uNeu.value = 1;
+      const [a, b] = this.ao, A = this.aoPass.u; A.uTief.value = this.tief.texture; A.uAlt.value = b.texture; if (this.aoNeu) u.uNeu.value = 1;
       if (this.sonne) A.uSonne.value.copy(this.sonne).transformDirection(cam.matrixWorldInverse); A.uKontakt.value = this.sonne ? 1 : 0; this.aoPass.rechne(r, a); this.aoGlatt.u.uAo.value = a.texture; this.aoGlatt.rechne(r, this.aoZ); this.ao = [b, a]; this.aoNeu = false; u.uNeu.value = neu ? 1 : 0;
     }
+    if (GI) GI.rechne(this, cam, u);
     const D = this.dunst && !this.dunstAus ? this.dunst.rechne(this, cam, neu) : null;
-    { const [a, b] = this.alt, Z = this.zeit.u; Z.uJetzt.value = this.szene.texture; Z.uTiefe.value = this.szene.depthTexture; Z.uAlt.value = b.texture; Z.uDunst.value = D ? D.texture : null; Z.uDunstAn.value = D ? 1 : 0; Z.uVersatz.value.set(jx, jy); Z.uBel.value = r.toneMappingExposure; this._bewegung(this.figuren, cam); this.zeit.rechne(r, a); this.alt = [b, a]; this.fertig = a; }
+    { const [a, b] = this.alt, Z = this.zeit.u; Z.uJetzt.value = this.szene.texture; Z.uTiefe.value = this.szene.depthTexture; Z.uAlt.value = b.texture; Z.uDunst.value = D ? D.textures[0] : null; Z.uDunstZ.value = D ? D.textures[1] : null; Z.uDunstAn.value = D ? 1 : 0; Z.uVersatz.value.set(jx, jy); Z.uBel.value = r.toneMappingExposure; this._bewegung(this.figuren, cam); this.zeit.rechne(r, a); this.alt = [b, a]; this.fertig = a; }
     wackeln(cam, -1); this.vorVP.copy(VP); zeig(r, TEIL.uVorBild, this.fertig.texture);
 
     const K = this.klein.u, M = this.mips; let q = this.fertig; for (let i = 0; i < M.length; i++) { K.uT.value = q.texture; K.uPx.value.set(1 / q.width, 1 / q.height).multiplyScalar(i ? 1 : 1.6); K.uErst.value = i ? 0 : 1; this.klein.rechne(r, M[i]); q = M[i]; }
-    { const [a, b] = this.hell, X = this.messen.u; X.uT.value = M[M.length - 1].texture; X.uAlt.value = b.texture; X.uDt.value = Math.min(dt || 0, 0.25); this.messen.rechne(r, a); this.hell = [b, a]; this.dev.u.tHell.value = a.texture; }
+    { const [a, b] = this.hell, X = this.messen.u; X.uT.value = M[M.length - 1].texture; X.uAlt.value = b.texture; X.uDt.value = this.hellNeu ? 1e3 : Math.min(dt || 0, 0.25); this.hellNeu = false; this.messen.rechne(r, a); this.hell = [b, a]; this.dev.u.tHell.value = a.texture; }
+    { const Q = this.umg.u; let q = M[1]; for (let i = 0; i < 5; i++) { Q.uT.value = q.texture; Q.uErst.value = i ? 0 : 1; Q.uSchritt.value = [1, 2, 4, 8, 3][i]; const z = this.umgZ[i & 1]; this.umg.rechne(r, z); q = z; } this.dev.u.tUmgebung.value = q.texture; }
     const U = this.gross.u; for (let i = M.length - 1; i > 0; i--) { U.uT.value = M[i].texture; U.uPx.value.set(1 / M[i].width, 1 / M[i].height); U.uK.value = 0.85; this.gross.rechne(r, M[i - 1]); }
     let sum = 0; for (let i = 0; i < M.length; i++) sum += 0.85 ** i;
     const E = this.dev.u; E.uTime.value += dt || 0; E.tDiffuse.value = this.fertig.texture; E.tBloom.value = M[0].texture; E.toneMappingExposure.value = r.toneMappingExposure; E.uSharp.value = this.sharp; E.uBloom.value = this.leuchten ?? 0.055; E.uTeil.value = 1 / sum; this.dev.rechne(r, null);
@@ -251,8 +278,8 @@ export class Bild {
   }
 
   dispose() {
-    TEIL.uMip[0] = 0; TEIL.uMip[1] = 1; if (!this.an) return; this.an = false; for (const t of [this.szene, this.tief, ...(this.ao || []), this.aoZ, ...(this.alt || []), ...(this.mips || []), ...(this.hell || [])]) if (t) { t.dispose(); t.depthTexture?.dispose(); }
-    for (const s of [this.tiefPass, this.aoPass, this.aoGlatt, this.zeit, this.klein, this.gross, this.messen, this.dev]) if (s) s.weg();
-    this.szene = this.tief = this.aoZ = this.aoPass = this.aoGlatt = this.grade = null; this.ao = this.alt = this.mips = null; this.W = this.H = this.AW = this.AH = 0; this._bt = 0; TEIL.uBild[0] = 0;
+    TEIL.uMip[0] = 0; TEIL.uMip[1] = 1; if (!this.an) return; this.an = false; leere(this.r, TEIL.uAO); leere(this.r, TEIL.uVorBild); for (const t of [this.szene, this.tief, ...(this.ao || []), this.aoZ, ...(this.alt || []), ...(this.mips || []), ...(this.hell || []), ...(this.umgZ || [])]) if (t) { t.dispose(); t.depthTexture?.dispose(); }
+    for (const s of [this.tiefPass, this.aoPass, this.aoGlatt, this.zeit, this.klein, this.gross, this.messen, this.dev, this.umg]) if (s) s.weg();
+    this.szene = this.tief = this.aoZ = this.aoPass = this.aoGlatt = this.grade = null; this.ao = this.alt = this.mips = this.umgZ = null; this.W = this.H = this.AW = this.AH = 0; this._bt = 0; TEIL.uBild[0] = 0;
   }
 }

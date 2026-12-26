@@ -93,7 +93,7 @@ export class Builder {
   box(x, y, z, sx, sy, sz, yaw, color, mat = MAT.concrete, opts = {}) {
     const bg = boxGeom(sx, sy, sz); if (opts.off) bg.translate(opts.off[0], opts.off[1], opts.off[2] || 0); if (opts.roll) bg.rotateZ(opts.roll);   // off/roll: nur Darstellung (z. B. Mühlenflügel)
     this.add(this._place(bg, x, y, z, yaw), color, opts.jitter ?? 0.035, opts.shadow !== false, faser(opts.surf ?? surfFor(mat, color), sx, sy, sz, 0.3), yaw);
-    if (opts.collide !== false) { const col = this.world.addBox(x, y, z, sx, sy, sz, yaw, mat, opts); if (col) { col.surf = opts.surf ?? surfFor(mat, color); col.genau = !opts.unsichtbar; } return col; }   // surf: Putz oder Ziegel sichtbar (Staubfarbe beim Einschlag)
+    if (opts.collide !== false) { const col = this.world.addBox(x, y, z, sx, sy, sz, yaw, mat, opts); if (col) { col.surf = opts.surf ?? surfFor(mat, color); col.genau = !opts.unsichtbar; col.farbe = color; } return col; }   // surf: Putz oder Ziegel sichtbar (Staubfarbe beim Einschlag)
     return null;
   }
 
@@ -233,7 +233,7 @@ export class Builder {
           const a = s0 + len * i / n, b = s0 + len * (i + 1) / n, ya = y0 + (y1 - y0) * j / rows, yb = y0 + (y1 - y0) * (j + 1) / rows, mid = (a + b) / 2;
           const [lx, lz, sx, sz] = axis === 'x' ? [mid, c, b - a, t] : [c, mid, t, b - a];
           const [wx, wz] = f.p(lx, lz), wy = f.y0 + ya;
-          const col = this.world.addBox(wx, wy, wz, sx, yb - ya, sz, f.yaw, mat); if (col) { col.surf = this.wandSurf ?? surfFor(mat, color); col.genau = true; }
+          const col = this.world.addBox(wx, wy, wz, sx, yb - ya, sz, f.yaw, mat); if (col) { col.surf = this.wandSurf ?? surfFor(mat, color); col.genau = true; col.farbe = color; }
           const tint = new THREE.Color(color).multiplyScalar(this.wandSurf === undefined ? 0.93 + this.rng() * 0.1 : 1).getHex();
           const o = G.destruct.add('wall', wx, wy, wz, sx, yb - ya, sz, f.yaw, tint, HP * (b - a) * (yb - ya), [col], { mat, hp0: HP * (b - a) * (yb - ya), surf: this.wandSurf ?? surfFor(mat, color) });
           paneele.push([o, a, b, ya, yb]); if (below) { below.above = o; o.below = below; }

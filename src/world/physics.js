@@ -71,6 +71,7 @@ export class PhysicsWorld {
     const x0 = Math.max(0, Math.floor((c.minX - this.minX) / this.cs)), x1 = Math.min(this.nx - 1, Math.floor((c.maxX - this.minX) / this.cs));
     const z0 = Math.max(0, Math.floor((c.minZ - this.minZ) / this.cs)), z1 = Math.min(this.nz - 1, Math.floor((c.maxZ - this.minZ) / this.cs));
     for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) this.cells[j * this.nx + i].push(c);
+    if (this.melden) this.melden(c);   // indirektes Licht (core/indirekt.js): hier hat sich etwas geändert
     return c;
   }
 
@@ -158,6 +159,7 @@ export class PhysicsWorld {
     const x0 = Math.max(0, Math.floor((c.minX - this.minX) / this.cs)), x1 = Math.min(this.nx - 1, Math.floor((c.maxX - this.minX) / this.cs));
     const z0 = Math.max(0, Math.floor((c.minZ - this.minZ) / this.cs)), z1 = Math.min(this.nz - 1, Math.floor((c.maxZ - this.minZ) / this.cs));
     for (let a = x0; a <= x1; a++) for (let b = z0; b <= z1; b++) { const cell = this.cells[b * this.nx + a], k = cell.indexOf(c); if (k >= 0) cell.splice(k, 1); }
+    if (this.melden) this.melden(c);
   }
 
   // ---------------------------------------------------------------- Abfragen

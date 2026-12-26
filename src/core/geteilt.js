@@ -15,6 +15,8 @@ export const TEIL = {
   uVorBild: stell(),                   // fertiges voriges Bild (HDR)
 };
 /** Stellvertreter auf eine echte Textur (Zieltextur eines Durchgangs) zeigen lassen */
+/** Stellvertreter leeren, bevor seine Textur gelöscht wird */
+export function leere(renderer, stand) { renderer.properties.get(stand).__webglTexture = undefined; }
 export function zeig(renderer, stand, tex) { const q = renderer.properties.get(tex).__webglTexture; if (q) { const p = renderer.properties.get(stand); p.__webglTexture = q; p.__webglInit = true; } }
 const LIT = ['standard', 'physical', 'lambert', 'phong', 'toon'];
 /** Uniform allen beleuchteten Materialien mitgeben (vor dem ersten Übersetzen aufrufen) */
@@ -38,12 +40,13 @@ export const RAUSCH_GLSL = 'float ign( vec2 p, float n ) { return fract( 52.9829
 S.lights_pars_begin += `
 ${RAUSCH_GLSL}
 uniform mat4 uVorVP, uEgo; uniform vec4 uBild; uniform vec4 uGroesse; uniform highp sampler2D uAO;
+vec2 vorUv = vec2( 0.0 ); float vorZ = 0.0;   // wo dieser Punkt im vorigen Bild lag und wie weit weg er war (0: nicht im Bild)
 /** Umgebungsverdeckung (x) und Kontaktschatten (y) aus dem vorigen Bild. War der Punkt dort verdeckt oder außerhalb, gilt 1 */
 vec2 vorigeVerdeckung( vec3 welt ) {
   if ( uBild.x < 0.5 ) return vec2( 1.0 );
   vec4 c = uVorVP * vec4( welt, 1.0 ); if ( c.w <= 0.0 ) return vec2( 1.0 ); vec2 uv = c.xy / c.w * 0.5 + 0.5;
   vec2 r = abs( uv - 0.5 ); if ( max( r.x, r.y ) > 0.5 ) return vec2( 1.0 );
-  vec4 a = texture2D( uAO, uv ); return mix( vec2( 1.0 ), a.xy, a.w * ( 1.0 - smoothstep( 0.03, 0.10, abs( a.z - c.w ) / c.w ) ) );
+  vorUv = uv; vorZ = c.w; vec4 a = texture2D( uAO, uv ); return mix( vec2( 1.0 ), a.xy, a.w * ( 1.0 - smoothstep( 0.03, 0.10, abs( a.z - c.w ) / c.w ) ) );
 }`;
 // Die Ego-Waffe liegt in einer eigenen Szene, bekommt aber das Licht der Stelle, an der sie wirklich ist (uEgo)
 tausch('lights_fragment_begin', 'IncidentLight directLight;', 'mat3 blickZuWelt = mat3( viewMatrix ); vec3 weltOrt = cameraPosition + geometryPosition * blickZuWelt; if ( uBild.w > 0.5 ) { weltOrt = ( uEgo * vec4( weltOrt, 1.0 ) ).xyz; blickZuWelt = blickZuWelt * transpose( mat3( uEgo ) ); } vec2 vorVerd = vorigeVerdeckung( weltOrt );\nIncidentLight directLight;');
@@ -82,6 +85,6 @@ export const DURCHLICHT = (farbe, hinten, vorn, umgebung) => `
 		{ vec3 sL = directionalLights[ 0 ].direction; float g = max( dot( - geometryViewDir, sL ), 0.0 ), g2 = g * g; reflectedLight.directDiffuse += dl * directionalLights[ 0 ].color * sonnenAnteil * ( max( - dot( geometryNormal, sL ), 0.0 ) * ${hinten} + g2 * g2 * g2 * ${vorn} ); }
 		#endif
 		#if defined( USE_ENVMAP ) && defined( STANDARD )
-		reflectedLight.indirectDiffuse += dl * getIBLIrradiance( - geometryNormal ) * ${umgebung} * mix( 1.0, vorVerd.x, uBild.z * 0.5 );
+		{ vec3 h = PI * giA * giHinten * giW; if ( giW < 0.999 ) h += getIBLIrradiance( - geometryNormal ) * ( 1.0 - giW ); reflectedLight.indirectDiffuse += dl * h * ${umgebung} * mix( 1.0, vorVerd.x, uBild.z * 0.5 ); }
 		#endif
 	}`;

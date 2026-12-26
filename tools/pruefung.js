@@ -11,7 +11,7 @@ export async function bereit(sek = 240) {
 const boden = (x, z) => G().world.groundHeight(x, z, G().world.heightAt(x, z) + 1.2);
 let ruhe = false;
 /** Gefecht anhalten: niemand denkt oder stirbt, die Gegner stehen beiseite */
-export function still() { if (ruhe) return; ruhe = true; const g = G(); for (const s of g.soldiers) { s.damage = () => {}; if (s !== g.player.s) s.brain = null; } if (g.horde) g.horde.update = () => {}; if (g.mission) g.mission.update = () => {}; g.settings.vol = 0; g.hud.show(false); document.getElementById('app').style.pointerEvents = 'none'; }
+export function still() { if (ruhe) return; ruhe = true; const g = G(); g.ruhe = true; for (const s of g.soldiers) { s.damage = () => {}; if (s !== g.player.s) s.brain = null; } if (g.horde) g.horde.update = () => {}; if (g.mission) g.mission.update = () => {}; g.settings.vol = 0; g.hud.show(false); document.getElementById('app').style.pointerEvents = 'none'; }
 function leute(L) {
   const g = G(), frei = g.soldiers.filter((s) => s !== g.player.s && s.root); frei.forEach((s) => { s.root.visible = false; s.pos.set(600, -80, 600); });
   (L || []).forEach(([x, z, yaw, st = 'stand'], i) => { const s = frei[i]; if (!s) return; s.alive = true; s.stance = st; s.yaw = yaw; s.pitch = 0; s.ads = true; s.vel.set(0, 0, 0); s.pos.set(x, boden(x, z), z); s.root.visible = true; for (let k = 0; k < 40; k++) s.animate(1 / 60); s.updateHitboxes(); });
@@ -23,8 +23,8 @@ export async function stelle([, von, nach, fov = 66, x = {}], n = 24) {
   const setz = () => { K.position.set(...p); K.lookAt(...q); K.fov = fov; K.updateProjectionMatrix(); K.updateMatrixWorld(); P.vmRoot.visible = !!x.waffe; };
   if (!P.update0) P.update0 = P.update; const dx = q[0] - p[0], dz = q[2] - p[2];
   if (x.waffe) { P.s.pos.set(p[0], p[1] - 1.62, p[2]); P.yaw = Math.atan2(-dx, -dz); P.pitch = Math.atan2(q[1] - p[1], Math.hypot(dx, dz)); P.vel?.set?.(0, 0, 0); for (let i = 0; i < 40; i++) P.update0.call(P, 1 / 60); } else P.s.pos.set(600, -90, 600);
-  P.update = setz; setz(); if (g.flora) g.flora.lodN = 0; if (g.req) g.req.n = 0; const ts = g.timeScale; g.timeScale = 0;
-  for (let i = 0; i < n; i++) { g.debugStep(1, 1 / 240); if (i % 4 === 3) await pause(1); }
+  P.update = setz; setz(); if (g.indirekt && g.indirekt.an) { g.indirekt.sofort(K); } if (g.flora) g.flora.lodN = 0; if (g.req) g.req.n = 0; const ts = g.timeScale; g.timeScale = 0;
+  for (let i = 0; i < n; i++) { if (i === (n >> 1) || i === n - 3) g.post.hellNeu = true; g.debugStep(1, 1 / 240); if (i % 4 === 3) await pause(1); }   // hellNeu: das Auge hat sich schon an den Ort gewöhnt
   g.timeScale = ts;
 }
 const leinwand = () => G().renderer.domElement;
